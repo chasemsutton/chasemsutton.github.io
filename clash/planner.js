@@ -504,6 +504,9 @@ const Planner = (() => {
   async function run(fn) {
     if (writing) return;
     writing = true;
+    // Keep controls visibly unavailable until the account refresh completes.
+    const controls = document.querySelectorAll(".vp button[data-v]:enabled, #vp-switch:enabled, #vp-remote:enabled, #vp-hook:enabled");
+    for (const control of controls) control.disabled = true;
     try {
       await fn();
       await render();
@@ -511,6 +514,7 @@ const Planner = (() => {
       toast(e instanceof SyntaxError ? "Invalid JSON. Paste the complete export." : e.message);
     } finally {
       writing = false;
+      for (const control of controls) control.disabled = false;
     }
   }
   document.addEventListener("click", (e) => {
