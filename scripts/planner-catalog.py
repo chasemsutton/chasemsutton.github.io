@@ -1,0 +1,74 @@
+"""Generate the village ID lookup from the reference release and pinned game data."""
+import json, re, sys
+from pathlib import Path
+from urllib.request import urlopen
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf8"))
+
+
+def exports(repo, manifest):
+    for source, spec in manifest["sources"].items():
+        for filename in spec["files"]:
+            cached = repo / ".game-data" / source / spec["ref"] / Path(filename).name
+            if cached.exists():
+                yield read(cached)
+            else:
+                url = f"https://raw.githubusercontent.com/{spec['repo']}/{spec['ref']}/{filename}"
+                with urlopen(url, timeout=45) as response:
+                    yield json.load(response)
+
+
+def norm(name):
+    return re.sub(r"/(Builder Base|Home Village)$", "", name).lower().replace("’", "'").replace("walls", "wall")
+
+
+def catalog(site, sources):
+    levels = read(site / "data/levels.json")
+    if levels["version"] != 1:
+        raise ValueError("Review the new levels schema before publishing")
+    lookup = {}
+    for cat in levels["categories"]:
+        key = cat["id"]
+        if key in ("supercharge", "super"):
+            continue
+        units = {u["n"]: u for u in read(site / f"data/{key}.json")["units"]}
+        for item in cat["items"]:
+            name = item["name"]
+            unit = units[name]
+            rows = {}
+            hall = "bh" if cat["village"] == "builder" else "th"
+            for r in item["levels"]:
+                if r.get(hall) and r.get("cost") is not None:
+                    rows.setdefault(r["level"], {k: r.get(k) for k in
+                        ("cost", "resource", "payment", "time", "seconds", hall, "lab", "hh", "ph", "bs", "starLab") if k in r})
+            lookup[cat["village"], norm(name)] = dict(
+                name=name, category=key, group=cat["label"], levels=rows,
+                image=unit.get("av"), images={lv: v.get("url") for lv, v in unit.get("levelImages", {}).items()})
+    index = {}
+    for source in sources:
+        for kind in ("items", "troops", "heroes", "spells", "pets", "equipment"):
+            for entry in source.get(kind, []):
+                village = entry.get("village", entry.get("village_type", "home"))
+                name = entry["name"]
+                if kind == "items" and name in ("Battle Machine", "Battle Copter"):
+                    name += " Altar"
+                name = name.replace("\ufffd", "'")
+                item = lookup.get(("home" if village == "home" else "builder", norm(name)))
+                index[str(entry.get("_id", entry.get("id")))] = item or {"name": name, "levels": {}}
+    for key, expected in [("1000001", "Town Hall"), ("1000034", "Builder Hall"), ("28000000", "Barbarian King")]:
+        if index[key]["name"] != expected or not index[key]["levels"]:
+            raise ValueError("Missing required reference entry " + expected)
+    return index
+
+
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[1]
+    site = root / "clash" if (root / "clash/data/levels.json").exists() else root
+    repo = Path(sys.argv[1]) if len(sys.argv)>1 else root
+    spec = root / "scripts/game-data-manifest.json"
+    sources = read(spec)["sources"] if spec.exists() else read(root / "scripts/planner-sources.json")
+    index = catalog(site, exports(repo, {"sources":sources}))
+    (site/"data/planner.json").write_text(json.dumps(index,separators=(",",":"))+"\n",encoding="utf8")
+    print(len(index), "village IDs")

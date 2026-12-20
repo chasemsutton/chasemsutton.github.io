@@ -1,0 +1,293 @@
+"use strict";
+const Planner = (() => {
+  const M=VillageModel, previewSite=location.hostname==="chasemsutton.github.io";
+  let db, catalog, active, villages=[], rows=[], builder=false, search="", filter="all", group="", compare=1;
+  let error="", loading, writing=false;
+  const current = () => active?.exports[0];
+  const page = () => location.hash.split("/")[2] || "overview";
+  const dates = t => new Date(t*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
+  const visible = () => rows.filter(r=>r.builder===builder);
+  const sum = M.total;
+  const button = (act,label,id="",cls="") => `<button type="button" class="${cls}" data-v="${act}" data-i="${esc(id)}">${label}</button>`;
+  const heading = (name,side="") => `<div class="vp-title"><h2>${name}</h2>${side}</div>`;
+  const note = msg => `<p class="vp-muted">${msg}</p>`;
+  const tag = () => active?.tag==="#DEMO"?"Sample village":active?.tag;
+  function toast(msg) {
+    let el=$("#vtoast");
+    if(!el) {el=document.createElement("div");el.id="vtoast";el.role="status";document.body.append(el);}
+    el.textContent=msg; el.hidden=false;
+    clearTimeout(el.timer); el.timer=setTimeout(()=>el.hidden=true,5000);
+  }
+  function select(key,apply=false) {
+    active=villages.find(v=>v.tag===key)||villages[0];
+    rows=active?M.inventory(current(),catalog):[];
+    compare=1;
+    if(active) {
+      localStorage.setItem("cr.current",active.tag);
+      if(apply) {
+        const bh=rows.find(r=>r.id===1000034);
+        if(bh) localStorage.setItem("cr.bh",bh.level);
+        S.th=rows.find(r=>r.id===1000001).level; S.lvl={}; localStorage.setItem("cr.th",S.th);
+        syncSettings();
+      }
+    }
+  }
+  const readAll = () => new Promise((resolve,reject)=>{
+    const req=db.transaction("villages").objectStore("villages").getAll();
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+  });
+  async function load() {
+    if(!db) db=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open("clashref-planner-v1",1);
+      req.onupgradeneeded=()=>req.result.createObjectStore("villages",{keyPath:"tag"});
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(Error("Browser storage unavailable. Allow site data and reload."));
+    });
+    const [all,lookup]=await Promise.all([readAll(),fetch("data/planner.json").then(r=>r.json())]);
+    villages=all; catalog=lookup; select(localStorage.getItem("cr.current"));
+  }
+  const ready=()=>loading||=load().catch(e=>{error=e.message;loading=null;}).then(()=>{if(catalog)error="";});
+  async function save(next,remove=false,apply=false) {
+    if(!remove) next.plan=M.checkPlan(next.plan);
+    await new Promise((ok,fail)=>{
+      const tx=db.transaction("villages","readwrite"), store=tx.objectStore("villages"), read=store.get(next.tag);
+      read.onsuccess=()=>{
+        if(read.result?.version!==next.version) {tx.abort();return;}
+        if(remove) store.delete(next.tag);
+        else store.put({...next,version:crypto.randomUUID()});
+      };
+      tx.oncomplete=ok;
+      tx.onabort=()=>fail(Error(tx.error?.message||"This village changed in another tab. Reload before editing."));
+    });
+    villages=await readAll(); select(next.tag,apply);
+  }
+  async function ingest(input) {
+    const backup=input?.format==="clashref-1";
+    const snapshots=backup?input.exports:[input];
+    if(!Array.isArray(snapshots)||!snapshots.length) throw Error("Empty backup.");
+    snapshots.forEach(M.check);
+    const key=snapshots[0].tag;
+    if(snapshots.some(x=>x.tag!==key)) throw Error("Backups must contain one village.");
+    const prior=villages.find(v=>v.tag===key);
+    if(backup && prior && !confirm("Merge this history and replace the local plan for "+key+"?")) return;
+    const next={...prior,tag:key,plan:backup?M.checkPlan(input.plan):prior?.plan||[],
+      exports:M.merge(snapshots,prior?.exports||[])};
+    const duplicate=prior && prior.exports.length===next.exports.length;
+    await save(next,false,true);
+    builder=false; group="";search="";filter="all";
+    location.hash="#/village";
+    toast(key==="#DEMO"?"Sample village ready":backup?"Backup restored":duplicate?"Already imported":"Saved on this device");
+  }
+  function home() {
+    app.insertAdjacentHTML("afterbegin",`<div class="vp vp-entry"><a href="#/village"><span class="vp-mark">⌂</span><span><strong>My village</strong><small id="vp-summary">Import an export or try the sample planner</small></span><b>›</b></a>${previewSite?'<div class="vp-preview">Planner preview · <a href="https://clashref.github.io/">Main reference ↗</a></div>':""}</div>`);
+    ready().then(()=>{if(active&&$("#vp-summary")) $("#vp-summary").textContent=tag()+" · "+active.plan.length+" in plan · "+active.exports.length+" exports";});
+  }
+  async function detail(cat,u) {
+    const hash=location.hash;
+    await ready();
+    if(hash!==location.hash||!active) return;
+    const own=rows.filter(r=>r.full===u.n&&r.category===cat.id);
+    if(!own.length)return;
+    $("#vp-detail")?.remove();
+    app.insertAdjacentHTML("afterbegin",`<div id="vp-detail" class="vp vp-panel">${heading(`<a href="#/village">${esc(tag())}</a>`,"Your levels")}${own.map(r=>row(r,true)).join("")}</div>`);
+  }
+  function icon(r) {
+    return `<span class="vp-icon" aria-hidden="true">${esc(r.name[0])}${r.image?img(r.image,""):""}</span>`;
+  }
+  function name(r) {
+    const link=`#/c/${r.category}/${encodeURIComponent(r.full)}?from=${encodeURIComponent(location.hash)}`;
+    return r.category?`<a href="${esc(link)}">${esc(r.name)}</a>`:esc(r.name);
+  }
+  function price(u,category) {
+    if(!u)return null;
+    const d=discountsFor(category), amounts=[u.cost].flat(), resources=[u.resource].flat();
+    const parts=amounts.map((n,i)=>[resources[i],Math.round(n*d.cost)]).filter(([,n])=>n>0);
+    const costs=u.payment==="any"&&parts.length?[[parts.map(p=>p[0]).join(" or "),parts[0][1]]]:parts;
+    const seconds=Number.isFinite(u.seconds)?Math.round(u.seconds*d.time):null;
+    const time=seconds===null?"Time unknown":seconds?fmtDuration(seconds):"Instant";
+    return {costs,seconds,text:[...costs.map(([k,n])=>fmt(n)+" "+k),time].join(" · ")};
+  }
+  function row(r,compact=false) {
+    const max=r.cap&&r.level>=r.cap, g=M.candidate(rows,active.plan,r);
+    const state=r.end?"Upgrading":max?"At cap":r.next?"Planned":"No data";
+    return `<div class="vp-row">${compact?"":icon(r)}<div><strong>${compact?"":name(r)+" · "}Lv ${r.level}${r.cap?" / "+r.cap:""}${r.count>1?" × "+r.count:""}</strong>
+      ${r.next&&!r.end?`<small>${esc(price(r.next,r.category).text)}</small>`:""}</div>
+      ${g?button("add","+ Plan",rows.indexOf(r),"vp-plus"):`<small>${state}</small>`}</div>`;
+  }
+  function overview() {
+    const list=visible(),hall=list.find(r=>r.id===(builder?1000034:1000001));
+    if(!hall)return note("No Builder Base in this export.");
+    const known=list.filter(r=>r.cap), max=sum(known.filter(r=>r.level>=r.cap)), all=sum(known);
+    const timers=list.filter(r=>r.end).sort((a,b)=>a.end-b.end);
+    const next=goals().find(x=>x.status==="Planned");
+    return `<section class="vp-hero">${icon(hall)}<div><small>${builder?"BUILDER BASE":"HOME VILLAGE"}</small>
+      <h2>${esc(hall.name)} ${hall.level}</h2><b>${max} of ${all}</b> at hall cap
+      <progress value="${max}" max="${all||1}"></progress></div></section>
+      <div class="vp-panel">${heading("Upgrade timers",String(timers.length))}
+      ${timers.map(r=>`<div class="vp-row">${icon(r)}<div><strong>${name(r)} → ${r.level+1}</strong><small>${dates(r.end)}</small></div><b data-end="${r.end}"></b></div>`).join("")||note("No upgrades in progress in this export.")}
+      ${note("Estimated from the last export. Import again after boosts, gems or cancellations.")}</div>
+      <div class="vp-panel">${heading("Up next",'<a href="#/village/plan">My plan ›</a>')}
+      ${next?goalRow(next):note("Choose upgrades to build your plan.")}
+      <a class="vp-action" href="#/village/upgrades">Browse upgrades →</a></div>
+      <div class="vp-panel">${heading("At hall cap")}
+      ${[...new Set(known.map(r=>r.group))].map(k=>{
+        const items=known.filter(r=>r.group===k),done=sum(items.filter(r=>r.level>=r.cap));
+        return `<div class="vp-line"><span>${esc(k)}</span><progress max="${sum(items)}" value="${done}"></progress><b>${done} / ${sum(items)}</b></div>`;
+      }).join("")}${note("Counts owned items with known hall limits. Unmapped items remain visible in Upgrades.")}</div>`;
+  }
+  function upgrades() {
+    const groups=[...new Set(visible().map(r=>r.group))].sort();
+    const options=(pairs,key)=>pairs.map(([k,t])=>`<option value="${esc(k)}" ${k===key?"selected":""}>${esc(t)}</option>`).join("");
+    return `<div class="vp-panel"><div class="vp-filters"><input type="search" aria-label="Search village" placeholder="Search your village" id="vp-search" value="${esc(search)}">
+      <select id="vp-group" aria-label="Category"><option value="">All categories</option>${options(groups.map(k=>[k,k]),group)}</select>
+      <select id="vp-filter" aria-label="Status">${options([["all","All levels"],["next","Can plan"],["busy","Upgrading"],["max","At cap"]],filter)}</select></div>
+      ${note("Next level at your hall. Check other requirements in Reference. Active discounts apply.")}
+      <div id="vp-items"></div></div>`;
+  }
+  function refreshList() {
+    const list=visible().filter(r=>(!group||r.group===group)&&r.name.toLowerCase().includes(search.toLowerCase())&&
+      (filter==="all"||filter==="busy"&&r.end||filter==="next"&&M.candidate(rows,active.plan,r)||filter==="max"&&r.cap&&r.level>=r.cap));
+    $("#vp-items").innerHTML=list.map(r=>row(r)).join("")||note("No matching upgrades.");
+  }
+  function goals() {
+    return active.plan.map((g,i)=>{
+      const r=rows.find(x=>x.id===g.id&&x.builder===g.builder)||{name:catalog[g.id]?.name||"Item #"+g.id};
+      return {...g,i,r,...M.progress(rows,g),cost:price(catalog[g.id]?.levels[g.target],r.category)};
+    }).filter(g=>g.builder===builder);
+  }
+  function goalRow(g,pos=-1,list=[]) {
+    return `<div class="vp-row">${icon(g.r)}<div><strong>${name(g.r)} → ${g.target}</strong><small>${g.status}${g.quantity>1?" · Copy "+g.quantity:""}</small>
+      ${g.status==="Planned"?`<small>${esc(g.cost?.text||"Cost unavailable")}</small>`:""}</div>
+      ${pos<0?"":`<div class="vp-controls">${pos?button("up",'<span aria-label="Move up">↑</span>',g.i):""}${pos<list.length-1?button("down",'<span aria-label="Move down">↓</span>',g.i):""}${button("remove",'<span aria-label="Remove">×</span>',g.i)}</div>`}</div>`;
+  }
+  function plan() {
+    const list=goals(),totals=new Map();
+    let time=0,unknown=0;
+    for(const g of list.filter(g=>g.status==="Planned")) {
+      if(g.cost?.seconds==null)unknown++;
+      time+=g.cost?.seconds||0;
+      for(const [k,n] of g.cost?.costs||[])totals.set(k,(totals.get(k)||0)+n);
+    }
+    return `<div class="vp-panel">${heading("My plan",'<a href="#/village/upgrades">+ Upgrades</a>')}
+      ${list.map(goalRow).join("")||note("Add upgrades from your inventory or a reference page.")}</div>
+      ${list.length?`<div class="vp-panel">${heading("Remaining work")}
+      ${[...totals].map(([k,n])=>`<div class="vp-line">${esc(k)}<b>${fmt(n)}</b></div>`).join("")}
+      <div class="vp-line">Combined time<b>${fmtDuration(time)}</b></div>
+      ${note("Includes active discounts. Excludes started and completed upgrades. Parallel upgrades can finish sooner."+(unknown?" Some data is missing.":""))}</div>`:""}`;
+  }
+  function history() {
+    const all=active.exports;
+    if(all.length<2)return `<div class="vp-panel">${heading("History")}${note("Import a second export for this player to compare levels.")}</div>`;
+    const before=M.inventory(all[compare],catalog).filter(r=>r.builder===builder), after=visible();
+    const levels=(list,id)=>{
+      const counts=new Map();
+      for(const r of list.filter(r=>r.id===id))counts.set(r.level,(counts.get(r.level)||0)+r.count);
+      return [...counts].sort(([a],[b])=>a-b).map(([lv,n])=>`Lv ${lv}${n>1?" × "+n:""}`).join(", ")||"—";
+    };
+    const changed=[...new Map([...before,...after].map(r=>[r.id,r])).values()].filter(r=>levels(before,r.id)!==levels(after,r.id));
+    return `<div class="vp-panel">${heading("Compare exports",all.length+" saved")}
+      <label>Compare the latest export with<select id="vp-compare">${all.slice(1).map((x,i)=>`<option value="${i+1}" ${compare===i+1?"selected":""}>${dates(x.timestamp)}</option>`).join("")}</select></label>
+      ${changed.map(r=>`<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before,r.id)} → ${levels(after,r.id)}</small></div></div>`).join("")||note("No level or quantity changes between these exports.")}</div>`;
+  }
+  function importer() {
+    return `<div class="vp-panel vp-import">${heading("Import village")}
+      ${note("In Clash of Clans, open Settings → More Settings and copy your village data. Paste the JSON below or choose a saved export or backup.")}
+      <textarea rows="4" aria-label="Village JSON" placeholder="Paste village JSON here" id="vp-json" spellcheck="false"></textarea>
+      <div class="vp-buttons">${button("paste","Import JSON","","vp-primary")}${button("file","Choose file")}<input type="file" id="vp-file" accept=".json,.txt,application/json,text/plain" hidden></div>
+      ${note("Saved in this browser. Clearing site data removes local villages. Download a backup before switching devices or sites.")}
+      ${active?"":button("demo","Try a sample village →","","vp-sample")}</div>
+      ${active?`<div class="vp-panel">${heading(esc(tag()),active.exports.length+" exports")}
+      <div class="vp-buttons">${button("backup","Download backup")}${button("delete","Remove from device","","vp-danger")}</div></div>`:""}`;
+  }
+  function tick() {
+    for (const el of document.querySelectorAll("[data-end]")) {
+      const t=+el.dataset.end-Math.floor(Date.now()/1000);
+      el.textContent=t<=0?"Expected ready":fmtDuration(t).split(" ").slice(0,2).join(" ");
+      el.classList.toggle("vp-done",t<=0);
+    }
+  }
+  setInterval(tick,1000);
+  async function show() {
+    setChrome("My village",true,false);
+    await ready();
+    if(!location.hash.startsWith("#/village"))return;
+    if(error){app.innerHTML=note(esc(error)+" Reload to retry.");return;}
+    const tab=page(), display=tab==="cloud"?()=>VillageCloud.panel(active):!active?importer:
+      new Map([["upgrades",upgrades],["plan",plan],["history",history],["import",importer]]).get(tab)||overview;
+    const tabs=active?[["overview","Overview"],["upgrades","Upgrades"],["plan","My plan"],["history","History"],["import","Import"],["cloud","Sync"]]:[["import","Import"],["cloud","Sync"]];
+    const tabKey=active||tab==="cloud"?tab:"import";
+    app.innerHTML=`<div class="vp">
+      <div class="vp-toolbar"><a href="#/">‹ Reference</a>${previewSite?'<small>PREVIEW</small>':""}
+      ${active?`<select aria-label="Village" id="vp-switch">${villages.map(v=>`<option ${v===active?"selected":""} value="${esc(v.tag)}">${v.tag==="#DEMO"?"Sample village":esc(v.tag)}</option>`).join("")}</select>`:""}</div>
+      ${active?`<div class="vp-base">${button("home","Home Village","",builder?"":"vp-chosen")}${button("builder","Builder Base","",builder?"vp-chosen":"")}</div>
+      <div class="vp-stamp">${active.tag==="#DEMO"?"Sample data":"Exported "+dates(current().timestamp)} · Saved locally</div>`:""}
+      <nav class="vp-tabs">${tabs.map(([k,label])=>`<a href="#/village/${k}" ${tabKey===k?'aria-current="page"':""}>${label}</a>`).join("")}</nav>
+      ${display()}</div>`;
+    if($("#vp-items"))refreshList();
+    tick();
+  }
+  async function handle(act,i) {
+    if(act==="demo") {
+      if(villages.some(v=>v.tag==="#DEMO")){select("#DEMO",true);location.hash="#/village";return;}
+      const sample=M.demo(), older=structuredClone(sample);
+      older.timestamp-=86400; older.heroes[0].lvl--; older.buildings2[1].lvl--;
+      return ingest({format:"clashref-1",exports:[sample,older],plan:[]});
+    }
+    if(act==="paste")return ingest(JSON.parse($("#vp-json").value.trim()));
+    if(act==="backup") {
+      const {exports,plan}=active;
+      const a=document.createElement("a");
+      a.href=URL.createObjectURL(new Blob([JSON.stringify({format:"clashref-1",exports,plan})],{type:"application/json"}));
+      a.download=`clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
+      a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+      return;
+    }
+    if(act==="delete") {
+      if(confirm("Remove "+tag()+" and all its local exports and plans from this browser?"))await save(active,true,true);
+      return;
+    }
+    if(act==="home"||act==="builder") {builder=act==="builder";group=search="";filter="all";return;}
+    if(act.startsWith("cloud-"))return VillageCloud.action(act,{active,villages,save,toast});
+    const plan=structuredClone(active.plan);
+    if(act==="add"){
+      const g=M.candidate(rows,plan,rows[i]);
+      if(!g)return;
+      plan.push(g);
+    } else if(act==="remove") M.remove(plan,i);
+    else {
+      const order=goals().map(g=>g.i),j=order[order.indexOf(i)+(act==="up"?-1:1)];
+      if(j==null)return;
+      [plan[i],plan[j]]=[plan[j],plan[i]];
+    }
+    await save({...active,plan});
+    if(act==="add")toast("Added to "+(plan.at(-1).builder?"Builder Base":"Home Village")+" plan");
+  }
+  async function run(fn) {
+    if(writing)return;
+    writing=true;
+    try {await fn(); await render();}
+    catch(e){toast(e instanceof SyntaxError?"Invalid JSON. Paste the complete export.":e.message);}
+    finally{writing=false;}
+  }
+  document.addEventListener("click",e=>{
+    const b=e.target.closest("button[data-v]");
+    if(!b)return;
+    if(b.dataset.v==="file")return $("#vp-file").click();
+    run(()=>handle(b.dataset.v,+b.dataset.i));
+  });
+  document.addEventListener("change",e=>{
+    const t=e.target;
+    if(t.id==="vp-switch") {select(t.value,true);group=search="";filter="all";render();}
+    if(t.id==="vp-group"){group=t.value;refreshList();}
+    if(t.id==="vp-filter"){filter=t.value;refreshList();}
+    if(t.id==="vp-compare"){compare=+t.value;show();}
+    if(t.id==="vp-file"&&t.files.length) {
+      const file=t.files[0]; t.value="";
+      run(async()=>{if(file.size>32000000)throw Error("File exceeds 32 MB."); await ingest(JSON.parse(await file.text()));});
+    }
+  });
+  document.addEventListener("input",e=>{if(e.target.id==="vp-search"){search=e.target.value;refreshList();}});
+  document.addEventListener("error",e=>{if(e.target.matches?.(".vp-icon img"))e.target.remove();},true);
+  return {home,show,detail};
+})();

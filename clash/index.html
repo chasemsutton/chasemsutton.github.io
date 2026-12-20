@@ -2,24 +2,80 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#1b1d22">
-<title>Clash Ref has moved</title>
-<link rel="canonical" href="https://clashref.github.io/">
-<style>
-  * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #151618; color: #f4f2ed; font: 18px/1.6 system-ui, sans-serif; text-align: center; }
-  main { max-width: 36rem; min-width: 0; }
-  h1 { margin: 0 0 16px; font-size: clamp(28px, 6vw, 40px); line-height: 1.2; }
-  p { margin: 0; }
-  a { color: #ff854f; overflow-wrap: anywhere; text-underline-offset: 4px; }
-  a:focus-visible { outline: 3px solid currentColor; outline-offset: 6px; }
-</style>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Clash Ref">
+<title>Clash Reference</title>
+<link rel="stylesheet" href="style.css?v=planner1">
+<link rel="stylesheet" href="planner.css?v=1">
 </head>
 <body>
-<main>
-  <h1>Clash Ref has moved</h1>
-  <p>Clash Ref has moved to <a href="https://clashref.github.io/">clashref.github.io</a>.</p>
-</main>
+<div class="top">
+<header class="bar">
+  <button id="back" class="back" aria-label="Back" hidden>&#8249;</button>
+  <h1 id="title">Clash Reference</h1>
+  <button id="settingsBtn" class="gear" aria-label="Settings" aria-controls="settings" aria-expanded="false">TH<span id="thBadge"></span></button>
+</header>
+<!-- Event schedule: app.js shows each banner only between its start and end (inclusive).
+     Dates as YYYY-MM-DD use the visitor's local day; add a time (2026-11-15T08:00:00Z) for an exact cut-off.
+     costMultiplier/timeMultiplier (e.g. 0.5 = 50% off) are the share paid; "categories" lists the category ids
+     (data/categories.json) the discount covers. Visitors switch an event's discount on from the banner or settings.
+     Omit all three for events that don't discount.
+     Edit only this list for events. See CHECK_FOR_CHANGES.md section 5. Check with: node scripts/test-events.cjs -->
+<script type="application/json" id="events">
+[
+  {"name": "Hammer Jam", "start": "2026-11-01", "end": "2026-11-15", "costMultiplier": 0.5, "timeMultiplier": 0.5,
+   "categories": ["elixir", "dark", "super", "espells", "dspells", "siege", "heroes", "pets", "squads", "defenses", "traps", "army", "resource", "walls", "townhall"],
+   "banner": "Hammer Jam (Nov 1–15): 50% off upgrade costs & times in the Home Village."}
+]
+</script>
+<div class="hj" id="hj" hidden><span class="hjt" id="hjt"></span><span class="hja" id="hja"></span><button class="hjc" id="hjc" type="button" aria-label="Show full note" aria-expanded="false" hidden>&#9662;</button></div>
+<div id="gsearch" class="gsearch" role="search" hidden>
+  <input id="gq" type="search" placeholder="Search everything (try aq, rc, xbow)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" role="combobox" aria-label="Search troops, spells, heroes and buildings" aria-autocomplete="list" aria-controls="gresults" aria-expanded="false">
+  <ul id="gresults" class="gresults" role="listbox" aria-label="Search results" hidden></ul>
+</div>
+<div id="settings" class="settings" hidden>
+  <label>My Town Hall
+    <select id="thSel"></select>
+  </label>
+  <label>Gold Pass boost
+    <select id="gpSel"><option value="0">None</option><option value="10">10%</option><option value="15">15%</option><option value="20">20%</option></select>
+  </label>
+  <p class="settings-hint">Lowers upgrade costs and times everywhere except equipment. Resets each month with the pass.</p>
+  <div id="eventToggles" class="event-toggles"></div>
+  <label class="chk"><input type="checkbox" id="onlyTH"> Limit “To max” totals to my hall</label>
+  <label>Usage analytics <select id="analyticsChoice"><option value="" disabled>Not chosen</option><option value="allow">Allow</option><option value="deny">No thanks</option></select></label>
+  <details class="analytics-details"><summary>About usage analytics</summary><p>Optional Google Analytics measures visits, return visits and pages viewed using first-party cookies. Google receives usage and browser/device information. Advertising personalization is disabled. Choosing No thanks stops collection and removes this site's Google Analytics cookies.</p><p>Your Town Hall choice is saved separately and works without analytics. Analytics reports estimate browsers/devices, not uniquely identified people. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">How Google uses this information</a></p></details>
+</div>
+</div>
+<main id="app"><p class="loading">Loading&#8230;</p></main>
+<nav id="tabs" class="tabs" hidden>
+  <button data-tab="info"><span class="ti" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7" r="1" fill="currentColor" stroke="none"/></svg></span>Info</button>
+  <button data-tab="stats"><span class="ti" aria-hidden="true">&#9776;</span>Stats</button>
+  <button data-tab="images"><span class="ti">&#9635;</span>Images</button>
+  <button data-tab="max"><span class="ti">&#8987;</span>To max</button>
+</nav>
+<dialog id="welcomeTH" class="welcome-th" aria-labelledby="welcomeTHTitle" aria-describedby="welcomeTHHint">
+  <form id="welcomeTHForm">
+    <h2 id="welcomeTHTitle">What Town Hall level are you?</h2>
+    <p id="welcomeTHHint">You can change this any time in the menu in the top right.</p>
+    <label for="welcomeTHSelect">Your Town Hall level</label>
+    <select id="welcomeTHSelect" autofocus></select>
+    <button type="submit">Continue</button>
+    <button type="button" id="welcomeImport">Open village planner</button>
+  </form>
+</dialog>
+<aside id="analyticsNotice" class="analytics-notice" aria-label="Optional usage analytics" hidden>
+  <p>Help improve Clash Ref? Optional Google Analytics uses cookies to measure visits and return visits. You can change this any time in the top-right menu.</p>
+  <div><button id="allowAnalytics" type="button">Allow analytics</button><button id="denyAnalytics" type="button">No thanks</button></div>
+</aside>
+<script src="analytics.js?v=20261209-discounts"></script>
+<script src="village-model.js?v=1"></script>
+<script src="cloud.js?v=1"></script>
+<script src="planner.js?v=1"></script>
+<script src="app.js?v=planner1"></script>
 </body>
 </html>

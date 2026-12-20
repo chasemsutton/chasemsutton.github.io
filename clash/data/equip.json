@@ -2,7 +2,7 @@
   "id": "equip",
   "label": "Hero Equipment",
   "format": "wiki-review-v1",
-  "updated": "2026-11-03",
+  "updated": "2026-12-09",
   "units": [
     {
       "n": "Barbarian Puppet",
@@ -1765,7 +1765,7 @@
               "Barbarian King",
               "Active",
               "Epic",
-              "Buy in Clash with Haaland event for 3,100 Buy in Snake Festival event for 3,100 Buy in Splash Bash event for 3,100 Buy in Meltdown Mayhem event for 3,100 But in Equipment Blast event for 3,100 or purchasable from the Trader for 1,500"
+              "Buy in Clash with Haaland event for 3,100 Buy in Snake Festival event for 3,100 Buy in Splash Bash event for 3,100 Buy in Meltdown Mayhem event for 3,100 Buy in Equipment Blast event for 3,100 or purchasable from the Trader for 1,500"
             ]
           ]
         },
@@ -3221,6 +3221,586 @@
         "25": 16,
         "26": 16,
         "27": 16
+      }
+    },
+    {
+      "n": "Blizzard Axe",
+      "av": "https://static.wikia.nocookie.net/clashofclans/images/a/a3/Blizzard_Axe.png/revision/latest?cb=20261126124531",
+      "source": "https://clashofclans.fandom.com/wiki/Blizzard_Axe",
+      "revision": 627058,
+      "tables": [
+        {
+          "heading": "Statistics [ ]",
+          "columns": [
+            "User",
+            "Ability Type",
+            "Ability Cooldown",
+            "Rarity",
+            "Unlock Requirement"
+          ],
+          "rows": [
+            [
+              "Barbarian King",
+              "Active (3x Uses)",
+              "2s",
+              "Legendary",
+              "Unlock in Craft Event for 4,500"
+            ]
+          ]
+        },
+        {
+          "heading": "Statistics [ ]",
+          "columns": [
+            "Level",
+            "Ability Attributes / Ability Duration",
+            "Ability Attributes / Aura Damage per Second",
+            "Ability Attributes / Tile Radius",
+            "Ability Attributes / Slowdown",
+            "Hero Boosts / Damage per Second Increase",
+            "Hero Boosts / Hitpoint Increase",
+            "Upgrade Cost / Shiny Ore",
+            "Upgrade Cost / Glowy Ore",
+            "Upgrade Cost / Starry Ore",
+            "Blacksmith Level Required"
+          ],
+          "rows": [
+            [
+              "1",
+              "4.5s",
+              "40 - 95",
+              "5",
+              "20% - 40%",
+              "35",
+              "150",
+              "N/A",
+              "N/A",
+              "N/A",
+              "1"
+            ],
+            [
+              "2",
+              "4.5s",
+              "40 - 95",
+              "5",
+              "20% - 40%",
+              "42",
+              "300",
+              "120",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "3",
+              "5s",
+              "40 - 125",
+              "5",
+              "20% - 40%",
+              "49",
+              "450",
+              "240",
+              "20",
+              "-",
+              "1"
+            ],
+            [
+              "4",
+              "5s",
+              "40 - 125",
+              "5",
+              "20% - 40%",
+              "56",
+              "600",
+              "400",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "5",
+              "5s",
+              "40 - 125",
+              "5",
+              "20% - 40%",
+              "63",
+              "750",
+              "600",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "6",
+              "5s",
+              "40 - 140",
+              "5",
+              "20% - 40%",
+              "70",
+              "900",
+              "840",
+              "50",
+              "-",
+              "1"
+            ],
+            [
+              "7",
+              "5s",
+              "40 - 140",
+              "5",
+              "20% - 40%",
+              "77",
+              "1,050",
+              "1,120",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "8",
+              "5s",
+              "40 - 140",
+              "5",
+              "20% - 40%",
+              "84",
+              "1,200",
+              "1,440",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "9",
+              "5s",
+              "40 - 165",
+              "6",
+              "20% - 40%",
+              "91",
+              "1,350",
+              "1,800",
+              "100",
+              "10",
+              "1"
+            ],
+            [
+              "10",
+              "5s",
+              "40 - 165",
+              "6",
+              "20% - 40%",
+              "98",
+              "1,500",
+              "1,900",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "11",
+              "5s",
+              "40 - 165",
+              "6",
+              "20% - 40%",
+              "105",
+              "1,650",
+              "2,000",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "12",
+              "5.5s",
+              "40 - 185",
+              "6",
+              "20% - 45%",
+              "112",
+              "1,800",
+              "2,100",
+              "250",
+              "15",
+              "1"
+            ],
+            [
+              "13",
+              "5.5s",
+              "40 - 185",
+              "6",
+              "20% - 45%",
+              "119",
+              "1,950",
+              "2,200",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "14",
+              "5.5s",
+              "40 - 185",
+              "6",
+              "20% - 45%",
+              "126",
+              "2,100",
+              "2,300",
+              "-",
+              "-",
+              "1"
+            ],
+            [
+              "15",
+              "5.5s",
+              "40 - 210",
+              "6",
+              "20% - 45%",
+              "133",
+              "2,250",
+              "2,400",
+              "450",
+              "30",
+              "1"
+            ],
+            [
+              "16",
+              "5.5s",
+              "40 - 210",
+              "6",
+              "20% - 45%",
+              "140",
+              "2,400",
+              "2,500",
+              "-",
+              "-",
+              "3"
+            ],
+            [
+              "17",
+              "5.5s",
+              "40 - 210",
+              "6",
+              "20% - 45%",
+              "147",
+              "2,550",
+              "2,600",
+              "-",
+              "-",
+              "3"
+            ],
+            [
+              "18",
+              "5.5s",
+              "40 - 225",
+              "6",
+              "20% - 45%",
+              "154",
+              "2,700",
+              "2,700",
+              "600",
+              "50",
+              "3"
+            ],
+            [
+              "19",
+              "5.5s",
+              "40 - 225",
+              "6",
+              "20% - 45%",
+              "161",
+              "2,850",
+              "2,800",
+              "-",
+              "-",
+              "5"
+            ],
+            [
+              "20",
+              "5.5s",
+              "40 - 225",
+              "6",
+              "20% - 45%",
+              "168",
+              "3,000",
+              "2,900",
+              "-",
+              "-",
+              "5"
+            ],
+            [
+              "21",
+              "6s",
+              "40 - 255",
+              "7",
+              "25% - 50%",
+              "175",
+              "3,150",
+              "3,000",
+              "650",
+              "90",
+              "5"
+            ],
+            [
+              "22",
+              "6s",
+              "40 - 255",
+              "7",
+              "25% - 50%",
+              "182",
+              "3,300",
+              "3,100",
+              "-",
+              "-",
+              "7"
+            ],
+            [
+              "23",
+              "6s",
+              "40 - 255",
+              "7",
+              "25% - 50%",
+              "189",
+              "3,450",
+              "3,200",
+              "-",
+              "-",
+              "7"
+            ],
+            [
+              "24",
+              "6s",
+              "40 - 265",
+              "7",
+              "25% - 50%",
+              "196",
+              "3,600",
+              "3,300",
+              "700",
+              "110",
+              "7"
+            ],
+            [
+              "25",
+              "6s",
+              "40 - 265",
+              "7",
+              "25% - 50%",
+              "205",
+              "3,800",
+              "3,400",
+              "-",
+              "-",
+              "8"
+            ],
+            [
+              "26",
+              "6s",
+              "40 - 265",
+              "7",
+              "25% - 50%",
+              "215",
+              "4,000",
+              "3,500",
+              "-",
+              "-",
+              "8"
+            ],
+            [
+              "27",
+              "6s",
+              "40 - 295",
+              "8",
+              "30% - 55%",
+              "224",
+              "4,200",
+              "3,600",
+              "730",
+              "125",
+              "8"
+            ],
+            [
+              "28",
+              "6s",
+              "40 - 295",
+              "8",
+              "30% - 55%",
+              "233",
+              "4,400",
+              "3,700",
+              "-",
+              "-",
+              "9"
+            ],
+            [
+              "29",
+              "6s",
+              "40 - 295",
+              "8",
+              "30% - 55%",
+              "243",
+              "4,600",
+              "3,800",
+              "-",
+              "-",
+              "9"
+            ],
+            [
+              "30",
+              "6s",
+              "40 - 325",
+              "8",
+              "30% - 55%",
+              "252",
+              "4,800",
+              "3,900",
+              "760",
+              "135",
+              "9"
+            ],
+            [
+              "31",
+              "6s",
+              "40 - 325",
+              "8",
+              "30% - 55%",
+              "261",
+              "5,000",
+              "4,000",
+              "-",
+              "-",
+              "11"
+            ],
+            [
+              "32",
+              "6s",
+              "40 - 325",
+              "8",
+              "30% - 55%",
+              "271",
+              "5,200",
+              "4,100",
+              "-",
+              "-",
+              "11"
+            ],
+            [
+              "33",
+              "6s",
+              "40 - 350",
+              "8",
+              "30% - 55%",
+              "280",
+              "5,400",
+              "4,200",
+              "790",
+              "140",
+              "11"
+            ]
+          ]
+        },
+        {
+          "heading": "Statistics [ ]",
+          "columns": [
+            "Target"
+          ],
+          "rows": [
+            [
+              "Ground & Air"
+            ]
+          ]
+        }
+      ],
+      "images": [
+        {
+          "file": "File:Blizzard Axe.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/a/a3/Blizzard_Axe.png/revision/latest?cb=20261126124531"
+        }
+      ],
+      "unverified": [],
+      "hallByLevel": {
+        "1": 8,
+        "2": 8,
+        "3": 8,
+        "4": 8,
+        "5": 8,
+        "6": 8,
+        "7": 8,
+        "8": 8,
+        "9": 8,
+        "10": 8,
+        "11": 8,
+        "12": 8,
+        "13": 8,
+        "14": 8,
+        "15": 8,
+        "16": 10,
+        "17": 10,
+        "18": 10,
+        "19": 12,
+        "20": 12,
+        "21": 12,
+        "22": 14,
+        "23": 14,
+        "24": 14,
+        "25": 15,
+        "26": 15,
+        "27": 15,
+        "28": 16,
+        "29": 16,
+        "30": 16,
+        "31": 18,
+        "32": 18,
+        "33": 18
+      },
+      "lowerTownHallStats": [],
+      "hero": "Barbarian King",
+      "rarity": "Legendary",
+      "heroUnlockTH": 4,
+      "upgradeTime": "Instant",
+      "totalUpgradeCost": {
+        "Shiny Ore": 79760,
+        "Glowy Ore": 5100,
+        "Starry Ore": 705
+      },
+      "note": "Hall caps show levels usable with the hero unlocked. Upgrades are instant. Legendary equipment requires separate acquisition (first offered free in the December 2026 Craft Event, from TH 8); a hall cap does not grant ownership. Temporary boosts are excluded.",
+      "verification": {
+        "checked": "2026-12-09",
+        "rawWikitextSHA256": "f3d8f00a0168edec68abcabb7db6b06849a5fee766cc3df4d09a562ce56eeab1",
+        "blacksmithRevision": 627056,
+        "heroHallRevision": 626892,
+        "method": "Equipment level-row Blacksmith requirement plus Blacksmith TH requirement and Hero Hall hero unlock. Ore totals match Supercell's announced cost to max (79,760 Shiny, 5,100 Glowy, 705 Starry)."
+      },
+      "blacksmithHallByLevel": {
+        "1": 8,
+        "2": 8,
+        "3": 8,
+        "4": 8,
+        "5": 8,
+        "6": 8,
+        "7": 8,
+        "8": 8,
+        "9": 8,
+        "10": 8,
+        "11": 8,
+        "12": 8,
+        "13": 8,
+        "14": 8,
+        "15": 8,
+        "16": 10,
+        "17": 10,
+        "18": 10,
+        "19": 12,
+        "20": 12,
+        "21": 12,
+        "22": 14,
+        "23": 14,
+        "24": 14,
+        "25": 15,
+        "26": 15,
+        "27": 15,
+        "28": 16,
+        "29": 16,
+        "30": 16,
+        "31": 18,
+        "32": 18,
+        "33": 18
       }
     },
     {
@@ -6163,12 +6743,16 @@
               "Super Barbarian • Super Archer • Super Giant • Sneaky Goblin • Super Wall Breaker • Rocket Balloon • Super Wizard • Super Dragon • Inferno Dragon • Super Miner • Super Yeti ( Electromite ) • Super Minion • Super Hog Rider ( Super Hog • Super Rider ) • Super Valkyrie • Super Witch ( Big Boy ) • Ice Hound ( Ice Pup ) • Super Bowler"
             ],
             [
+              "Squads",
+              "Barch Squad • Giant Wizard Squad • Wall Breaker Squad • Minion Squad • Balloon Squad • Golem Witch Squad • Hog Rider Squad • Miner Squad • Healer Squad • P.E.K.K.A Titan Squad • Dragons Squad • Baby Dragon Squad"
+            ],
+            [
               "Heroes & Hero Equipment",
-              "Barbarian King : Barbarian Puppet • Rage Vial • Earthquake Boots • Vampstache • Giant Gauntlet • Spiky Ball • Snake Bracelet ( Snake ) • Stick Horse Archer Queen : Archer Puppet • Invisibility Vial • Giant Arrow • Healer Puppet • Frozen Arrow • Magic Mirror • Action Figure ( Giant Giant ) • Monolith Arrow Minion Prince : Henchmen Puppet ( Henchmen ) • Dark Orb • Metal Pants • Noble Iron • Dark Crown • Meteor Staff • Portal Pendant Grand Warden : Eternal Tome • Life Gem • Rage Gem • Healing Tome • Fireball • Lavaloon Puppet ( Lavaloon • Lavaloon Pup ) • Heroic Torch Royal Champion : Royal Gem • Seeking Shield • Hog Rider Puppet • Haste Vial • Rocket Spear • Electro Boots • Frost Flake Dragon Duke : Fire Heart • Flame Blower • Stun Blaster • Electro Fangs • Rocket Backpack • Revenge Deck"
+              "Barbarian King : Barbarian Puppet • Rage Vial • Earthquake Boots • Vampstache • Giant Gauntlet • Spiky Ball • Snake Bracelet ( Snake ) • Stick Horse • Blizzard Axe Archer Queen : Archer Puppet • Invisibility Vial • Giant Arrow • Healer Puppet • Frozen Arrow • Magic Mirror • Action Figure ( Giant Giant ) • Monolith Arrow Minion Prince : Henchmen Puppet ( Henchmen ) • Dark Orb • Metal Pants • Noble Iron • Dark Crown • Meteor Staff • Portal Pendant Grand Warden : Eternal Tome • Life Gem • Rage Gem • Healing Tome • Fireball • Lavaloon Puppet ( Lavaloon • Lavaloon Pup ) • Heroic Torch Royal Champion : Royal Gem • Seeking Shield • Hog Rider Puppet • Haste Vial • Rocket Spear • Electro Boots • Frost Flake Dragon Duke : Fire Heart • Flame Blower • Stun Blaster • Electro Fangs • Rocket Backpack • Revenge Deck"
             ],
             [
               "Elixir Spells",
-              "Lightning Spell • Healing Spell • Rage Spell • Jump Spell • Freeze Spell • Clone Spell • Invisibility Spell • Recall Spell • Revive Spell • Totem Spell"
+              "Lightning Spell • Healing Spell • Rage Spell • Jump Spell • Freeze Spell • Clone Spell • Invisibility Spell • Recall Spell • Revive Spell • Totem Spell • Heroic Spell"
             ],
             [
               "Dark Spells",
@@ -6686,7 +7270,7 @@
               "30%",
               "10s",
               "35",
-              "600",
+              "690",
               "1,440",
               "-",
               "1"
@@ -9409,7 +9993,7 @@
               "90%",
               "930",
               "32",
-              "311",
+              "312",
               "1,800",
               "200",
               "1"
@@ -12527,12 +13111,16 @@
               "Super Barbarian • Super Archer • Super Giant • Sneaky Goblin • Super Wall Breaker • Rocket Balloon • Super Wizard • Super Dragon • Inferno Dragon • Super Miner • Super Yeti ( Electromite ) • Super Minion • Super Hog Rider ( Super Hog • Super Rider ) • Super Valkyrie • Super Witch ( Big Boy ) • Ice Hound ( Ice Pup ) • Super Bowler"
             ],
             [
+              "Squads",
+              "Barch Squad • Giant Wizard Squad • Wall Breaker Squad • Minion Squad • Balloon Squad • Golem Witch Squad • Hog Rider Squad • Miner Squad • Healer Squad • P.E.K.K.A Titan Squad • Dragons Squad • Baby Dragon Squad"
+            ],
+            [
               "Heroes & Hero Equipment",
-              "Barbarian King : Barbarian Puppet • Rage Vial • Earthquake Boots • Vampstache • Giant Gauntlet • Spiky Ball • Snake Bracelet ( Snake ) • Stick Horse Archer Queen : Archer Puppet • Invisibility Vial • Giant Arrow • Healer Puppet • Frozen Arrow • Magic Mirror • Action Figure ( Giant Giant ) • Monolith Arrow Minion Prince : Henchmen Puppet ( Henchmen ) • Dark Orb • Metal Pants • Noble Iron • Dark Crown • Meteor Staff • Portal Pendant Grand Warden : Eternal Tome • Life Gem • Rage Gem • Healing Tome • Fireball • Lavaloon Puppet ( Lavaloon • Lavaloon Pup ) • Heroic Torch Royal Champion : Royal Gem • Seeking Shield • Hog Rider Puppet • Haste Vial • Rocket Spear • Electro Boots • Frost Flake Dragon Duke : Fire Heart • Flame Blower • Stun Blaster • Electro Fangs • Rocket Backpack • Revenge Deck"
+              "Barbarian King : Barbarian Puppet • Rage Vial • Earthquake Boots • Vampstache • Giant Gauntlet • Spiky Ball • Snake Bracelet ( Snake ) • Stick Horse • Blizzard Axe Archer Queen : Archer Puppet • Invisibility Vial • Giant Arrow • Healer Puppet • Frozen Arrow • Magic Mirror • Action Figure ( Giant Giant ) • Monolith Arrow Minion Prince : Henchmen Puppet ( Henchmen ) • Dark Orb • Metal Pants • Noble Iron • Dark Crown • Meteor Staff • Portal Pendant Grand Warden : Eternal Tome • Life Gem • Rage Gem • Healing Tome • Fireball • Lavaloon Puppet ( Lavaloon • Lavaloon Pup ) • Heroic Torch Royal Champion : Royal Gem • Seeking Shield • Hog Rider Puppet • Haste Vial • Rocket Spear • Electro Boots • Frost Flake Dragon Duke : Fire Heart • Flame Blower • Stun Blaster • Electro Fangs • Rocket Backpack • Revenge Deck"
             ],
             [
               "Elixir Spells",
-              "Lightning Spell • Healing Spell • Rage Spell • Jump Spell • Freeze Spell • Clone Spell • Invisibility Spell • Recall Spell • Revive Spell • Totem Spell"
+              "Lightning Spell • Healing Spell • Rage Spell • Jump Spell • Freeze Spell • Clone Spell • Invisibility Spell • Recall Spell • Revive Spell • Totem Spell • Heroic Spell"
             ],
             [
               "Dark Spells",
@@ -14712,7 +15300,7 @@
               "55",
               "650",
               "1,300",
-              "940",
+              "840",
               "100",
               "9"
             ],
@@ -14953,7 +15541,7 @@
       },
       "upgradeTime": "Instant",
       "totalUpgradeCost": {
-        "Shiny Ore": 27360,
+        "Shiny Ore": 27260,
         "Glowy Ore": 1920
       },
       "note": "Hall caps show levels usable with the hero unlocked. Upgrades are instant. Epic equipment requires separate acquisition through an event or shop; a hall cap does not grant ownership. Legacy equipment migration and temporary boosts are excluded.",
@@ -15746,7 +16334,7 @@
               "Dragon Duke",
               "Passive",
               "Epic",
-              "Buy in Awesome Medal Event for 3,100"
+              "Buy in Awesome Medal Event for 3,100 or purchasable from the Trader for 1,500"
             ]
           ]
         },
@@ -16170,7 +16758,7 @@
     }
   ],
   "unverified": [],
-  "note": "All 43 usable equipment hall caps verified. Stats, ore costs, and instant upgrades checked against equipment, Blacksmith, and Hero Hall wiki pages; any conflicting value is flagged on the item. October equipment changes cross-checked against Supercell. Epic acquisition is separate from hall eligibility.",
+  "note": "All 44 usable equipment hall caps verified. Stats, ore costs, and instant upgrades checked against equipment, Blacksmith, and Hero Hall wiki pages; any conflicting value is flagged on the item. October equipment changes cross-checked against Supercell. Epic acquisition is separate from hall eligibility.",
   "patchNotes": "https://supercell.com/en/games/clashofclans/blog/news/balance-changes-incoming-october-2026/",
   "verificationSources": [
     "https://clashofclans.fandom.com/wiki/Blacksmith",

@@ -2,7 +2,7 @@
   "id": "dark",
   "label": "Dark Troops",
   "format": "wiki-review-v1",
-  "updated": "2026-11-03",
+  "updated": "2026-11-03; Town Hall 19 update read Nov 25, 2026",
   "units": [
     {
       "n": "Minion",
@@ -122,8 +122,8 @@
               "66",
               "66",
               "102",
-              "75,000",
-              "3d",
+              "60,000",
+              "2d 12h",
               "11"
             ],
             [
@@ -131,8 +131,8 @@
               "70",
               "70",
               "108",
-              "100,000",
-              "4d",
+              "80,000",
+              "3d 12h",
               "12"
             ],
             [
@@ -140,8 +140,8 @@
               "74",
               "74",
               "114",
-              "115,000",
-              "4d 12h",
+              "100,000",
+              "4d",
               "13"
             ],
             [
@@ -149,8 +149,8 @@
               "78",
               "78",
               "120",
-              "160,000",
-              "5d",
+              "120,000",
+              "4d 12h",
               "14"
             ],
             [
@@ -158,8 +158,8 @@
               "84",
               "84",
               "130",
-              "220,000",
-              "9d",
+              "150,000",
+              "6d",
               "15"
             ],
             [
@@ -167,9 +167,18 @@
               "92",
               "92",
               "140",
-              "335,000",
-              "14d",
+              "280,000",
+              "8d 12h",
               "16"
+            ],
+            [
+              "15",
+              "100",
+              "100",
+              "150",
+              "430,000",
+              "12d 12h",
+              "17"
             ]
           ]
         },
@@ -237,6 +246,10 @@
         {
           "file": "File:Minion9.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/1/12/Minion9.png/revision/latest?cb=20201212211934"
+        },
+        {
+          "file": "File:Minion15.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/5/5e/Minion15.png/revision/latest?cb=20261113185343"
         }
       ],
       "unverified": [
@@ -258,7 +271,8 @@
         "11": 15,
         "12": 16,
         "13": 17,
-        "14": 18
+        "14": 18,
+        "15": 19
       }
     },
     {
@@ -397,8 +411,8 @@
               "187",
               "187",
               "1,150",
-              "107,500",
-              "5d",
+              "95,000",
+              "4d 12h",
               "12"
             ],
             [
@@ -406,8 +420,8 @@
               "200",
               "200",
               "1,350",
-              "125,000",
-              "5d 12h",
+              "115,000",
+              "5d",
               "13"
             ],
             [
@@ -415,8 +429,8 @@
               "213",
               "213",
               "1,500",
-              "175,000",
-              "6d 12h",
+              "135,000",
+              "5d 12h",
               "14"
             ],
             [
@@ -424,8 +438,8 @@
               "225",
               "225",
               "1,600",
-              "240,000",
-              "10d",
+              "155,000",
+              "6d 12h",
               "15"
             ],
             [
@@ -433,9 +447,18 @@
               "250",
               "250",
               "1,950",
-              "340,000",
-              "14d 12h",
+              "285,000",
+              "10d 12h",
               "16"
+            ],
+            [
+              "16",
+              "275",
+              "275",
+              "2,150",
+              "440,000",
+              "13d 12h",
+              "17"
             ]
           ]
         },
@@ -511,6 +534,10 @@
         {
           "file": "File:Hog Rider9.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/8/81/Hog_Rider9.png/revision/latest?cb=20230613101521"
+        },
+        {
+          "file": "File:Hog Rider16.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/7/75/Hog_Rider16.png/revision/latest?cb=20261113185657"
         }
       ],
       "unverified": [
@@ -533,7 +560,8 @@
         "12": 15,
         "13": 16,
         "14": 17,
-        "15": 18
+        "15": 18,
+        "16": 19
       }
     },
     {
@@ -645,8 +673,8 @@
               "196",
               "352.8",
               "1,800",
-              "77,500",
-              "3d",
+              "70,000",
+              "2d 18h",
               "11"
             ],
             [
@@ -654,8 +682,8 @@
               "208",
               "374.4",
               "2,000",
-              "105,000",
-              "4d 12h",
+              "95,000",
+              "4d",
               "12"
             ],
             [
@@ -663,8 +691,8 @@
               "223",
               "401.4",
               "2,400",
-              "120,000",
-              "5d",
+              "110,000",
+              "4d 12h",
               "13"
             ],
             [
@@ -672,8 +700,8 @@
               "238",
               "428.4",
               "2,600",
-              "170,000",
-              "6d",
+              "140,000",
+              "5d",
               "14"
             ],
             [
@@ -681,9 +709,18 @@
               "255",
               "459",
               "2,900",
-              "340,000",
-              "14d",
+              "235,000",
+              "9d 12h",
               "15"
+            ],
+            [
+              "13",
+              "272",
+              "489.6",
+              "3,400",
+              "370,000",
+              "10d 12h",
+              "17"
             ]
           ]
         },
@@ -743,6 +780,10 @@
         {
           "file": "File:Valkyrie9.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/3/30/Valkyrie9.png/revision/latest?cb=20230613100925"
+        },
+        {
+          "file": "File:Valkyrie13.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/a/aa/Valkyrie13.png/revision/latest?cb=20261113145316"
         }
       ],
       "unverified": [
@@ -762,7 +803,8 @@
         "9": 14,
         "10": 15,
         "11": 16,
-        "12": 17
+        "12": 17,
+        "13": 19
       }
     },
     {
@@ -927,8 +969,8 @@
               "850",
               "3",
               "8,500",
-              "105,000",
-              "5d",
+              "95,000",
+              "4d 12h",
               "12"
             ],
             [
@@ -938,8 +980,8 @@
               "900",
               "3",
               "8,800",
-              "122,500",
-              "5d 12h",
+              "110,000",
+              "5d",
               "13"
             ],
             [
@@ -949,8 +991,8 @@
               "950",
               "4",
               "9,200",
-              "175,000",
-              "6d",
+              "135,000",
+              "5d 12h",
               "14"
             ],
             [
@@ -960,8 +1002,8 @@
               "1,000",
               "4",
               "9,600",
-              "230,000",
-              "10d",
+              "160,000",
+              "6d 12h",
               "15"
             ],
             [
@@ -971,9 +1013,20 @@
               "1,050",
               "4",
               "10,600",
-              "350,000",
-              "14d 12h",
+              "295,000",
+              "10d 12h",
               "16"
+            ],
+            [
+              "16",
+              "140",
+              "336",
+              "1,100",
+              "4",
+              "11,800",
+              "455,000",
+              "14d",
+              "17"
             ]
           ]
         }
@@ -1034,6 +1087,10 @@
         {
           "file": "File:Golem9.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/6/69/Golem9.png/revision/latest?cb=20201211063733"
+        },
+        {
+          "file": "File:Golem16.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/3/3c/Golem16.png/revision/latest?cb=20261113145303"
         }
       ],
       "unverified": [
@@ -1056,7 +1113,8 @@
         "12": 15,
         "13": 16,
         "14": 17,
-        "15": 18
+        "15": 18,
+        "16": 19
       }
     },
     {
@@ -1173,8 +1231,8 @@
               "15",
               "1",
               "540",
-              "150,000",
-              "5d 12h",
+              "125,000",
+              "4d 12h",
               "13"
             ],
             [
@@ -1185,8 +1243,8 @@
               "16",
               "1",
               "560",
-              "180,000",
-              "7d 6h",
+              "175,000",
+              "7d",
               "14"
             ],
             [
@@ -1197,9 +1255,21 @@
               "16",
               "2",
               "650",
-              "355,000",
-              "15d 12h",
+              "300,000",
+              "10d",
               "16"
+            ],
+            [
+              "9",
+              "300",
+              "210",
+              "5",
+              "16",
+              "2",
+              "750",
+              "460,000",
+              "14d 12h",
+              "17"
             ]
           ]
         },
@@ -1247,6 +1317,10 @@
         {
           "file": "File:Witch8.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/f/ff/Witch8.png/revision/latest?cb=20260715052946"
+        },
+        {
+          "file": "File:Witch9.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/c/cc/Witch9.png/revision/latest?cb=20261113185553"
         }
       ],
       "unverified": [
@@ -1262,7 +1336,8 @@
         "5": 12,
         "6": 15,
         "7": 16,
-        "8": 18
+        "8": 18,
+        "9": 19
       }
     },
     {
@@ -1304,7 +1379,7 @@
             "Lava Pups Spawned (After Death) / On Offense",
             "Lava Pups Spawned (After Death) / On Defense",
             "Hitpoints",
-            "Research Cost (Dark Elixir) / Research Cost",
+            "Research Cost (Dark Elixir)",
             "Research Time",
             "Laboratory Level Required"
           ],
@@ -1365,8 +1440,8 @@
               "16",
               "12",
               "7,600",
-              "60,000",
-              "4d",
+              "50,000",
+              "3d 12h",
               "10"
             ],
             [
@@ -1389,8 +1464,8 @@
               "20",
               "14",
               "8,500",
-              "200,000",
-              "8d",
+              "190,000",
+              "7d 12h",
               "14"
             ],
             [
@@ -1401,9 +1476,21 @@
               "22",
               "15",
               "9,500",
-              "345,000",
-              "15d 6h",
+              "285,000",
+              "10d 12h",
               "16"
+            ],
+            [
+              "9",
+              "26",
+              "52",
+              "500",
+              "24",
+              "16",
+              "11,000",
+              "375,000",
+              "11d",
+              "17"
             ]
           ]
         },
@@ -1455,6 +1542,10 @@
         {
           "file": "File:Lava Hound8.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/b/ba/Lava_Hound8.png/revision/latest?cb=20260715072920"
+        },
+        {
+          "file": "File:Lava Hound9.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/3/30/Lava_Hound9.png/revision/latest?cb=20261113185524"
         }
       ],
       "unverified": [
@@ -1470,7 +1561,8 @@
         "5": 12,
         "6": 13,
         "7": 16,
-        "8": 18
+        "8": 18,
+        "9": 19
       }
     },
     {
@@ -1555,8 +1647,8 @@
               "102",
               "224.4",
               "505",
-              "85,000",
-              "4d",
+              "75,000",
+              "3d 12h",
               "11"
             ],
             [
@@ -1564,8 +1656,8 @@
               "108",
               "237.6",
               "530",
-              "110,000",
-              "6d",
+              "100,000",
+              "5d 12h",
               "12"
             ],
             [
@@ -1591,8 +1683,8 @@
               "140",
               "308",
               "700",
-              "260,000",
-              "10d",
+              "205,000",
+              "8d",
               "15"
             ],
             [
@@ -1600,9 +1692,18 @@
               "160",
               "352",
               "860",
-              "360,000",
-              "15d",
+              "245,000",
+              "9d",
               "16"
+            ],
+            [
+              "11",
+              "180",
+              "396",
+              "1,050",
+              "385,000",
+              "11d 12h",
+              "17"
             ]
           ]
         },
@@ -1662,6 +1763,10 @@
         {
           "file": "File:Bowler9.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/4/49/Bowler9.png/revision/latest?cb=20251205143105"
+        },
+        {
+          "file": "File:Bowler11.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/7/73/Bowler11.png/revision/latest?cb=20261113185141"
         }
       ],
       "unverified": [
@@ -1679,7 +1784,8 @@
         "7": 15,
         "8": 16,
         "9": 17,
-        "10": 18
+        "10": 18,
+        "11": 19
       }
     },
     {
@@ -1724,7 +1830,7 @@
             "Freeze Time After Death / On Offense",
             "Freeze Time After Death / On Defense",
             "Hitpoints",
-            "Research Cost (Dark Elixir) / Research Cost",
+            "Research Cost (Dark Elixir)",
             "Research Time",
             "Laboratory Level Required"
           ],
@@ -1770,7 +1876,7 @@
               "2.75s",
               "3,200",
               "50,000",
-              "3d 6h",
+              "3d",
               "10"
             ],
             [
@@ -1780,8 +1886,8 @@
               "7.0s",
               "3.0s",
               "3,400",
-              "62,500",
-              "4d",
+              "55,000",
+              "3d 12h",
               "10"
             ],
             [
@@ -1791,8 +1897,8 @@
               "7.5s",
               "3.25s",
               "3,600",
-              "110,000",
-              "6d 12h",
+              "100,000",
+              "6d",
               "12"
             ],
             [
@@ -1802,8 +1908,8 @@
               "8s",
               "3.5s",
               "3,900",
-              "140,000",
-              "7d 12h",
+              "130,000",
+              "7d",
               "13"
             ],
             [
@@ -1813,8 +1919,8 @@
               "8.5s",
               "3.5s",
               "4,200",
-              "180,000",
-              "8d",
+              "170,000",
+              "7d 12h",
               "14"
             ],
             [
@@ -1824,8 +1930,8 @@
               "9s",
               "3.5s",
               "4,350",
-              "280,000",
-              "10d 14h",
+              "225,000",
+              "8d 12h",
               "15"
             ]
           ]
@@ -1945,8 +2051,8 @@
               "42%",
               "60%",
               "400",
-              "57,500",
-              "5d",
+              "45,000",
+              "4d",
               "10"
             ],
             [
@@ -1971,9 +2077,22 @@
               "46%",
               "68%",
               "500",
-              "370,000",
-              "15d 12h",
+              "275,000",
+              "10d",
               "16"
+            ],
+            [
+              "5",
+              "145",
+              "87",
+              "580",
+              "320",
+              "48%",
+              "70%",
+              "560",
+              "425,000",
+              "12d 12h",
+              "17"
             ]
           ]
         }
@@ -1998,6 +2117,10 @@
         {
           "file": "File:Headhunter4.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/d/d3/Headhunter4.png/revision/latest?cb=20260427191831"
+        },
+        {
+          "file": "File:Headhunter5.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/6/68/Headhunter5.png/revision/latest?cb=20261113185418"
         }
       ],
       "unverified": [
@@ -2009,7 +2132,8 @@
         "1": 12,
         "2": 12,
         "3": 13,
-        "4": 18
+        "4": 18,
+        "5": 19
       }
     },
     {
@@ -2072,8 +2196,8 @@
               "166.5",
               "22%",
               "1,650",
-              "90,000",
-              "6d",
+              "75,000",
+              "5d",
               "11"
             ],
             [
@@ -2082,8 +2206,8 @@
               "180",
               "24%",
               "1,800",
-              "135,000",
-              "7d 12h",
+              "125,000",
+              "7d",
               "12"
             ],
             [
@@ -2092,8 +2216,8 @@
               "193.5",
               "26%",
               "1,950",
-              "160,000",
-              "8d",
+              "150,000",
+              "7d 12h",
               "13"
             ]
           ]
@@ -2195,8 +2319,8 @@
               "85",
               "89.25",
               "1,400",
-              "125,000",
-              "8d",
+              "110,000",
+              "7d",
               "12"
             ],
             [
@@ -2205,8 +2329,8 @@
               "90",
               "99",
               "1,500",
-              "175,000",
-              "9d",
+              "130,000",
+              "7d 12h",
               "13"
             ],
             [
@@ -2215,8 +2339,8 @@
               "95",
               "104.5",
               "1,600",
-              "187,500",
-              "11d",
+              "150,000",
+              "8d",
               "14"
             ],
             [
@@ -2225,8 +2349,8 @@
               "105",
               "120.75",
               "1,700",
-              "300,000",
-              "12d",
+              "215,000",
+              "8d 12h",
               "15"
             ],
             [
@@ -2235,9 +2359,19 @@
               "115",
               "132.25",
               "1,850",
-              "380,000",
-              "15d 12h",
+              "340,000",
+              "12d 12h",
               "16"
+            ],
+            [
+              "7",
+              "125",
+              "125",
+              "150",
+              "2,000",
+              "415,000",
+              "13d",
+              "17"
             ]
           ]
         }
@@ -2262,6 +2396,10 @@
         {
           "file": "File:Druid6.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/7/7c/Druid6.png/revision/latest?cb=20260427191731"
+        },
+        {
+          "file": "File:Druid7.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/8/88/Druid7.png/revision/latest?cb=20261113185450"
         }
       ],
       "unverified": [
@@ -2275,7 +2413,8 @@
         "3": 15,
         "4": 16,
         "5": 17,
-        "6": 18
+        "6": 18,
+        "7": 19
       }
     },
     {
@@ -2324,24 +2463,24 @@
               "2",
               "20",
               "1,620",
-              "200,000",
-              "9d",
+              "175,000",
+              "8d 12h",
               "13"
             ],
             [
               "3",
               "21",
               "1,710",
-              "260,000",
-              "11d",
+              "200,000",
+              "9d",
               "14"
             ],
             [
               "4",
               "22",
               "1,800",
-              "320,000",
-              "15d",
+              "265,000",
+              "11d 12h",
               "15"
             ]
           ]
@@ -2460,9 +2599,20 @@
               "3,050",
               "28",
               "56",
-              "380,000",
-              "15d 12h",
+              "355,000",
+              "13d",
               "16"
+            ],
+            [
+              "5",
+              "5",
+              "10",
+              "3,300",
+              "29",
+              "58",
+              "435,000",
+              "13d 12h",
+              "17"
             ]
           ]
         }
@@ -2487,6 +2637,10 @@
         {
           "file": "File:Ruin Witch4.png",
           "url": "https://static.wikia.nocookie.net/clashofclans/images/e/ec/Ruin_Witch4.png/revision/latest?cb=20260614153114"
+        },
+        {
+          "file": "File:Ruin Witch5.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/9/96/Ruin_Witch5.png/revision/latest?cb=20261113185630"
         }
       ],
       "unverified": [
@@ -2498,11 +2652,12 @@
         "1": 16,
         "2": 16,
         "3": 17,
-        "4": 18
+        "4": 18,
+        "5": 19
       }
     }
   ],
   "unverified": [],
-  "note": "Normal stats, costs, and times from the Clash of Clans wiki. Hall caps use Dark Barracks and Laboratory requirements; remaining verification notes are listed per item.",
+  "note": "Includes the Town Hall 19 update (Nov 16, 2026), read from the wiki Nov 25, 2026. Normal stats, costs, and times from the Clash of Clans wiki. Hall caps use Dark Barracks and Laboratory requirements; remaining verification notes are listed per item.",
   "patchNotes": "https://supercell.com/en/games/clashofclans/blog/news/balance-changes-incoming-october-2026/"
 }

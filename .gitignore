@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+.env*
+.dev.vars*
+*.sqlite*
+*.log
+__pycache__/
+worker/wrangler.live.jsonc
+worker/dist/
+test-results/

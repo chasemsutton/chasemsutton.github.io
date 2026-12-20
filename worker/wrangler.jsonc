@@ -1,0 +1,12 @@
+{
+  "name": "clashref-planner-preview",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {"SITE": "https://chasemsutton.github.io"},
+  "d1_databases": [{"binding":"DB","database_name":"clashref-planner-preview","database_id":"00000000-0000-0000-0000-000000000000"}],
+  "ratelimits": [{"name":"LIMIT","namespace_id":"8281611","simple":{"limit":60,"period":60}}],
+  "triggers": {"crons":["* * * * *"]}
+}

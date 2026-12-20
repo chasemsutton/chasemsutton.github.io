@@ -1,0 +1,17 @@
+{
+  "clashofclans.js": {
+    "repo": "clashperk/clashofclans.js",
+    "ref": "5bbbe062df00c5e172cecf732c6e2358da51f025",
+    "files": [
+      "src/util/units.json"
+    ]
+  },
+  "ClashKingAssets": {
+    "repo": "ClashKingInc/ClashKingAssets",
+    "ref": "9446c022333c591c4cab4422d745f4e90b1d3b00",
+    "files": [
+      "assets/static_data/buildings.json",
+      "assets/static_data/traps.json"
+    ]
+  }
+}

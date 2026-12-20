@@ -70,7 +70,7 @@
               "3",
               "6s",
               "3,500",
-              "30s",
+              "Instant",
               "1"
             ],
             [
@@ -3240,6 +3240,6 @@
     }
   ],
   "unverified": [],
-  "note": "Hidden review data from current wiki tables. Normal values; no discounts applied. See verification gaps before unlocking.",
+  "note": "Normal upgrade costs and times; no event discounts applied.",
   "patchNotes": "https://supercell.com/en/games/clashofclans/blog/news/balance-changes-incoming-october-2026/"
 }

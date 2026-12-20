@@ -56,6 +56,12 @@
      "label": "Pets",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/6/62/Avatar_L.A.S.S.I.png/revision/latest?cb=20210413063518",
      "data": "data/pets.json"
+    },
+    {
+     "id": "squads",
+     "label": "Squads",
+     "img": "https://static.wikia.nocookie.net/clashofclans/images/6/66/Avatar_Barch_Squad.png/revision/latest?cb=20261115142955",
+     "data": "data/squads.json"
     }
    ]
   },
@@ -66,49 +72,53 @@
      "id": "defenses",
      "label": "Defenses",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/f/fa/Archer_Tower21.png/revision/latest?cb=20221223040422",
-     "data": null
+     "data": "data/defenses.json",
+     "leadingCategories": [
+      "walls"
+     ]
     },
     {
      "id": "traps",
      "label": "Traps",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/9/9a/Bomb13.png/revision/latest?cb=20241127134105",
-     "data": null
+     "data": "data/traps.json"
     },
     {
      "id": "army",
      "label": "Army Buildings",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/c/c6/Army_Camp14.png/revision/latest?cb=20260425143241",
-     "data": null
+     "data": "data/army.json"
     },
     {
      "id": "resource",
      "label": "Resource Buildings",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/7/71/Gold_Mine17.png/revision/latest?cb=20251118165804",
-     "data": null
+     "data": "data/resource.json"
     },
     {
      "id": "walls",
      "label": "Walls",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/4/4d/Wall19.png/revision/latest?cb=20260226043604",
-     "data": null
+     "data": "data/walls.json",
+     "hiddenFromHome": true
     },
     {
      "id": "townhall",
      "label": "Town Hall",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/7/76/Town_Hall18.png/revision/latest?cb=20251117162127",
-     "data": null
+     "data": "data/townhall.json"
     },
     {
      "id": "crafted",
      "label": "Crafted Defenses",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/9/97/Hot_Candle4-1.png/revision/latest?cb=20260713110056",
-     "data": null
+     "data": "data/crafted.json"
     },
     {
      "id": "supercharge",
      "label": "Supercharges",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/8/86/Icon_Supercharge.png/revision/latest?cb=20240909141818",
-     "data": null
+     "data": "data/supercharge.json"
     }
    ]
   },
@@ -119,31 +129,41 @@
      "id": "bbtroops",
      "label": "Builder Troops",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/1/12/Avatar_Raged_Barbarian.png/revision/latest?cb=20170525070542",
-     "data": null
+     "data": "data/bbtroops.json"
     },
     {
      "id": "bbheroes",
      "label": "Builder Heroes",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/f/f5/Avatar_Battle_Machine.png/revision/latest?cb=20230518083324",
-     "data": null
+     "data": "data/bbheroes.json"
     },
     {
      "id": "bbdefenses",
      "label": "Builder Defenses",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/d/df/Double_Cannon10.png/revision/latest?cb=20230516071432",
-     "data": null
+     "data": "data/bbdefenses.json",
+     "leadingCategories": [
+      "bbwalls"
+     ]
     },
     {
      "id": "bbtraps",
      "label": "Builder Traps",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/1/1e/Push_Trap10.png/revision/latest?cb=20230517082021",
-     "data": null
+     "data": "data/bbtraps.json"
     },
     {
      "id": "bbbuildings",
      "label": "Builder Buildings",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/8/87/Builder_Hall10.png/revision/latest?cb=20230516070454",
-     "data": null
+     "data": "data/bbbuildings.json"
+    },
+    {
+     "id": "bbwalls",
+     "label": "Builder Walls",
+     "img": "https://static.wikia.nocookie.net/clashofclans/images/1/10/Wall10B.png/revision/latest?cb=20230517053328",
+     "data": "data/bbwalls.json",
+     "hiddenFromHome": true
     }
    ]
   }
