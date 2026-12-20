@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 260" preserveAspectRatio="xMidYMax slice">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#613d48"/><stop offset=".85" stop-color="#ff9552"/></linearGradient>
+<path id="pine" d="m0 0-9 21h4l-10 18h7l-13 21h17v8h8v-8h17L8 39h7L5 21h4z"/>
+<g id="stand"><use href="#pine" x="0" y="12"/><use href="#pine" x="26"/><use href="#pine" x="58" y="18"/><use href="#pine" x="85" y="3"/></g></defs>
+<path fill="url(#sky)" d="M0 0h900v260H0z"/>
+<circle cx="690" cy="137" r="107" fill="#ffb559" opacity=".14"/><circle cx="690" cy="137" r="89" fill="#ffda82" opacity=".28"/>
+<path fill="#ffdaa0" opacity=".24" d="m331 92 90-7 14-9 76 5 21 7 64 5zm386-41 55-8 12-7 68 6 29 9Z"/>
+<path fill="#874747" d="m0 180 300-35 70-34 45 17 80-70 81 78 79-26 94 9 51-41 32 20 46-44 48 46v170H0"/>
+<path fill="#ffc186" opacity=".54" d="m456 92 39-34 37 36-32-19-11 10-8-2zm395-13 27-25 25 26-25-13-5 9-6-3z"/>
+<path fill="#593643" d="m0 170 320-50 64 12 48-14 94 57 63-36 58 33 140-20 57-36 56 7v137H0"/>
+<g fill="#392b38"><use href="#stand" x="400" y="142"/><use href="#stand" x="503" y="151"/><use href="#stand" x="781" y="135"/><use href="#stand" x="861" y="118"/></g>
+<path fill="#2a2530" d="M0 218q230-48 420-28t239 16q144-36 241-31v85H0"/>
+<g fill="#211f28"><use href="#stand" x="366" y="195"/><use href="#stand" x="445" y="208"/><use href="#stand" x="826" y="168"/></g>
+<path fill="#211f28" d="m0 241 382-15 140 4 121-15 107 3 110-20 40 3v59H0"/></svg>

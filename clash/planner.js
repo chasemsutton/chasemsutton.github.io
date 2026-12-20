@@ -19,6 +19,9 @@ const Planner = (() => {
   const page = () => location.hash.split("/")[2] || "overview";
   const dates = (t) =>
     new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const finishDate = new Intl.DateTimeFormat(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
   const visible = () => rows.filter((r) => r.builder === builder);
   const sum = M.total;
   const button = (act, label, id = "", cls = "") =>
@@ -139,7 +142,7 @@ const Planner = (() => {
   function home() {
     app.insertAdjacentHTML(
       "afterbegin",
-      `<div class="vp vp-entry"><a href="#/village"><span class="vp-mark">⌂</span><span><strong>My village</strong><small id="vp-summary">Import an export or try the sample planner</small></span><b>›</b></a>${previewSite ? '<div class="vp-preview">Planner preview · <a href="https://clashref.github.io/">Main reference ↗</a></div>' : ""}</div>`,
+      `<div class="vp vp-entry"><a href="#/village"><img src="crest.svg" width="40" height="45" alt=""><span><strong>ClashPlan</strong><small id="vp-summary">Import an export or try the sample planner</small></span><b>›</b></a>${previewSite ? '<div class="vp-preview">Planner preview · <a href="https://clashref.github.io/">Main reference ↗</a></div>' : ""}</div>`,
     );
     ready().then(() => {
       if (active && $("#vp-summary"))
@@ -167,8 +170,8 @@ const Planner = (() => {
         high = Math.max(...levels);
       const badge = document.createElement("span");
       badge.className = "vp-owned";
-      badge.textContent = "Yours ? " + (low === high ? low : low + "?" + high);
-      badge.title = tag() + " ? " + sum(own) + " owned";
+      badge.textContent = "Yours · " + (low === high ? low : low + "–" + high);
+      badge.title = tag() + " · " + sum(own) + " owned";
       if (own.every((r) => r.cap && r.level >= r.cap)) badge.classList.add("vp-max");
       label.append(badge);
     }
@@ -193,12 +196,12 @@ const Planner = (() => {
     const parts = [...totals].map(([k, n]) => fmt(n) + " " + k);
     parts.push(seconds ? fmtDuration(seconds) : "Instant");
     return note(
-      "<b>To your hall cap ? " +
+      "<b>To your hall cap · " +
         fmt(steps) +
         " upgrade" +
         (steps === 1 ? "" : "s") +
         "</b><br>" +
-        esc(parts.join(" ? ")) +
+        esc(parts.join(" · ")) +
         "<br>Across owned copies, excluding upgrades in progress." +
         (missing ? " Some costs or times are unavailable." : ""),
     );
@@ -216,7 +219,7 @@ const Planner = (() => {
     );
   }
   function icon(r) {
-    return `<span class="vp-icon" aria-hidden="true">${esc(r.name[0])}${r.image ? img(r.image, "") : ""}</span>`;
+    return `<span class="vp-icon" aria-hidden="true"><b>${esc(r.name[0])}</b>${r.image ? img(r.image, "") : ""}</span>`;
   }
   function name(r) {
     const link = `#/c/${r.category}/${encodeURIComponent(r.full)}?from=${encodeURIComponent(location.hash)}`;
@@ -238,38 +241,76 @@ const Planner = (() => {
     const max = r.cap && r.level >= r.cap,
       g = M.candidate(rows, active.plan, r);
     const state = r.end ? "Upgrading" : max ? "At cap" : r.next ? "Planned" : "No data";
-    return `<div class="vp-row">${compact ? "" : icon(r)}<div><strong>${compact ? "" : name(r) + " · "}Lv ${r.level}${r.cap ? " / " + r.cap : ""}${r.count > 1 ? " × " + r.count : ""}</strong>
+    return `<div class="vp-row">${compact ? "" : icon(r)}<div>${compact ? "" : `<strong>${name(r)}</strong>`}<small>Lv ${r.level}${r.cap ? " / " + r.cap : ""}${r.count > 1 ? " × " + r.count : ""}</small>
       ${r.next && !r.end ? `<small>${esc(price(r.next, r.category).text)}</small>` : ""}</div>
       ${g ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : `<small>${state}</small>`}</div>`;
   }
+  function timerCard(items, cooldown = false) {
+    if (!items.length) return "";
+    return `<section class="vp-panel">${heading(cooldown ? "Cooldowns" : "Upgrades in progress", counter(items))}
+      ${items.map((r) => `<div class="vp-row">${icon(r)}
+        <div><strong>${name(r)}</strong><small>${cooldown ? "Cooldown" : "Lv " + r.level + " → " + (r.level + 1)}</small></div>
+        <div class="vp-right"><strong data-end="${r.end}"></strong><small title="${dates(r.end)}">${finishDate.format(r.end * 1000)}</small></div></div>`).join("")}
+      ${note("Expected times from the last export. Import again to confirm.")}</section>`;
+  }
+  function cooldowns(list) {
+    const raw = current();
+    const items = [];
+    const helpers = new Map();
+    for (const r of list) {
+      for (const end of r.cooldowns) {
+        if (r.group === "helpers" && !r.category) helpers.set(end, (helpers.get(end) || 0) + r.count);
+        else items.push({ ...r, end });
+      }
+    }
+    for (const [end, n] of helpers) items.push({ name: n > 1 ? `Helpers × ${n}` : "Helper", end });
+    for (const [field, end] of M.cooldowns(raw.boosts, raw.timestamp)) {
+      if (field.startsWith("clocktower") !== builder) continue;
+      const label = field.split("_")[0];
+      const name = label === "clocktower" ? "Clock Tower" : label.charAt(0).toUpperCase() + label.slice(1);
+      const unit = list.find((r) => r.name === name);
+      items.push({ ...unit, name, end });
+    }
+    return items.sort((a, b) => a.end - b.end);
+  }
+  const counter = (list) => `<em>${list.length}</em>`;
+  function nextUpgrade(timers) {
+    const next = timers.find((r) => r.end > Date.now() / 1000);
+    if (!next) return timers.length ? "Upgrades expected ready" : "No active upgrade timers";
+    return `Next up &nbsp; <b>${esc(next.name)}</b> <strong data-end="${next.end}"></strong>`;
+  }
+  const emptyPlan = () => '<div class="vp-empty">No upgrades queued.<a href="#/village/upgrades">Choose an upgrade →</a></div>';
   function overview() {
     const list = visible(),
       hall = list.find((r) => r.id === (builder ? 1000034 : 1000001));
     if (!hall) return note("No Builder Base in this export.");
     const known = list.filter((r) => r.cap),
-      max = sum(known.filter((r) => r.level >= r.cap)),
-      all = sum(known);
+      max = sum(known.filter((r) => r.level >= r.cap));
     const timers = list.filter((r) => r.end).sort((a, b) => a.end - b.end);
-    const next = goals().find((x) => x.status === "Planned");
-    return `<section class="vp-hero">${icon(hall)}<div><small>${builder ? "BUILDER BASE" : "HOME VILLAGE"}</small>
-      <h2>${esc(hall.name)} ${hall.level}</h2><b>${max} of ${all}</b> at hall cap
-      <progress value="${max}" max="${all || 1}"></progress></div></section>
-      <div class="vp-panel">${heading("Upgrade timers", String(timers.length))}
-      ${timers.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)} → ${r.level + 1}</strong><small>${dates(r.end)}</small></div><b data-end="${r.end}"></b></div>`).join("") || note("No upgrades in progress in this export.")}
-      ${note("Estimated from the last export. Import again after boosts, gems or cancellations.")}</div>
-      <div class="vp-panel">${heading("Up next", '<a href="#/village/plan">My plan ›</a>')}
-      ${next ? goalRow(next) : note("Choose upgrades to build your plan.")}
-      <a class="vp-action" href="#/village/upgrades">Browse upgrades →</a></div>
-      <div class="vp-panel">${heading("At hall cap")}
-      ${[...new Set(known.map((r) => r.group))]
-        .map((k) => {
-          const items = known.filter((r) => r.group === k),
-            done = sum(items.filter((r) => r.level >= r.cap));
-          return `<div class="vp-line"><span>${esc(k)}</span><progress max="${sum(items)}" value="${done}"></progress><b>${done} / ${sum(items)}</b></div>`;
-        })
-        .join(
-          "",
-        )}${note("Counts owned items with known hall limits. Unmapped items remain visible in Upgrades.")}</div>`;
+    const planned = goals().filter((g) => g.status === "Planned");
+    const queue = `<section class="vp-panel">${heading("Up next", counter(planned) + '<a href="#/village/plan">My plan →</a>')}
+      ${planned.slice(0, 3).map((g) => goalRow(g)).join("") || emptyPlan()}</section>`;
+    return `<section class="vp-hero">
+      <div><small>${esc(tag())} &nbsp; / &nbsp; ${builder ? "Builder Base" : "Home Village"}</small>
+        <h1>${esc(hall.name)} ${hall.level}</h1>
+        <p id="vp-next">${nextUpgrade(timers)}</p>
+        <a href="#/village/upgrades">Browse upgrades →</a>
+      </div>
+      <span class="vp-portrait">${hall.image ? img(hall.image, "", "lv") : ""}<img src="crest.svg" alt=""></span>
+    </section>
+    <div class="vp-columns">
+      <div>${timerCard(timers) || queue}${timerCard(cooldowns(list), true)}</div>
+      <div>${timers.length ? queue : ""}
+        <section class="vp-panel">${heading("Level progress", `<small>${max} / ${sum(known)} at cap</small>`)}
+          ${[...new Set(known.map((r) => r.group))].map((k) => {
+            const items = known.filter((r) => r.group === k),
+              done = sum(items.filter((r) => r.level >= r.cap));
+            return `<button class="vp-meter" data-group="${esc(k)}"><span>${esc(k)}</span><small>${done} / ${sum(items)}</small><progress aria-label="${esc(k)} at cap" max="${sum(items)}" value="${done}"></progress></button>`;
+          }).join("")}
+          ${note("Owned copies at their current hall cap. Items without level data appear in Upgrades.")}
+        </section>
+      </div>
+    </div>`;
   }
   function upgrades() {
     const groups = [...new Set(visible().map((r) => r.group))].sort();
@@ -277,7 +318,7 @@ const Planner = (() => {
       pairs
         .map(([k, t]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(t)}</option>`)
         .join("");
-    return `<div class="vp-panel"><div class="vp-filters"><input type="search" aria-label="Search village" placeholder="Search your village" id="vp-search" value="${esc(search)}">
+    return `<h1>Upgrades</h1><div class="vp-filters"><input type="search" aria-label="Search village" placeholder="Search your village" id="vp-search" value="${esc(search)}">
       <select id="vp-group" aria-label="Category"><option value="">All categories</option>${options(
         groups.map((k) => [k, k]),
         group,
@@ -291,8 +332,7 @@ const Planner = (() => {
         ],
         filter,
       )}</select></div>
-      ${note("Next level at your hall. Check other requirements in Reference. Active discounts apply.")}
-      <div id="vp-items"></div></div>`;
+      <section class="vp-panel"><div id="vp-items"></div>${note("Next level at your hall. Check other requirements in Reference. Active discounts apply.")}</section>`;
   }
   function refreshList() {
     const list = visible().filter(
@@ -337,11 +377,11 @@ const Planner = (() => {
       time += g.cost?.seconds || 0;
       for (const [k, n] of g.cost?.costs || []) totals.set(k, (totals.get(k) || 0) + n);
     }
-    return `<div class="vp-panel">${heading("My plan", '<a href="#/village/upgrades">+ Upgrades</a>')}
-      ${list.map(goalRow).join("") || note("Add upgrades from your inventory or a reference page.")}</div>
+    return `<h1>My plan</h1><div class="vp-panel">${heading("Upgrade plan", counter(list) + '<a href="#/village/upgrades">+ Add upgrade</a>')}
+      ${list.map(goalRow).join("") || emptyPlan()}</div>
       ${
         list.length
-          ? `<div class="vp-panel">${heading("Remaining work")}
+          ? `<div class="vp-panel">${heading("Estimated totals")}
       ${[...totals].map(([k, n]) => `<div class="vp-line">${esc(k)}<b>${fmt(n)}</b></div>`).join("")}
       <div class="vp-line">Combined time<b>${fmtDuration(time)}</b></div>
       ${note("Includes active discounts. Excludes started and completed upgrades. Parallel upgrades can finish sooner." + (unknown ? " Some data is missing." : ""))}</div>`
@@ -350,8 +390,12 @@ const Planner = (() => {
   }
   function history() {
     const all = active.exports;
+    const saved = `<section class="vp-panel">${heading("Saved exports", counter(all))}
+      <div class="vp-line">${dates(all[0].timestamp)}<small>Latest</small></div>
+      ${all.slice(1).map((x, i) => `<button data-compare="${i+1}" class="vp-line" aria-pressed="${compare === i+1}">${dates(x.timestamp)}<small>${compare === i+1 ? "Selected" : "Compare"}</small></button>`).join("")}
+      </section>`;
     if (all.length < 2)
-      return `<div class="vp-panel">${heading("History")}${note("Import a second export for this player to compare levels.")}</div>`;
+      return `<h1>History</h1>${saved}${note("Import a second export for this player to compare levels.")}`;
     const before = M.inventory(all[compare], catalog).filter((r) => r.builder === builder),
       after = visible();
     const levels = (list, id) => {
@@ -368,18 +412,18 @@ const Planner = (() => {
     const changed = [...new Map([...before, ...after].map((r) => [r.id, r])).values()].filter(
       (r) => levels(before, r.id) !== levels(after, r.id),
     );
-    return `<div class="vp-panel">${heading("Compare exports", all.length + " saved")}
-      <label>Compare the latest export with<select id="vp-compare">${all
+    return `<h1>History</h1><div class="vp-columns"><div class="vp-panel">${heading("Village changes")}
+      <label class="vp-compare">Compare the latest export with<select id="vp-compare">${all
         .slice(1)
         .map(
           (x, i) =>
             `<option value="${i + 1}" ${compare === i + 1 ? "selected" : ""}>${dates(x.timestamp)}</option>`,
         )
         .join("")}</select></label>
-      ${changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("") || note("No level or quantity changes between these exports.")}</div>`;
+      ${changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("") || note("No level or quantity changes between these exports.")}</div>${saved}</div>`;
   }
   function importer() {
-    return `<div class="vp-panel vp-import">${heading("Import village")}
+    return `${active ? "" : "<h1>Import</h1>"}<div class="${active ? "vp-columns" : "vp-single"}"><div class="vp-panel vp-box">${heading("Import village")}
       ${note("In Clash of Clans, open Settings → More Settings and copy your village data. Paste the JSON below or choose a saved export or backup.")}
       <textarea rows="4" aria-label="Village JSON" placeholder="Paste village JSON here" id="vp-json" spellcheck="false"></textarea>
       <div class="vp-buttons">${button("paste", "Import JSON", "", "vp-primary")}${button("file", "Choose file")}<input type="file" id="vp-file" accept=".json,.txt,application/json,text/plain" hidden></div>
@@ -387,12 +431,16 @@ const Planner = (() => {
       ${active ? "" : button("demo", "Try a sample village →", "", "vp-sample")}</div>
       ${
         active
-          ? `<div class="vp-panel">${heading(esc(tag()), active.exports.length + " exports")}
+          ? `<div class="vp-panel vp-box">${heading(esc(tag()), `<small>${active.exports.length} saved</small>`)}
       <div class="vp-buttons">${button("backup", "Download backup")}${button("delete", "Remove from device", "", "vp-danger")}</div></div>`
           : ""
-      }`;
+      }</div>`;
   }
   function tick() {
+    const next = $("#vp-next [data-end]");
+    if (next && +next.dataset.end <= Date.now() / 1000) {
+      $("#vp-next").innerHTML = nextUpgrade(visible().filter((r) => r.end).sort((a,b) => a.end - b.end));
+    }
     for (const el of document.querySelectorAll("[data-end]")) {
       const t = +el.dataset.end - Math.floor(Date.now() / 1000);
       el.textContent = t <= 0 ? "Expected ready" : fmtDuration(t).split(" ").slice(0, 2).join(" ");
@@ -400,51 +448,61 @@ const Planner = (() => {
     }
   }
   setInterval(tick, 1000);
+  function header(tab) {
+    const tabs = active ? [
+      ["overview", "Overview"], ["upgrades", "Upgrades"], ["plan", "My plan"], ["history", "History"],
+    ] : [["overview", "Welcome"], ["import", "Import"]];
+    const link = ([key, label]) =>
+      `<a href="#/village/${key}" ${tab === key ? 'aria-current="page"' : ""}>${label}</a>`;
+    $("#vp-header").innerHTML = `<div class="vp-bar">
+      <a class="vp-logo" href="#/village"><img src="crest.svg" width="36" height="40" alt="">Clash<span>Plan</span></a>
+      <nav class="vp-tabs" aria-label="Planner">${tabs.map(link).join("")}<a href="#/">Reference</a></nav>
+      <div class="vp-utilities">${link(["cloud", "Sync"])}
+        <button id="vp-settings" aria-controls="settings" aria-expanded="${!$("#settings").hidden}" aria-label="Settings">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.4"/><path d="M10 2h4l.6 2.6 2 .9 2.4-1.2 2.2 3.4-2 2 .1 2.6 2.2 1.8-1.8 3.7-2.7-.6-2 1.6-.5 2.9h-5L9 19l-2.1-1.5-2.8.6-1.7-3.7 2.3-2-.1-2.5-2-1.8 2.2-3.7L7.3 5.5l2.1-1z"/>
+          </svg><span>Settings</span>
+        </button>
+      </div>
+    </div>`;
+    $("#vp-settings").onclick = () => showSettings($("#settings").hidden);
+  }
+  function toolbar(tab) {
+    if (!active) return "";
+    const bases = ["home", "builder"].map((key, i) =>
+      `<button data-v="${key}" aria-pressed="${builder === Boolean(i)}">${i ? "Builder Base" : "Home Village"}</button>`
+    ).join("");
+    const options = villages.map((v) =>
+      `<option ${v === active ? "selected" : ""} value="${esc(v.tag)}">${v.tag === "#DEMO" ? "Sample village" : esc(v.tag)}</option>`
+    ).join("");
+    return `<div class="vp-toolbar">
+      ${["import","cloud"].includes(tab) ? `<h1>${tab === "import" ? "Import" : "Sync"}</h1>` : `<div class="vp-base">${bases}</div>`}
+      <div class="vp-tools">
+        ${villages.length > 1 ? `<small class="vp-fresh">${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)}</small>` : ""}
+        ${villages.length > 1 || tab === "cloud" || tab === "import"
+          ? `<select aria-label="Village" id="vp-switch">${options}</select>`
+          : `<small>${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)} · Saved locally</small>`}
+        ${tab === "import" ? "" : '<a class="vp-primary" href="#/village/import"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Import</a>'}
+      </div>
+    </div>`;
+  }
   async function show() {
-    setChrome("My village", true, false);
+    setChrome("ClashPlan", false, false);
     await ready();
     if (!location.hash.startsWith("#/village")) return;
+    const tab = page();
+    header(tab);
     if (error) {
       app.innerHTML = note(esc(error) + " Reload to retry.");
       return;
     }
-    const tab = page(),
-      display =
-        tab === "cloud"
-          ? () => VillageCloud.panel(active)
-          : !active
-            ? importer
-            : new Map([
-                ["upgrades", upgrades],
-                ["plan", plan],
-                ["history", history],
-                ["import", importer],
-              ]).get(tab) || overview;
-    const tabs = active
-      ? [
-          ["overview", "Overview"],
-          ["upgrades", "Upgrades"],
-          ["plan", "My plan"],
-          ["history", "History"],
-          ["import", "Import"],
-          ["cloud", "Sync"],
-        ]
-      : [
-          ["import", "Import"],
-          ["cloud", "Sync"],
-        ];
-    const tabKey = active || tab === "cloud" ? tab : "import";
-    app.innerHTML = `<div class="vp">
-      <div class="vp-toolbar"><a href="#/">‹ Reference</a>${previewSite ? "<small>PREVIEW</small>" : ""}
-      ${active ? `<select aria-label="Village" id="vp-switch">${villages.map((v) => `<option ${v === active ? "selected" : ""} value="${esc(v.tag)}">${v.tag === "#DEMO" ? "Sample village" : esc(v.tag)}</option>`).join("")}</select>` : ""}</div>
-      ${
-        active
-          ? `<div class="vp-base">${button("home", "Home Village", "", builder ? "" : "vp-chosen")}${button("builder", "Builder Base", "", builder ? "vp-chosen" : "")}</div>
-      <div class="vp-stamp">${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)} · Saved locally</div>`
-          : ""
-      }
-      <nav class="vp-tabs">${tabs.map(([k, label]) => `<a href="#/village/${k}" ${tabKey === k ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
-      ${display()}</div>`;
+    const views = new Map([["upgrades", upgrades], ["plan", plan], ["history", history]]);
+    const display = tab === "cloud" ? () => VillageCloud.panel(active)
+      : tab === "import" ? importer
+      : active ? views.get(tab) || overview
+      : VillageCloud.available ? () => VillageCloud.panel(null) : importer;
+    app.innerHTML = `<div class="vp">${toolbar(tab)}${display()}
+      ${previewSite ? '<footer class="vp-preview">ClashPlan preview · <a href="https://clashref.github.io/">Main reference ↗</a></footer>' : ""}</div>`;
     if ($("#vp-items")) refreshList();
     tick();
   }
@@ -518,6 +576,21 @@ const Planner = (() => {
     }
   }
   document.addEventListener("click", (e) => {
+    const meter = e.target.closest(".vp-meter");
+    if (meter) {
+      group = meter.dataset.group;
+      search = "";
+      filter = "all";
+      delete scrollPositions["#/village/upgrades"];
+      location.hash = "#/village/upgrades";
+      return;
+    }
+    const snapshot = e.target.closest("[data-compare]");
+    if (snapshot) {
+      compare = +snapshot.dataset.compare;
+      show().then(() => window.scrollTo(0, 0));
+      return;
+    }
     const b = e.target.closest("button[data-v]");
     if (!b) return;
     if (b.dataset.v === "file") return $("#vp-file").click();
@@ -561,7 +634,7 @@ const Planner = (() => {
   document.addEventListener(
     "error",
     (e) => {
-      if (e.target.matches?.(".vp-icon img")) e.target.remove();
+      if (e.target.matches?.(".vp-icon img, .vp-portrait .lv")) e.target.remove();
     },
     true,
   );

@@ -12,7 +12,7 @@ const VillageCloud = (() => {
     account = null,
     issued = "";
   const btn = (act, text, cls = "") => `<button data-v="cloud-${act}" class="${cls}">${text}</button>`;
-  const box = (title, body) => `<section class="vp-panel"><h2>${title}</h2>${body}</section>`;
+  const box = (title, body) => `<section class="vp-panel vp-box"><h2>${title}</h2>${body}</section>`;
   function panel(active) {
     if (!endpoint)
       return box(
@@ -21,24 +21,29 @@ const VillageCloud = (() => {
       <p class="vp-muted">Transfer a village between devices using a backup. Your plan and export history are included.</p><a href="#/village/import">Open import &amp; backups →</a>`,
       );
     if (!account)
-      return box(
-        "Sync with a passkey",
-        `<p>Sign in to use a private cloud copy, the upload API and Discord reminders. You choose which villages to send.</p>
-      <div class="vp-buttons">${btn("login", "Sign in", "vp-primary")}${btn("register", "Create account")}</div>
-      <p class="vp-muted">This passkey works on the preview site. Keep a local backup for the move to the main site. Sessions end on reload.</p>`,
-      );
+      return `<section class="vp-login vp-panel">
+        <img src="crest.svg" width="68" height="77" alt="">
+        <h1>Your village awaits</h1>
+        ${btn("login", "Sign in with passkey", "vp-primary")}
+        ${btn("register", "Create account")}
+        <p class="vp-muted">Sync your villages and plans, set Discord reminders and manage API uploads. Sign in again after a reload.</p>
+        ${active
+          ? '<a href="#/village">Back to my village →</a>'
+          : '<div class="vp-guest"><a href="#/village/import">Import a village</a><button data-v="demo" class="vp-sample">Try a sample village →</button></div>'}
+      </section>`;
     const existing = account.villages.find((v) => v.tag === active?.tag);
-    return (
+    return (active ? "" : "<h1>Cloud sync</h1>") + '<div class="vp-columns"><div>' + (
       box(
         "Cloud villages",
         `<p>${account.villages.length} of 5 villages · Latest 30 exports and plan per village</p>
+      ${!active || active.tag === "#DEMO" ? '<a href="#/village/import">Import a village to sync →</a>' : ""}
       ${active && active.tag !== "#DEMO" ? `<div class="vp-buttons">${btn("push", "Save " + esc(active.tag) + " to cloud", "vp-primary")}</div>` : ""}
       ${existing && existing.rev !== active.cloudRev ? "<p>New cloud version available. Download a local backup before loading it.</p>" : ""}
       ${account.villages.length ? `<label>Cloud copy<select id="vp-remote">${account.villages.map((v) => `<option ${v === existing ? "selected" : ""}>${esc(v.tag)}</option>`).join("")}</select></label>${btn("pull", "Load from cloud")}` : ""}
       <p class="vp-muted">Use Save after editing and Load on your other device. Loading merges history and replaces the local plan. Signing out keeps device data.</p>
       <div class="vp-buttons">${btn("refresh", "Refresh")}${btn("logout", "Sign out")}</div>`,
       ) +
-      box(
+      '</div><div>' + box(
         "Discord reminders",
         `<p>${account.webhook ? "Enabled" : "Off"} · Expected upgrade completions for all cloud villages. Notifications use your last synced timers, even when this page is closed.</p>
       ${
@@ -60,7 +65,7 @@ const VillageCloud = (() => {
         "Account",
         `<p class="vp-muted">Deleting this account removes all cloud villages, credentials and reminders.</p>${btn("delete", "Delete cloud account", "vp-danger")}`,
       )
-    );
+    ) + '</div></div>';
   }
   async function call(path, body = {}) {
     if (!endpoint) throw Error("Cloud sync unavailable.");
@@ -140,6 +145,7 @@ const VillageCloud = (() => {
       await call("/webhook", { url });
     }
     account = await call("/account");
+    if (act === "cloud-register" || act === "cloud-login") location.hash = "#/village/cloud";
   }
-  return { panel, action };
+  return { panel, action, available: Boolean(endpoint) };
 })();

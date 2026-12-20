@@ -65,7 +65,12 @@ function welcomeTownHall() {
   dialog.showModal();
 }
 $("#onlyTH").onchange = (e) => { S.only = e.target.checked; localStorage.setItem("cr.only", S.only ? "1" : "0"); render(); };
-$("#settingsBtn").onclick = () => { const p = $("#settings"); p.hidden = !p.hidden; $("#settingsBtn").setAttribute("aria-expanded", String(!p.hidden)); };
+function showSettings(open) {
+  $("#settings").hidden = !open;
+  $("#settingsBtn").setAttribute("aria-expanded", String(open));
+  $("#vp-settings")?.setAttribute("aria-expanded", String(open));
+}
+$("#settingsBtn").onclick = () => showSettings($("#settings").hidden);
 // A category hidden from Home is shown at the top of the category that leads with it
 // (Walls inside Defenses), so Back from its items returns there instead of to its own page.
 const hostCat = (id) => CATS?.groups.flatMap((g) => g.cats).find((c) => c.leadingCategories?.includes(id))?.id;
@@ -553,8 +558,15 @@ async function render() {
   try {
     if (!CATS) CATS = await fetch("data/categories.json", { cache: "no-cache" }).then((r) => r.json());
     if (version !== scrollVersion) return;
-    if (location.hash !== lastRoute) { if (r.unit) delete S.lvl[`${r.cat}|${r.unit}`]; lastRoute = location.hash; }
-    if (location.hash.startsWith("#/village")) return await Planner.show();
+    if (location.hash !== lastRoute) {
+      if (r.unit) delete S.lvl[`${r.cat}|${r.unit}`];
+      showSettings(false);
+      lastRoute = location.hash;
+    }
+    const planner = location.hash.startsWith("#/village");
+    document.body.classList.toggle("vp-mode", planner);
+    $("#vp-header").hidden = !planner;
+    if (planner) return await Planner.show();
     if (!r.cat) { home(); Planner.home(); return; }
     if (r.unit && catGroups(CACHE[r.cat] || {id: r.cat})[r.unit]) { location.hash = `#/c/${r.cat}?group=${groupSlug(r.unit)}`; return; }
     if (r.cat === "townhall" && /^Town Hall\/Giga (?:Tesla|Inferno)(?: \(TH1[3-6]\))?$/.test(r.unit || "")) {
@@ -909,5 +921,8 @@ installSearch();
 if (useServiceWorker) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 }
+// The retired site's default entry opens the planner. Keep #/ and deep reference links intact.
+if (!location.hash && !location.search && location.hostname === "chasemsutton.github.io")
+  history.replaceState(null, "", "#/village");
 welcomeTownHall();
 render();

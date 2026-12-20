@@ -1,6 +1,6 @@
 # Clash Reference planner preview
 
-The personal GitHub Pages site serves `/clash/`. This preview uses the public reference release `9f350f1`. The planner has no PC automation, production credentials or private village data. Open `/clash/#/village` to skip the manual hall picker and try the synthetic village.
+The personal GitHub Pages site opens ClashPlan at `/clash/` or `/clash/#/village`. First-time visitors can sign in, import a village or try the sample. Returning visitors see the locally saved village. Reference opens the catalog at `/clash/#/` and Settings controls the shared Gold Pass and event discounts. This preview uses the public reference release `9f350f1`. The planner has no PC automation, production credentials or private village data.
 
 ## Browser storage
 

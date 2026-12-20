@@ -66,6 +66,7 @@ globalThis.VillageModel = (() => {
             count: x.cnt || 1,
             image: unit.images?.[x.lvl] || unit.image,
             end: x.timer == null ? null : raw.timestamp + x.timer,
+            cooldowns: cooldowns(x, raw.timestamp).map(([, end]) => end),
           };
         }),
     );
@@ -80,6 +81,11 @@ globalThis.VillageModel = (() => {
     return rows;
   }
   const total = (rows) => rows.reduce((n, r) => n + r.count, 0);
+  function cooldowns(fields, stamp) {
+    return Object.entries(fields || {})
+      .filter(([key, seconds]) => key.includes("cooldown") && integer(seconds, 1, 31536000))
+      .map(([key, seconds]) => [key, stamp + seconds]);
+  }
   function progress(rows, g) {
     const same = rows.filter((r) => r.id === g.id && r.builder === g.builder);
     const have = total(same.filter((r) => r.level >= g.target));
@@ -142,5 +148,5 @@ globalThis.VillageModel = (() => {
       heroes2: [{ data: 28000003, lvl: 19 }],
     };
   }
-  return { check, checkPlan, inventory, progress, candidate, remove, total, merge, demo, tagOK };
+  return { check, checkPlan, inventory, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();
