@@ -226,6 +226,7 @@ function catView(cat) {
   const list = cat.units;
   app.innerHTML = updateNote(cat) + `<div class="grid units">${list.map((u) => { const m = maxAt(cat, u); return `<a class="tile unit ${m ? "" : "locked"}" href="#/c/${cat.id}/${encodeURIComponent(u.n)}">${img(u.av, u.n)}${levelPill(m, +u.l[u.l.length - 1][0], "Unlock at TH " + u.u)}<span class="lbl">${esc(u.n)}</span></a>`; }).join("")}</div>
   <p class="note">Badge = max level at TH${S.th}; gray cards show the unlock TH. Tap the TH button at top right to change Town Hall.</p>` + footer();
+  Planner.category();
 }
 function troopConnection(cat, u) {
   if (!["elixir", "dark", "super"].includes(cat.id)) return null;
@@ -402,6 +403,7 @@ function reviewCategory(cat) {
   app.innerHTML = reviewHallControl(cat) + filter + reviewNotice(cat) + `<div class="grid units">${tiles}</div>`;
   bindReviewHall(cat, () => reviewCategory(cat));
   fitQtyPills();
+  Planner.category();
   if (cat.id === "equip") $("#heroFilter").onchange = (e) => { location.hash = "#/c/equip" + (e.target.value ? "?hero=" + encodeURIComponent(e.target.value) : ""); };
 }
 // A wall's Qty pill drops just below the level pill when the tile is too narrow for both side by side.

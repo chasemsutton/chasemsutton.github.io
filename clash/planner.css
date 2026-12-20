@@ -77,3 +77,6 @@
  .vp-hero{padding:14px;gap:14px}
  .vp-toolbar small{display:none}
 }
+
+.tile.unit .lbl .vp-owned{display:block;color:#ffd291;font-weight:700;font-size:11px;line-height:1.35;margin-top:4px;letter-spacing:0;text-transform:none}
+.tile.unit .lbl .vp-owned.vp-max{color:#a1efac}
