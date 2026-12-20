@@ -35,4 +35,6 @@ Reminders are opt-in, restricted to Discord webhook URLs and sent from a shared 
 
 ## Promotion after review
 
-Port the planner files, reference integration points and catalog builder onto the latest main reference site. Regenerate the catalog from its current manifest and include the new JS and CSS in the Pages workflow's allowlist. Use separate production D1, Worker, secret, origin and service worker cache. Keep the personal site available as a preview. Do not publish to the main site until the owner approves.
+Port the planner files, reference integration points and catalog builder onto the latest main reference site. Regenerate the catalog from its current manifest and include the new JS and CSS in the Pages workflow's allowlist. Do not publish to the main site until the owner approves.
+
+The existing Worker and D1 database can be promoted together. Preserve HOOK_KEY, the upload endpoint and the single reminder schedule. Before switching, support linking a main-site passkey from an authenticated preview session and verify the new sign-in. The current schema stores only one credential per account and the Worker accepts only the preview origin. Use an explicit origin allowlist during migration and bind each challenge to its intended origin and RP ID. Provide backup import for local history because browser storage is separate on each host. After migration, isolate ongoing preview development from live data with a separate test deployment.

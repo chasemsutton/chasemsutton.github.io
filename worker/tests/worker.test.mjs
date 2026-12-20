@@ -92,6 +92,12 @@ test("dashboard count, repeated upgrades, quantity reconciliation and validation
   assert.throws(() => M.check({ ...raw, buildings: [] }));
   assert.equal(pending(raw, raw.timestamp).length, 4);
 });
+test("reject plain HTTP on a live deployment and allow local development", async () => {
+  const { env } = setup();
+  const request = new Request("http://127.0.0.1:8793/health");
+  assert.equal((await worker.fetch(request, env)).status, 403);
+  assert.equal((await worker.fetch(request, { ...env, SITE: "http://localhost:8792" })).status, 200);
+});
 test("account isolation, scope and quota", async () => {
   const { post, session } = setup();
   await session("a");

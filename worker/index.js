@@ -237,6 +237,8 @@ async function handle(req, env) {
 
 export default {
   async fetch(req, env) {
+    if (env.SITE.startsWith("https://") && new URL(req.url).protocol !== "https:")
+      return new Response("HTTPS required", { status: 403 });
     const origin = req.headers.get("Origin");
     if (origin && origin !== env.SITE) return new Response(null, { status: 403 });
     const headers = {

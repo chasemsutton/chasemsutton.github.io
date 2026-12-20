@@ -1,7 +1,7 @@
 "use strict";
 const VillageCloud = (() => {
   // Explicit origin binding. Never accept an API host from a link or backup.
-  const PREVIEW_API = "";
+  const PREVIEW_API = "https://clashref-planner-preview.sutton1611.workers.dev";
   const endpoint =
     location.origin === "http://localhost:8792"
       ? "http://127.0.0.1:8793"
@@ -25,7 +25,7 @@ const VillageCloud = (() => {
         "Sync with a passkey",
         `<p>Sign in to use a private cloud copy, the upload API and Discord reminders. You choose which villages to send.</p>
       <div class="vp-buttons">${btn("login", "Sign in", "vp-primary")}${btn("register", "Create account")}</div>
-      <p class="vp-muted">Preview accounts are separate from the main site. Save your passkey and keep a local backup. Sessions end on reload.</p>`,
+      <p class="vp-muted">This passkey works on the preview site. Keep a local backup for the move to the main site. Sessions end on reload.</p>`,
       );
     const existing = account.villages.find((v) => v.tag === active?.tag);
     return (
