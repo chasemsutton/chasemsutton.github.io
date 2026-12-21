@@ -11,6 +11,28 @@ const jobs = (rows, plan) => plan.map((g, i) => ({
   cost: catalog[g.id].levels[g.target],
 }));
 
+test("dragging changes priority and assignment while preserving the other base and linked levels", () => {
+  const v = M.demo(), rows = inventory(v, false);
+  const options = B.project(rows, []);
+  const king = B.chain(rows, [], options.find(p => p.r.id === 28000000), 63, 2);
+  const cannon = B.chain(rows, [], options.find(p => p.r.id === 1000008 && !p.ready), 16, 3)[0];
+  const other = {id:1000041, builder:true, target:7, quantity:1, lane:1};
+  const plan = [king[0], other, king[1], cannon];
+  B.move(plan, 3, {anchor:0, after:false, lane:2});
+  assert.deepEqual(plan, [cannon, other, ...king]);
+  assert.equal(cannon.lane, 2);
+  B.move(plan, 0, {anchor:3, after:true});
+  assert.deepEqual(plan, [king[0], other, king[1], cannon]);
+  B.move(plan, 2, {lane:5});
+  assert.deepEqual(M.checkPlan(plan), plan);
+  assert.equal(plan[2].source, 1);
+  const list = jobs(rows, plan.filter(g => !g.builder));
+  B.schedule(rows, list, false, v.timestamp);
+  assert.equal(list[1].start, list[0].end);
+  assert.equal(list[1].worker, "Builder 5");
+  assert.equal(list[2].start, list[0].end);
+});
+
 test("Builder Base placement tables don't unlock higher camp levels or affect Home Village", () => {
   const v = M.demo();
   v.buildings2[0].lvl = 10;

@@ -57,6 +57,22 @@ globalThis.BuilderSchedule = (() => {
     return steps;
   }
 
+  // Queue indices refer to the saved plan, which interleaves the two bases.
+  // Keep the other base in its original slots and move the entire goal,
+  // including its copy number and any link to a previous level.
+  function move(plan, i, { anchor, after, lane }) {
+    const goal = plan[i];
+    if (lane) goal.lane = lane;
+    if (anchor == null || anchor === i) return;
+    const indices = plan.map((_, j) => j).filter((j) => plan[j].builder === goal.builder);
+    const order = indices.filter((j) => j !== i);
+    const at = order.indexOf(anchor);
+    if (at < 0) throw Error("Choose an upgrade from the same base.");
+    order.splice(at + Number(!!after), 0, i);
+    const sorted = order.map((j) => plan[j]);
+    indices.forEach((j, pos) => { plan[j] = sorted[pos]; });
+  }
+
   function schedule(rows, goals, builder, now) {
     const options = project(rows, goals);
     const busy = rows.filter((r) => r.end > now).sort((a,b) => a.end - b.end);
@@ -114,5 +130,5 @@ globalThis.BuilderSchedule = (() => {
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
     return { count, lanes, options, now, end };
   }
-  return { schedule, chain, track, project };
+  return { schedule, chain, track, project, move };
 })();

@@ -350,8 +350,8 @@ const Planner = (() => {
     );
     $("#vp-items").innerHTML = list.map((r) => row(r)).join("") || note("No matching upgrades.");
   }
-  function goals() {
-    return active.plan
+  function goals(plan = active.plan) {
+    return plan
       .map((g, i) => {
         const r = rows.find((x) => x.id === g.id && x.builder === g.builder) || {
           name: catalog[g.id]?.name || "Item #" + g.id,
@@ -367,6 +367,8 @@ const Planner = (() => {
       .filter((g) => g.builder === builder);
   }
   const shortDate = (time) => finishDate.format(time * 1000);
+  const railDate = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"});
+  const railTime = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"});
   const compactTime = (seconds) => fmtDuration(seconds).split(" ").slice(0, 2).join(" ");
   const laneOptions = (value) => '<option value="0">Auto</option>' +
     Array.from({ length: board.count }, (_, i) =>
@@ -377,7 +379,10 @@ const Planner = (() => {
     const scheduled = g.start && g.end > g.start;
     const assign = editable && scheduled && B.track(g.r) === "Builder";
     const when = scheduled ? `${g.worker} · ${shortDate(g.start)} – ${shortDate(g.end)}` : g.blocked || g.worker || g.status;
-    return `<div class="vp-row ${editable ? "vp-job" : ""}" id="vp-goal-${g.i}" tabindex="-1">${icon(g.r)}
+    const grip = editable && (list.length > 1 || assign)
+      ? `<span class="vp-grip" data-drag="${g.i}" title="Drag to reorder or assign" aria-hidden="true">${icon(g.r)}</span>`
+      : icon(g.r);
+    return `<div class="vp-row ${editable ? "vp-job" : ""}" id="vp-goal-${g.i}" tabindex="-1">${grip}
       <div><strong>${name(g.r)} → ${g.target}</strong>${g.quantity > 1 ? " · #" + g.quantity : ""}
         <small class="vp-when">${esc(when)}</small>
         ${g.status === "Planned" ? `<small>${esc(g.cost?.text || "Cost unavailable")}</small>` : ""}</div>
@@ -433,13 +438,14 @@ const Planner = (() => {
     });
     const lines = lanes.map((lane, i) => {
       const free = lane.jobs.at(-1)?.end;
+      const availability = free ? `${railDate.format(free * 1000)}<br>${railTime.format(free * 1000)}` : "Free now";
       const bars = lane.jobs.map((g, j) => {
         const label = `${g.r.name} → ${g.target} · ${shortDate(g.start)} – ${shortDate(g.end)}`;
         const initials = g.r.name.split(/\s+/).map((word) => word[0]).join("").slice(0,3);
-        return `<button class="vp-block ${g.live ? "vp-live" : ""}" data-block="${i}-${j}" aria-label="${esc(label)}" title="${esc(label)}"
+        return `<button class="vp-block ${g.live ? "vp-live" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
           style="left:${pct(g.start-now)};width:${pct(g.end-g.start)}"><b>${esc(g.r.name)} → ${g.target}</b><i><strong>${esc(initials)} </strong>${g.target}</i><span>${compactTime(g.end-g.start)}</span></button>`;
       }).join("");
-      return `<div class="vp-track"><div class="vp-label"><b>${lane.name}</b><small>${free ? shortDate(free) : "Free now"}</small></div>
+      return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name === "Laboratory" ? "Lab" : lane.name}</b><small>${availability}</small></div>
         <div class="vp-gantt">${bars || '<span class="vp-idle">Available</span>'}</div></div>`;
     });
     return `<section class="vp-panel vp-chart">
@@ -447,11 +453,11 @@ const Planner = (() => {
         <div class="vp-zoom">${[["fit","Fit"],["week","Week"],["day","Day"]].map(([v,t]) =>
           `<button data-zoom="${v}" aria-pressed="${v === zoom}">${t}</button>`).join("")}</div>
       </div>
-      <div class="vp-scroll ${zoom === "fit" ? "vp-fit" : ""}" tabindex="0" aria-label="Upgrade schedule"><div style="--ticks:${ticks};--chart:${zoom === "fit" ? 0 : ticks * 155}px">
+      <div class="vp-scroll ${zoom === "fit" ? "vp-fit" : ""}" data-span="${span}" tabindex="0" aria-label="Upgrade schedule"><div style="--ticks:${ticks};--chart:${zoom === "fit" ? 0 : ticks * 155}px">
         <div class="vp-track vp-axis"><div class="vp-label">Free after</div><div>${labels.join("")}</div></div>
         ${lines.join("")}
       </div></div>
-      <div id="vp-inspect" aria-live="polite"><span class="vp-key">In progress</span><span class="vp-key">Planned</span><small>Choose a bar for details</small></div>
+      <div id="vp-inspect" aria-live="polite"><span class="vp-key">In progress</span><span class="vp-key">Planned</span><small>Drag gold bars to move upgrades. Tap for details.</small></div>
     </section>`;
   }
   function inspect(block) {
@@ -479,7 +485,7 @@ const Planner = (() => {
       ${composer()}${timeline()}
       <section class="vp-panel">${heading("Upgrade queue", counter(list) + '<a href="#/village/upgrades">Browse upgrades →</a>')}
         ${list.map(goalRow).join("") || emptyPlan()}
-        ${note("Auto picks the earliest available builder. Use the arrows to change priority. Each level waits for the previous one.")}</section>
+        ${note("Drag an icon or use the arrows to change priority. Auto picks the earliest available builder. Each level waits for the previous one.")}</section>
       ${list.length ? `<section class="vp-panel">${heading("Estimated totals")}
         ${[...totals].map(([k, n]) => `<div class="vp-line">${esc(k)}<b>${fmt(n)}</b></div>`).join("")}
         <div class="vp-line">Combined upgrade time<b>${fmtDuration(time)}</b></div>
@@ -658,6 +664,8 @@ const Planner = (() => {
       choice = input.r.id + "-" + (input.count > 1 ? input.level : through);
       if (lane) preferred = lane;
       toast(`${input.r.name} queued through level ${through}`);
+    } else if (act === "move") {
+      B.move(plan, i, value);
     } else if (act === "assign") {
       if (value) plan[i].lane = value;
       else delete plan[i].lane;
@@ -703,6 +711,135 @@ const Planner = (() => {
       for (const control of controls) control.disabled = false;
     }
   }
+  // Drops change queue priority and assignment. The scheduler still owns
+  // start times, including timers and prerequisites on other builders.
+  function dropTarget(d) {
+    const hit = document.elementFromPoint(d.x, d.y);
+    const row = hit?.closest(".vp-job");
+    if (row) {
+      const grip = row.querySelector(".vp-grip");
+      if (!grip) return;
+      const anchor = +grip.dataset.drag;
+      if (anchor === d.i) return;
+      const box = row.getBoundingClientRect();
+      const after = d.y > box.top + box.height / 2;
+      return { el: row, anchor, after, label: after ? "Move below" : "Move above" };
+    }
+    const track = hit?.closest("[data-track]");
+    if (!track || !d.block) return;
+    const from = +d.block.closest("[data-track]").dataset.track;
+    const to = +track.dataset.track;
+    if (from !== to && (from >= board.count || to >= board.count)) return;
+    const el = track.querySelector(".vp-gantt");
+    const bars = [...el.querySelectorAll("[data-drag]")];
+    const index = bars.findIndex((bar) => {
+      const box = bar.getBoundingClientRect();
+      return d.x < box.left + box.width / 2;
+    });
+    const next = bars[index], prev = index < 0 ? bars.at(-1) : bars[index - 1];
+    if (next === d.block || prev === d.block) return;
+    const anchor = (next || prev)?.dataset.drag;
+    const target = { el, anchor: anchor == null ? null : +anchor, after: !next,
+      lane: to < board.count ? to + 1 : null };
+    // Recalculate only when crossing into a different insertion slot.
+    if (d.drop?.el === el && d.drop.anchor === target.anchor && d.drop.after === target.after)
+      return d.drop;
+    const plan = active.plan.slice();
+    const moved = plan[d.i] = { ...plan[d.i] };
+    B.move(plan, d.i, target);
+    const list = goals(plan);
+    B.schedule(visible(), list, builder, board.now);
+    const indexInPlan = plan.indexOf(moved);
+    const job = list.find((g) => g.i === indexInPlan);
+    if (!job?.start) return;
+    const span = +el.closest(".vp-scroll").dataset.span;
+    target.mark = (job.start - board.now) / span * 100;
+    target.label = job.worker + " · " + shortDate(job.start);
+    return target;
+  }
+  let drag;
+  function paintDrag() {
+    const d = drag;
+    if (!d.source.isConnected) return stopDrag();
+    d.drop?.el.classList.remove("vp-before", "vp-after");
+    d.drop = dropTarget(d);
+    if (d.drop) {
+      const { el, mark, after } = d.drop;
+      if (mark != null) el.style.setProperty("--mark", mark + "%");
+      el.classList.add(after ? "vp-after" : "vp-before");
+    }
+    d.chip.textContent = `${d.drop?.label || "Cancel"} · ${d.title}`;
+    d.chip.style.left = Math.max(6, Math.min(d.x - 50, innerWidth - d.chip.offsetWidth - 6)) + "px";
+    d.chip.style.top = (d.y > 65 ? d.y - 56 : d.y + 16) + "px";
+    // Keep long queues and zoomed timelines reachable while holding a drag.
+    const delta = (x, lo, hi) => x < lo + 28 ? -10 : x > hi - 28 ? 10 : 0;
+    const dy = delta(d.y, 0, innerHeight);
+    const scroll = document.elementFromPoint(d.x, d.y)?.closest(".vp-scroll");
+    const dx = scroll && delta(d.x, scroll.querySelector(".vp-label").getBoundingClientRect().right, scroll.getBoundingClientRect().right);
+    if (dy || dx) d.frame = requestAnimationFrame(() => {
+      const top = scrollY, left = scroll?.scrollLeft;
+      if (dy) window.scrollBy(0, dy);
+      if (dx) scroll.scrollLeft += dx;
+      if (top !== scrollY || left !== scroll?.scrollLeft) paintDrag();
+    });
+  }
+  function stopDrag() {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    cancelAnimationFrame(d.frame);
+    d.chip?.remove();
+    d.drop?.el.classList.remove("vp-before", "vp-after");
+    d.source.classList.remove("vp-lifted");
+    if (d.source.hasPointerCapture(d.id)) d.source.releasePointerCapture(d.id);
+  }
+  document.addEventListener("pointerdown", (e) => {
+    const source = e.target.closest("[data-drag]");
+    if (!source || writing || drag || !e.isPrimary || e.button !== 0) return;
+    const i = +source.dataset.drag;
+    drag = { source, i, id: e.pointerId, x: e.clientX, y: e.clientY,
+      block: $(`.vp-block[data-drag="${i}"]`),
+      title: $("#vp-goal-" + i + " strong").textContent };
+    source.setPointerCapture(e.pointerId);
+  });
+  document.addEventListener("pointermove", (e) => {
+    const d = drag;
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.chip) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+      d.source.classList.add("vp-lifted");
+      d.chip = document.createElement("div");
+      d.chip.className = "vp-drag-chip";
+      document.body.append(d.chip);
+    }
+    d.x = e.clientX;
+    d.y = e.clientY;
+    cancelAnimationFrame(d.frame);
+    paintDrag();
+  });
+  document.addEventListener("pointerup", (e) => {
+    const d = drag;
+    if (!d || e.pointerId !== d.id) return;
+    if (d.chip) {
+      // A captured pointer also produces a click on the original bar.
+      const skip = (event) => event.stopPropagation();
+      d.source.addEventListener("click", skip, {once: true});
+      setTimeout(() => d.source.removeEventListener("click", skip), 400);
+      d.x = e.clientX;
+      d.y = e.clientY;
+      const target = d.source.isConnected && dropTarget(d);
+      if (target) run(() => handle("move", d.i, target));
+    }
+    stopDrag();
+  });
+  document.addEventListener("lostpointercapture", (e) => {
+    if (e.pointerId === drag?.id) stopDrag();
+  });
+  document.addEventListener("pointercancel", (e) => {
+    if (e.pointerId === drag?.id) stopDrag();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopDrag(); });
+  window.addEventListener("blur", stopDrag);
   document.addEventListener("click", (e) => {
     const scale = e.target.closest("[data-zoom]");
     if (scale) {
