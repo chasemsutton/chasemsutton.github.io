@@ -43,6 +43,7 @@ try:
                             {"data": 1000029, "lvl": 8},
                             {"data": 1000059, "lvl": 6}]
         raw['heroes'].append({'data':28000000,'lvl':100})
+        next(x for x in raw['heroes'] if x['data'] == 28000001)['lvl'] = 99
         raw["equipment"] = [{"data": int(k), "lvl": 11} for k, u in CATALOG.items()
                             if u.get("category") == "equip"]
         next(x for x in raw['equipment'] if x['data'] == 90000063)['lvl'] = 27
@@ -56,7 +57,7 @@ try:
         expect(cannon.locator('.vp-level-gold')).to_have_text("21")
         expect(cannon.locator('.vp-game-cost b')).to_have_text("2 600 000")
         expect(cannon.locator('.resource-icon')).to_have_attribute("alt", "Gold")
-        queen = page.locator('[data-owned="28000001-69"]')
+        queen = page.locator('[data-owned="28000001-99"]')
         expect(queen.locator('.vp-level-blue')).to_have_count(1)
         capped = page.locator('[data-owned="1000008-21"]')
         expect(capped.locator('.vp-level')).to_have_count(1)
@@ -96,6 +97,9 @@ try:
         page.wait_for_function("[...document.querySelectorAll('.vp-hero-rail:first-of-type .vp-art-image')].slice(0,2).every(x=>x.complete&&x.naturalWidth>0)")
         page.screenshot(path=str(ROOT.parent / "upgrade-cards.png"))
         page.goto("http://127.0.0.1:8795/#/village/plan")
+        expect(page.locator('.vp-zoom [data-zoom]')).to_have_text(['Day', 'Week', 'Fit'])
+        expect(page.locator('.vp-zoom [aria-pressed="true"]')).to_have_text('Day')
+        expect(page.locator('.vp-live[aria-label^="Archer Queen"] .vp-level-target.vp-level-blue')).to_be_visible()
         page.click('#vp-pick')
         page.select_option('[data-card-columns="picker"]', '3')
         assert page.locator('.vp-options .vp-card-grid').first.evaluate('el=>getComputedStyle(el).gridTemplateColumns.split(" ").length') == 3
@@ -178,7 +182,11 @@ try:
         assert int(lab.get_attribute("data-timer-end")) == now + (original_end - now + 23) // 24
         page.reload()
         expect(lab).to_have_attribute("data-timer-end", str(now + (original_end - now + 23) // 24))
-        page.get_by_role("button", name="Edit Research Potion").click()
+        boost_edit = page.locator('.vp-boosts button[data-boost="0"]')
+        expect(boost_edit).to_be_hidden()
+        expect(page.locator('.vp-boosts button[data-boost="-1"]')).to_be_visible()
+        page.locator('.vp-boosts summary').press("Enter")
+        boost_edit.click()
         page.locator('.vp-boost-form .vp-danger').click()
         expect(lab).to_have_attribute("data-timer-end", str(original_end))
         page.goto("http://127.0.0.1:8795/#/village/plan")
@@ -254,6 +262,8 @@ try:
         block = page.locator('.vp-block[data-drag="0"]')
         expect(block.locator('.vp-level[title="Current level"]')).to_have_text('19')
         expect(block.locator('.vp-level-target')).to_have_text('20')
+        expect(block.locator('.vp-level-target.vp-level-blue, .vp-level-target.vp-level-gold')).to_have_count(0)
+        expect(page.locator('.vp-block[aria-label^="Cannon → 21"] .vp-level-target.vp-level-gold')).to_have_count(2)
         assert block.locator('.vp-art').evaluate('''el=>{
             const icon=el.getBoundingClientRect(), badge=el.querySelector('.vp-level').getBoundingClientRect();
             return Math.abs(icon.width-icon.height)<1 && badge.height<=14 && badge.width*badge.height<icon.width*icon.height*.2;
@@ -284,6 +294,13 @@ try:
             page.get_by_role("button", name="Save unlock").click()
             expect(page.locator(".vp-gold-pass")).to_contain_text(f"{pct}% unlock")
         expect(page.locator(".vp-gold-pass")).to_contain_text("20% off new upgrades now")
+        gold_pass = page.locator('.vp-gold-pass')
+        gold_pass.locator('summary').click()
+        expect(gold_pass.locator('.vp-line').first).to_be_hidden()
+        expect(gold_pass.get_by_text("20% off new upgrades now")).to_be_visible()
+        expect(gold_pass.get_by_role("button", name="+ Unlock")).to_be_visible()
+        gold_pass.locator('summary').click()
+        expect(gold_pass.get_by_role("button", name="Edit 20% Gold Pass unlock")).to_be_visible()
         page.locator('.vp-block[data-drag="0"]').click()
         expect(page.locator('#vp-inspect')).to_contain_text("Gold Pass 20%")
         page.goto('http://127.0.0.1:8795/#/village')

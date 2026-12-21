@@ -3,7 +3,8 @@ const Planner = (() => {
   const M = VillageModel,
     B = BuilderSchedule,
     previewSite = location.hostname === "chasemsutton.github.io";
-  let board, zoom = "fit", zoomDay, choice = "";
+  let board, zoom = "day", zoomDay, choice = "";
+  const openSchedules = new Set();
   let overviewBoard;
   let db,
     catalog,
@@ -234,11 +235,12 @@ const Planner = (() => {
   }
   const levelSquare = (level, cls = "", label = "Current level") =>
     `<span class="vp-level ${cls}" title="${esc(label)}" aria-label="${esc(label)} ${level}">${level}</span>`;
+  const capColor = (r, level) => level === r.gameCap ? "vp-level-gold" : level === r.cap ? "vp-level-blue" : "";
   function artwork(r, level = r.level, cap = true, count = 0) {
     const rarity = r.rarity ? ` vp-rarity-${r.rarity.toLowerCase()}` : "";
     const image = catalog[r.id]?.images?.[level] || r.image;
     const capped = cap && r.cap && level >= r.cap;
-    const maxColor = r.cap === r.gameCap ? "vp-level-gold" : "vp-level-blue";
+    const maxColor = capColor(r, r.cap);
     return `<span class="vp-art${rarity}" ${r.rarity ? `title="${esc(r.rarity)} equipment"` : ""}>
       ${image ? img(image, "", "vp-art-image") : `<b>${esc(r.name[0])}</b>`}${count > 1 ? `<span class="vp-copy-count" aria-label="${count} copies">×${count}</span>` : ""}<span class="vp-levels">${levelSquare(level, capped ? maxColor : "")}${cap && r.cap && !capped ? levelSquare(r.cap,
         maxColor,
@@ -621,19 +623,27 @@ const Planner = (() => {
     filterOptions();
   }
   const repeatNames = { once: "Once", daily: "Daily", "23h": "Every 23 hours" };
+  function schedulePanel(key, title, count, add, body, status = "") {
+    return `<section class="vp-panel vp-schedule vp-${key}">
+      <button type="button" class="vp-plus" data-${key === "boosts" ? "boost" : key}="-1">${add}</button>
+      <details data-schedule="${key}" ${openSchedules.has(key) ? "open" : ""}>
+        <summary><strong>${title}${count ? ` (${count})` : ""}</strong>${status ? `<small>${status}</small>` : ""}</summary>
+        ${body}
+      </details></section>`;
+  }
   function boostPanel(schedule) {
     const entries = (active.boosts || []).map((b,i) => ({ ...b, i }))
       .filter(b => Boolean(M.boostTypes[b.type].base) === builder);
-    return `<section class="vp-panel vp-boosts">${heading("Boosts", '<button type="button" class="vp-plus" data-boost="-1">+ Boost</button>')}
-      ${entries.map(b => {
-        const next = schedule.uses.get(b.i);
-        const timing = b.repeat === "daily"
-          ? `Daily at ${new Intl.DateTimeFormat(undefined, { timeZone: b.zone, hour: "numeric", minute: "2-digit" }).format(b.start * 1000)} · ${b.zone}`
-          : b.repeat === "23h" ? repeatNames[b.repeat] : shortDate(b.start);
-        const detail = b.repeat === "once" ? timing : `${timing} · ${next ? "Next " + shortDate(next) : "Starts " + shortDate(b.start)}`;
-        return `<div class="vp-line"><span><strong>${M.boostTypes[b.type].name}${b.count > 1 ? " ×" + b.count : ""}</strong><small>${esc(detail)}</small></span>
-          <button type="button" data-boost="${b.i}" aria-label="Edit ${M.boostTypes[b.type].name}">Edit</button></div>`;
-      }).join("") || note(builder ? "Schedule Clock Tower boosts and potions." : "Schedule Builder, Research or Pet Potions.")}</section>`;
+    const body = entries.map(b => {
+      const next = schedule.uses.get(b.i);
+      const timing = b.repeat === "daily"
+        ? `Daily at ${new Intl.DateTimeFormat(undefined, { timeZone: b.zone, hour: "numeric", minute: "2-digit" }).format(b.start * 1000)} · ${b.zone}`
+        : b.repeat === "23h" ? repeatNames[b.repeat] : shortDate(b.start);
+      const detail = b.repeat === "once" ? timing : `${timing} · ${next ? "Next " + shortDate(next) : "Starts " + shortDate(b.start)}`;
+      return `<div class="vp-line"><span><strong>${M.boostTypes[b.type].name}${b.count > 1 ? " ×" + b.count : ""}</strong><small>${esc(detail)}</small></span>
+        <button type="button" data-boost="${b.i}" aria-label="Edit ${M.boostTypes[b.type].name}">Edit</button></div>`;
+    }).join("") || note(builder ? "Schedule Clock Tower boosts and potions." : "Schedule Builder, Research or Pet Potions.");
+    return schedulePanel("boosts", "Boosts", entries.length, "+ Boost", body);
   }
   function editBoost(i) {
     const boosts = [...(active.boosts || [])], entry = boosts[i];
@@ -684,7 +694,10 @@ const Planner = (() => {
     };
     const commit = () => {
       box.close();
-      run(() => save({ ...active, boosts }));
+      run(async () => {
+        await save({ ...active, boosts });
+        if (!entry) openSchedules.add("boosts");
+      });
     };
     if (entry) $(".vp-danger",form).onclick = () => { boosts.splice(i,1); commit(); };
     form.onsubmit = e => {
@@ -714,23 +727,21 @@ const Planner = (() => {
   function goldPassPanel() {
     const entries = (active.goldPass || []).map((entry, i) => ({ ...entry, i }))
       .sort((a, b) => a.start - b.start || a.pct - b.pct);
-    const pct = goldPassAt();
-    return `<section class="vp-panel vp-gold-pass">${heading("Gold Pass",
-      '<button type="button" class="vp-plus" data-gold-pass="-1">+ Unlock</button>')}
-      <div class="vp-line"><strong>${pct}% off new upgrades now</strong></div>
-      ${entries.map(entry => {
-        const clock = new Intl.DateTimeFormat(undefined, {
-          timeZone: entry.zone, hour: "numeric", minute: "2-digit",
-        }).format(entry.start * 1000);
-        const local = B.localTime(entry.start, entry.zone);
-        const timing = entry.repeat === "monthly"
-          ? `Day ${Number(local.slice(8, 10))} at ${clock} each month · ${entry.zone} · From ${shortDate(entry.start)}`
-          : `${shortDate(entry.start)} · Once`;
-        return `<div class="vp-line"><span><strong>${entry.pct}% unlock</strong><small>${esc(timing)}</small></span>
-          <button type="button" data-gold-pass="${entry.i}" aria-label="Edit ${entry.pct}% Gold Pass unlock">Edit</button></div>`;
-      }).join("")}
-      ${note(entries.length ? "Tiers reset each season. Upgrades keep the savings from their start."
-        : "Add unlock dates to forecast your tiers. The Reference setting applies until you add a schedule.")}</section>`;
+    const rows = entries.map(entry => {
+      const clock = new Intl.DateTimeFormat(undefined, {
+        timeZone: entry.zone, hour: "numeric", minute: "2-digit",
+      }).format(entry.start * 1000);
+      const local = B.localTime(entry.start, entry.zone);
+      const timing = entry.repeat === "monthly"
+        ? `Day ${Number(local.slice(8, 10))} at ${clock} each month · ${entry.zone} · From ${shortDate(entry.start)}`
+        : `${shortDate(entry.start)} · Once`;
+      return `<div class="vp-line"><span><strong>${entry.pct}% unlock</strong><small>${esc(timing)}</small></span>
+        <button type="button" data-gold-pass="${entry.i}" aria-label="Edit ${entry.pct}% Gold Pass unlock">Edit</button></div>`;
+    }).join("");
+    const help = note(entries.length ? "Tiers reset each season. Upgrades keep the savings from their start."
+      : "Add unlock dates to forecast your tiers. The Reference setting applies until you add a schedule.");
+    return schedulePanel("gold-pass", "Gold Pass", entries.length, "+ Unlock", rows + help,
+      `${goldPassAt()}% off new upgrades now`);
   }
   function editGoldPass(i) {
     const entries = [...(active.goldPass || [])], entry = entries[i];
@@ -753,7 +764,10 @@ const Planner = (() => {
     const form = $("form", box), fields = form.elements;
     const commit = goldPass => {
       box.close();
-      run(() => save({ ...active, goldPass }));
+      run(async () => {
+        await save({ ...active, goldPass });
+        if (!entry) openSchedules.add("gold-pass");
+      });
     };
     if (entry) $(".vp-danger", form).onclick = () => commit(entries.filter((_, index) => index !== i));
     form.onsubmit = e => {
@@ -849,7 +863,7 @@ const Planner = (() => {
         if (g.conflicts.length) conflicts++;
         const label = `${g.r.name} → ${g.target} · ${shortDate(g.start)} – ${shortDate(g.end)}${g.conflicts.length ? " · Conflict with " + g.conflicts.join(", ") : ""}`;
         return `<button class="vp-block ${g.live ? "vp-live" : ""} ${g.conflicts.length ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
-          style="${position(g.start,g.end)}"><div class="vp-bar-content">${artwork(g.r, g.target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, "vp-level-target", "After upgrade")}<span class="vp-bar-copy"><b>${g.conflicts.length ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>`;
+          style="${position(g.start,g.end)}"><div class="vp-bar-content">${artwork(g.r, g.target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, `vp-level-target ${capColor(g.r, g.target)}`, "After upgrade")}<span class="vp-bar-copy"><b>${g.conflicts.length ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>`;
       }).join("");
       return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name === "Laboratory" ? "Lab" : lane.name}</b><small>${availability}</small></div>
         <div class="vp-gantt"><div class="vp-grid" aria-hidden="true"></div>${bands}${bars || '<span class="vp-idle">Available</span>'}</div></div>`;
@@ -857,7 +871,7 @@ const Planner = (() => {
     return `<section class="vp-panel vp-chart">
       <div class="vp-title"><h2>Builder timeline</h2>
         <button class="vp-plus" data-event="-1">+ Event</button>
-        <div class="vp-zoom"><button data-chart-scale="0.8" aria-label="Zoom out">−</button>${[["fit","Fit"],["week","Week"],["day","Day"]].map(([v,t]) =>
+        <div class="vp-zoom"><button data-chart-scale="0.8" aria-label="Zoom out">−</button>${[["day","Day"],["week","Week"],["fit","Fit"]].map(([v,t]) =>
           `<button data-zoom="${v}" aria-pressed="${v === zoom}">${t}</button>`).join("")}<button data-chart-scale="1.25" aria-label="Zoom in">+</button></div>
       </div>
       <div class="vp-scroll" tabindex="0" aria-label="Upgrade schedule"><div>
@@ -1417,6 +1431,12 @@ const Planner = (() => {
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopDrag(); });
   window.addEventListener("blur", stopDrag);
+  document.addEventListener("toggle", ({ target }) => {
+    const key = target.dataset?.schedule;
+    if (!key || !target.isConnected) return;
+    if (target.open) openSchedules.add(key);
+    else openSchedules.delete(key);
+  }, true);
   document.addEventListener("keydown", e => {
     const row = e.target.closest(".vp-gear")?.closest("[data-card]");
     if (!row || !["ArrowUp","ArrowDown"].includes(e.key)) return;

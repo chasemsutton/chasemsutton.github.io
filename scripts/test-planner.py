@@ -101,7 +101,9 @@ try:
         center()
         # A swipe beginning on the bar must still scroll.
         rect=job(0).bounding_box()
-        x,y=rect["x"]+rect["width"]*.75,rect["y"]+15
+        chart=page.locator(".vp-scroll").bounding_box()
+        visible_right=min(rect["x"]+rect["width"],chart["x"]+chart["width"])
+        x,y=(rect["x"]+visible_right)/2,rect["y"]+15
         for kind,offset in [("touchStart",0),("touchMove",40),("touchMove",90),("touchEnd",None)]:
             cdp.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":[] if offset is None else [{"x":x-offset,"y":y}]})
         page.wait_for_timeout(300)

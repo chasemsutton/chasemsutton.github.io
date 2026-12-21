@@ -79,7 +79,7 @@
 .vp-icon{width:50px;height:50px;display:grid;place-items:center;position:relative;border-radius:12px;border:1px solid #464955;background:linear-gradient(150deg,#404450,#2c2e37);color:#c5bdaf;font-size:20px;flex:none;overflow:hidden}
 .vp-icon img{position:absolute;width:100%;height:100%;object-fit:contain;padding:2px}
 .vp-icon:has(img) b{display:none}
-.vp-panel>.vp-muted{padding:13px var(--space);border-top:1px solid var(--line);font-size:12px}
+.vp-panel>.vp-muted,.vp-schedule .vp-muted{padding:13px var(--space);border-top:1px solid var(--line);font-size:12px}
 .vp-timer-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 12px 12px}
 .vp-timer-grid:empty{display:none}
 .vp-research{border-top:1px solid var(--line);padding-top:12px}
@@ -298,6 +298,11 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-ores .vp-game-cost{white-space:nowrap;gap:3px}
 .vp-ores .vp-game-cost b{font-size:13px}
 .vp-ores .vp-game-cost .resource-icon{width:14px;height:16px}
+.vp-schedule{position:relative}
+.vp-schedule>button{position:absolute;top:9px;right:var(--space)}
+.vp-schedule summary{min-height:54px;padding:15px calc(var(--space) + 96px) 15px var(--space);cursor:pointer}
+.vp-schedule summary strong{font-size:17px}
+.vp-schedule summary small{margin-top:3px}
 .vp-boosts .vp-line>span,.vp-gold-pass .vp-line>span,.vp-gear>span{min-width:0;overflow-wrap:anywhere}
 .vp-boosts .vp-line>button,.vp-gold-pass .vp-line>button{flex:none}
 .vp-boost-form p{margin:0}
