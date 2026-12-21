@@ -56,6 +56,8 @@ def catalog(site, sources):
                 name = name.replace("\ufffd", "'")
                 item = lookup.get(("home" if village == "home" else "builder", norm(name)))
                 index[str(entry.get("_id", entry.get("id")))] = item or {"name": name, "levels": {}}
+    # The pinned units dump predates Blizzard Axe. Prefer upstream once it catches up.
+    index.setdefault("90000063", lookup["home", "blizzard axe"])
     for key, expected in [("1000001", "Town Hall"), ("1000034", "Builder Hall"), ("28000000", "Barbarian King")]:
         if index[key]["name"] != expected or not index[key]["levels"]:
             raise ValueError("Missing required reference entry " + expected)

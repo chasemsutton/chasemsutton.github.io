@@ -33,6 +33,30 @@ test("dragging changes priority and assignment while preserving the other base a
   assert.equal(list[2].start, list[0].end);
 });
 
+test("equipment drag moves all levels without moving timed jobs or reversing prerequisites", () => {
+  const plan = [1,1,3,2,1].map((id,i) => ({ id, i, r:{ id, category:id === 3 ? "heroes" : "equip" },
+    target:[28,29,1,9,30][i], status:"Planned", cost:{costs:[["Shiny Ore",100]]} }));
+  const cards = B.equipment(plan);
+  assert.equal(cards.length,3);
+  assert.equal(cards[0].costs.get("Shiny Ore"),200);
+  assert.equal(B.moveCard(plan,cards,2,0,false),false);
+  assert.equal(B.moveCard(plan,cards,0,1,true),true);
+  assert.deepEqual(plan.map(g => g.i),[3,0,2,1,4]);
+  const merged = B.equipment(plan);
+  assert.equal(merged[1].to,30);
+  assert.equal(merged[1].costs.get("Shiny Ore"),300);
+});
+
+test("only selected heroes or pets with positive overlap conflict", () => {
+  const events = [{start:10,end:20,ids:[28000000,73000003]}];
+  const count = (id,start,end) => B.conflicts({r:{id},start,end},events).length;
+  assert.equal(count(28000000,5,10),0);
+  assert.equal(count(28000000,20,30),0);
+  assert.equal(count(28000001,11,18),0);
+  assert.equal(count(28000000,5,11),1);
+  assert.equal(count(73000003,5,30),1);
+});
+
 test("Builder Base placement tables don't unlock higher camp levels or affect Home Village", () => {
   const v = M.demo();
   v.buildings2[0].lvl = 10;

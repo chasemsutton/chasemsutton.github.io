@@ -3,7 +3,7 @@ const Planner = (() => {
   const M = VillageModel,
     B = BuilderSchedule,
     previewSite = location.hostname === "chasemsutton.github.io";
-  let board, zoom = "fit", choice = "", preferred = 0;
+  let board, zoom = "fit", choice = "";
   let db,
     catalog,
     active,
@@ -89,7 +89,10 @@ const Planner = (() => {
         if (catalog) error = "";
       }));
   async function save(next, remove = false, apply = false) {
-    if (!remove) next.plan = M.checkPlan(next.plan);
+    if (!remove) {
+      next.plan = M.checkPlan(next.plan);
+      next.events = M.checkEvents(next.events);
+    }
     await new Promise((ok, fail) => {
       const tx = db.transaction("villages", "readwrite"),
         store = tx.objectStore("villages"),
@@ -122,6 +125,7 @@ const Planner = (() => {
       ...prior,
       tag: key,
       plan: backup ? M.checkPlan(input.plan) : prior?.plan || [],
+      events: backup && input.events !== undefined ? M.checkEvents(input.events) : prior?.events || [],
       exports: M.merge(snapshots, prior?.exports || []),
     };
     const duplicate = prior && prior.exports.length === next.exports.length;
@@ -374,22 +378,31 @@ const Planner = (() => {
     Array.from({ length: board.count }, (_, i) =>
       `<option value="${i+1}" ${value === i+1 ? "selected" : ""}>Builder ${i+1}</option>`
     ).join("");
-  function goalRow(g, pos = -1, list = []) {
-    const editable = pos >= 0;
-    const scheduled = g.start && g.end > g.start;
-    const assign = editable && scheduled && B.track(g.r) === "Builder";
-    const when = scheduled ? `${g.worker} · ${shortDate(g.start)} – ${shortDate(g.end)}` : g.blocked || g.worker || g.status;
-    const grip = editable && (list.length > 1 || assign)
-      ? `<span class="vp-grip" data-drag="${g.i}" title="Drag to reorder or assign" aria-hidden="true">${icon(g.r)}</span>`
-      : icon(g.r);
-    return `<div class="vp-row ${editable ? "vp-job" : ""}" id="vp-goal-${g.i}" tabindex="-1">${grip}
-      <div><strong>${name(g.r)} → ${g.target}</strong>${g.quantity > 1 ? " · #" + g.quantity : ""}
-        <small class="vp-when">${esc(when)}</small>
+  function goalRow(g, editable = false) {
+    const when = g.start && g.end > g.start ? `${shortDate(g.start)} – ${shortDate(g.end)}` : g.blocked || g.worker || g.status;
+    return `<div class="vp-row">${icon(g.r)}
+      <div><strong>${name(g.r)} → ${g.target}</strong>
+        <small>${esc(when)}</small>
         ${g.status === "Planned" ? `<small>${esc(g.cost?.text || "Cost unavailable")}</small>` : ""}</div>
-      ${assign ? `<select data-lane="${g.i}" aria-label="Assign ${esc(g.r.name)} level ${g.target}">${laneOptions(g.lane)}</select>` : ""}
-      ${editable ? `<div class="vp-controls">${pos ? button("up", '<span aria-label="Move up">↑</span>', g.i) : ""}${pos < list.length - 1 ? button("down", '<span aria-label="Move down">↓</span>', g.i) : ""}${button("remove", '<span aria-label="Remove">×</span>', g.i)}</div>` : ""}</div>`;
+      ${editable ? button("remove", "Remove", g.i) : ""}</div>`;
+  }
+  function gearQueue() {
+    const cards = board.cards;
+    if (!cards.length) return "";
+    return `<section class="vp-panel">${heading("Equipment", counter(cards))}
+      ${cards.map((c,i) => {
+        const label = `${c.r.name} · Lv ${c.from} → ${c.to}`;
+        return `<div class="vp-row vp-job" data-card="${i}">
+          <button class="vp-gear" data-drag="${c.indices[0]}" aria-label="${esc(label)}" title="Hold to move or use the up and down keys">
+            ${icon(c.r)}<span><strong>${esc(c.r.name)}</strong> <span class="vp-range">Lv ${c.from} → ${c.to}</span>
+            <span class="vp-ores">${[...c.costs].map(([k,n]) => `<span class="ore-${searchKey(k)}">${fmt(n)} ${esc(k)}</span>`).join("")}</span></span>
+          </button>${button("remove", '<span aria-label="Remove equipment">×</span>', c.indices[0])}</div>`;
+      }).join("")}
+      ${cards.length > 1 ? note("Hold for 0.5 s to reorder equipment, or use ↑ and ↓ when focused.") : ""}</section>`;
   }
   const optionKey = (p) => p.r.id + "-" + p.level;
+  const picked = () => board.options.find((p) => optionKey(p) === choice);
+  const pickLabel = p => `${icon(p.r)}<span>${esc(p.r.name)}<small>Lv ${p.level}${p.count > 1 ? " × " + p.count : ""}${p.after ? " · queued" : p.ready ? " · after timer" : ""}</small></span>`;
   function composer() {
     if (!board.options.length) return note("No further upgrades available at this hall level.");
     const choices = new Map();
@@ -398,76 +411,250 @@ const Planner = (() => {
       if (!choices.has(key)) choices.set(key, { ...p });
       else choices.get(key).count += p.count;
     }
-    const items = [...choices.values()].sort((a,b) => a.r.name.localeCompare(b.r.name) || a.level - b.level);
-    if (!choices.has(choice)) choice = optionKey(items[0]);
+    board.choices = [...choices.values()].map(p => {
+      const { r } = p;
+      const group = B.track(r) === "Laboratory" ? "Lab" : r.group;
+      return { ...p, group, entry: searchEntry({ name: r.name, key: r.full, extra: r.group }) };
+    }).sort((a,b) => a.group.localeCompare(b.group) || a.r.group.localeCompare(b.r.group) ||
+      a.r.name.localeCompare(b.r.name) || a.level - b.level);
+    if (!choices.has(choice)) choice = optionKey(board.choices[0]);
     return `<div class="vp-panel vp-compose">
-      <label>Upgrade<select id="vp-pick">${items.map((p) =>
-        `<option value="${optionKey(p)}" ${optionKey(p) === choice ? "selected" : ""}>${esc(p.r.name)} · Lv ${p.level}${p.count > 1 ? " × " + p.count : ""}${p.after ? " (queued)" : p.ready ? " (after timer)" : ""}</option>`
-      ).join("")}</select></label>
+      <button id="vp-pick" aria-haspopup="dialog" aria-label="Choose upgrade"></button>
       <label>Through<select id="vp-through"></select></label>
-      <label>Assign to<select id="vp-assign"></select></label>
       ${button("queue", "+ Add to plan", "", "vp-primary")}</div>`;
   }
-  const picked = () => board.options.find((p) => optionKey(p) === choice);
   function updatePicker() {
-    const p = picked();
+    const p = board.choices.find(p => optionKey(p) === choice);
+    $("#vp-pick").innerHTML = pickLabel(p);
     const levels = [];
     for (let target = p.level + 1; target <= p.r.cap; target++) {
       if (!catalog[p.r.id].levels[target]) break;
       levels.push(`<option value="${target}">Lv ${target}</option>`);
     }
     $("#vp-through").innerHTML = levels.join("");
-    const selector = $("#vp-assign");
-    const mode = catalog[p.r.id].levels[p.level + 1]?.seconds === 0 ? "Instant" : B.track(p.r);
-    selector.disabled = mode !== "Builder";
-    selector.innerHTML = selector.disabled ? `<option value="0">${mode}</option>` : laneOptions(preferred);
+  }
+  function dialog(title, body) {
+    const box = document.createElement("dialog");
+    box.className = "vp-dialog";
+    box.setAttribute("aria-labelledby","vp-dialog-title");
+    box.innerHTML = `<div class="vp-title"><h2 id="vp-dialog-title">${title}</h2><button aria-label="Close">×</button></div>${body}`;
+    $(".vp").append(box);
+    $(".vp-title button",box).onclick = () => box.close();
+    box.onclose = () => box.remove();
+    box.showModal();
+    return box;
+  }
+  function chooseUpgrade() {
+    const groups = ["All", ...new Set(board.choices.map(p => p.group))];
+    const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
+      <div class="vp-groups">${groups.map(k => `<button data-group-filter="${esc(k)}">${esc(k)}</button>`).join("")}</div>
+      <div class="vp-options"></div>`);
+    const field = $("#vp-find",box), results = $(".vp-options",box);
+    let current = "All";
+    function filterOptions() {
+      const tokens = searchTokens(field.value);
+      let matches = board.choices.filter(p => current === "All" || p.group === current);
+      if (tokens.length) {
+        const scores = matches.map(p => ({ p, score: searchScore(p.entry,tokens) }));
+        const threshold = scores.some(x => x.score >= 60) ? 50 : 1;
+        matches = scores.filter(x => x.score >= threshold).sort((a,b) => b.score-a.score).map(x => x.p);
+      }
+      for (const b of box.querySelectorAll("[data-group-filter]"))
+        b.setAttribute("aria-pressed", b.dataset.groupFilter === current);
+      let heading;
+      results.innerHTML = matches.map(p => {
+        const title = p.group === "Lab" ? "Lab / " + p.r.group : p.group;
+        const header = title === heading ? "" : `<h3>${esc(title)}</h3>`;
+        heading = title;
+        return header + `<button data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}">${pickLabel(p)}</button>`;
+      }).join("") || note("No matching upgrades at this hall level.");
+      results.scrollTop = 0;
+    }
+    field.oninput = () => { current = "All"; filterOptions(); };
+    field.onkeydown = e => { if (e.key === "Enter") $("button",results)?.click(); };
+    box.onclick = e => {
+      const b = e.target.closest("button");
+      if (b?.dataset.groupFilter) {
+        current = b.dataset.groupFilter;
+        field.value = "";
+        filterOptions();
+      } else if (b?.dataset.option) {
+        choice = b.dataset.option;
+        updatePicker();
+        box.close();
+      }
+    };
+    filterOptions();
+  }
+  const eventsForBase = () => (active.events || []).map((e,i) => ({ ...e, i }))
+    .filter(e => e.builder === builder).sort((a,b) => a.start - b.start);
+  function editEvent(i = -1) {
+    const events = [...(active.events || [])], event = events[i];
+    const units = visible().filter(r => ["heroes","bbheroes","pets"].includes(r.category));
+    const local = t => {
+      const date = new Date(t * 1000);
+      return new Date((t - date.getTimezoneOffset()*60)*1000).toISOString().slice(0,16);
+    };
+    const start = event?.start || Math.ceil(Date.now()/3600000)*3600;
+    const box = dialog(event ? "Edit event" : "New event", `<form class="vp-event-form">
+      <label>Event name<input required maxlength="60" name="title" value="${esc(event?.name || "")}" placeholder="Clan war" autofocus></label>
+      <div class="vp-dates">
+        <label>Starts<input type="datetime-local" required name="start" value="${local(start)}"></label>
+        <label>Ends<input type="datetime-local" required name="end" value="${local(event?.end || start + 86400)}"></label>
+      </div><small>Local time · ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</small>
+      ${units.length ? `<strong>Keep available</strong><div class="vp-units">${units.map(r =>
+        `<label><input type="checkbox" name="unit" value="${r.id}" ${event?.ids.includes(r.id) ? "checked" : ""}>${icon(r)}${esc(r.name)}</label>`
+      ).join("")}</div>${note("Overlapping upgrades for selected heroes and pets turn red.")}` : ""}
+      <div class="vp-buttons">${event ? '<button type="button" class="vp-danger">Delete</button>' : ""}
+        <button class="vp-primary">Save event</button></div></form>`);
+    const form = $("form",box);
+    function commit() {
+      box.close();
+      run(() => save({ ...active, events }));
+    }
+    if (event) $(".vp-danger",form).onclick = () => {
+      if (!confirm("Delete this event?")) return;
+      events.splice(i,1);
+      commit();
+    };
+    form.onsubmit = e => {
+      e.preventDefault();
+      const fields = new FormData(form);
+      const name = fields.get("title").trim();
+      const start = Date.parse(fields.get("start"))/1000, end = Date.parse(fields.get("end"))/1000;
+      const error = !name ? "Enter an event name." : !(end > start) ? "End must be after start." :
+        !event && events.length >= 100 ? "Remove an older event first." : "";
+      if (error) {
+        const input = form.elements.namedItem(!name ? "title" : "end");
+        input.setCustomValidity(error);
+        input.reportValidity();
+        input.oninput = () => input.setCustomValidity("");
+        return;
+      }
+      events[event ? i : events.length] = { name, start, end, builder, ids: fields.getAll("unit").map(Number) };
+      commit();
+    };
+  }
+  function eventList() {
+    const events = eventsForBase();
+    if (!events.length) return "";
+    return `<details class="vp-events"><summary>Events (${events.length})</summary>${events.map(e => {
+      const units = e.ids.map(id => catalog[id]?.name).filter(Boolean).join(", ");
+      return `<div class="vp-line"><span>${esc(e.name)}<small>${shortDate(e.start)} – ${shortDate(e.end)}${units ? " · " + esc(units) : ""}</small></span>
+        ${e.end > board.now ? `<button data-show-event="${e.i}">Show</button>` : ""}
+        <button data-event="${e.i}">Edit</button></div>`;
+    }).join("")}</details>`;
   }
   function timeline() {
-    const { now, end, lanes } = board;
-    const duration = Math.max(end - now, 3600);
-    const scale = zoom === "day" ? 86400 : zoom === "week" ? 604800 : Math.ceil(duration / 6);
-    const ticks = Math.min(350, Math.ceil(duration / scale));
-    const span = Math.max(duration, ticks * scale);
-    const pct = (seconds) => (seconds / span * 100) + "%";
-    const labels = Array.from({ length: ticks }, (_, i) => {
-      const d = new Date(1000 * (now + span * i / ticks));
-      const label = span < 86400 ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-        : span/ticks < 86400 ? "+" + Math.round(span*i/ticks/3600) + "h"
-        : d.toLocaleDateString(undefined, {month: "short", day: "numeric"});
-      return `<span>${i ? label : "Now"}</span>`;
-    });
+    const { now, lanes } = board;
+    const events = eventsForBase().filter(e => e.end > now);
+    const position = (start,end) => `left:calc(var(--day) * ${(Math.max(start,now)-now)/86400});width:calc(var(--day) * ${(end-Math.max(start,now))/86400})`;
+    const bands = events.map(e => `<span class="vp-band" style="${position(e.start,e.end)}"></span>`).join("");
+    const names = events.map(e => `<button data-event="${e.i}" title="${esc(e.name)} · ${shortDate(e.start)} – ${shortDate(e.end)}" style="${position(e.start,e.end)}">${esc(e.name)}</button>`).join("");
+    let conflicts = 0;
     const lines = lanes.map((lane, i) => {
       const free = lane.jobs.at(-1)?.end;
       const availability = free ? `${railDate.format(free * 1000)}<br>${railTime.format(free * 1000)}` : "Free now";
       const bars = lane.jobs.map((g, j) => {
-        const label = `${g.r.name} → ${g.target} · ${shortDate(g.start)} – ${shortDate(g.end)}`;
+        g.conflicts = B.conflicts(g,events).map(e => e.name);
+        if (g.conflicts.length) conflicts++;
+        const label = `${g.r.name} → ${g.target} · ${shortDate(g.start)} – ${shortDate(g.end)}${g.conflicts.length ? " · Conflict with " + g.conflicts.join(", ") : ""}`;
         const initials = g.r.name.split(/\s+/).map((word) => word[0]).join("").slice(0,3);
-        return `<button class="vp-block ${g.live ? "vp-live" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
-          style="left:${pct(g.start-now)};width:${pct(g.end-g.start)}"><b>${esc(g.r.name)} → ${g.target}</b><i><strong>${esc(initials)} </strong>${g.target}</i><span>${compactTime(g.end-g.start)}</span></button>`;
+        return `<button class="vp-block ${g.live ? "vp-live" : ""} ${g.conflicts.length ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
+          style="${position(g.start,g.end)}"><b>${g.conflicts.length ? "⚠ " : ""}${esc(g.r.name)} → ${g.target}</b><i><strong>${esc(initials)} </strong>${g.target}</i><span>${compactTime(g.end-g.start)}</span></button>`;
       }).join("");
       return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name === "Laboratory" ? "Lab" : lane.name}</b><small>${availability}</small></div>
-        <div class="vp-gantt">${bars || '<span class="vp-idle">Available</span>'}</div></div>`;
+        <div class="vp-gantt">${bands}${bars || '<span class="vp-idle">Available</span>'}</div></div>`;
     });
     return `<section class="vp-panel vp-chart">
       <div class="vp-title"><h2>Builder timeline</h2>
+        <button class="vp-plus" data-event="-1">+ Event</button>
         <div class="vp-zoom">${[["fit","Fit"],["week","Week"],["day","Day"]].map(([v,t]) =>
           `<button data-zoom="${v}" aria-pressed="${v === zoom}">${t}</button>`).join("")}</div>
       </div>
-      <div class="vp-scroll ${zoom === "fit" ? "vp-fit" : ""}" data-span="${span}" tabindex="0" aria-label="Upgrade schedule"><div style="--ticks:${ticks};--chart:${zoom === "fit" ? 0 : ticks * 155}px">
-        <div class="vp-track vp-axis"><div class="vp-label">Free after</div><div>${labels.join("")}</div></div>
+      <div class="vp-scroll" tabindex="0" aria-label="Upgrade schedule"><div>
+        ${names ? `<div class="vp-track vp-names"><div class="vp-label">Events</div><div>${names}</div></div>` : ""}
+        <div class="vp-track vp-axis"><div class="vp-label">Free after</div><div></div></div>
         ${lines.join("")}
       </div></div>
-      <div id="vp-inspect" aria-live="polite"><span class="vp-key">In progress</span><span class="vp-key">Planned</span><small>Drag gold bars to move upgrades. Tap for details.</small></div>
+      <div id="vp-inspect" aria-live="polite"><span class="vp-key">In progress</span><span class="vp-key">Planned</span>
+        ${conflicts ? `<span class="vp-warning">⚠ ${conflicts} conflict${conflicts === 1 ? "" : "s"}</span>` : ""}
+        <small>Tap for details · Hold 0.5 s to move · Scroll sideways for later dates</small></div>
+      ${eventList()}
     </section>`;
+  }
+  // Share one time scale across ticks, jobs and shaded windows. Only render
+  // nearby dates, extending the scroll area as the user approaches its end.
+  let chartObserver;
+  function layoutChart(restore = 0) {
+    chartObserver?.disconnect();
+    const scroll = $(".vp-scroll");
+    if (!scroll) return;
+    for (const source of document.querySelectorAll(".vp [data-drag]"))
+      source.addEventListener("touchmove", preventHeldScroll, { passive:false });
+    const canvas = scroll.firstElementChild, axis = $(".vp-axis>div+div",scroll);
+    const labels = [...scroll.querySelectorAll(".vp-names button")];
+    let width, day, step, px, extent, first;
+    function draw() {
+      const x = scroll.scrollLeft;
+      if (x + width * 2 > extent) {
+        extent = x + width * 5;
+        canvas.style.setProperty("--chart", extent + "px");
+      }
+      const start = Math.max(0, Math.floor(x/px)-1);
+      if (start === first) return;
+      first = start;
+      axis.innerHTML = Array.from({ length: Math.ceil(width/px)+3 }, (_,n) => {
+        const i = start+n, t = (board.now + i*step)*1000;
+        const text = !i ? "Now" : step >= 86400 ? railDate.format(t) : railTime.format(t);
+        return `<span style="left:${i*px}px" title="${shortDate(t/1000)}">${text}${i && step < 86400 ? `<small>${railDate.format(t)}</small>` : ""}</span>`;
+      }).join("");
+    }
+    function resize() {
+      if (!scroll.isConnected) return;
+      const available = scroll.clientWidth - $(".vp-label",scroll).offsetWidth - 60;
+      if (available === width) return;
+      width = Math.max(100,available);
+      const fit = Math.max(board.end - board.now, 86400);
+      const ticks = Math.max(1, Math.min(8, Math.floor(width / 80)));
+      step = zoom === "fit" ? fit/ticks : zoom === "day" ? 86400 : 604800;
+      px = zoom === "fit" ? width/ticks : 155;
+      day = px * 86400 / step;
+      extent = Math.max(restore + width*4, (Math.max(board.end,...eventsForBase().map(e => e.end))-board.now)/86400*day + width);
+      canvas.style.setProperty("--chart",extent+"px");
+      canvas.style.setProperty("--day",day+"px");
+      canvas.style.setProperty("--tick",px+"px");
+      // Pack overlapping or very short event titles onto separate lines.
+      const ends = [];
+      for (const label of labels) {
+        const left = label.offsetLeft;
+        let line = ends.findIndex(end => end + 4 <= left);
+        if (line < 0) line = ends.length;
+        label.style.top = (4 + line*28)+"px";
+        ends[line] = left + label.offsetWidth;
+      }
+      if (labels.length) labels[0].parentElement.style.height = (8 + 28*ends.length)+"px";
+      first = null;
+      scroll.scrollLeft = restore;
+      restore = 0;
+      draw();
+    }
+    scroll.onscroll = draw;
+    chartObserver = new ResizeObserver(resize);
+    chartObserver.observe(scroll);
+    resize();
   }
   function inspect(block) {
     const [i,j] = block.dataset.block.split("-");
-    const lane = board.lanes[i], g = lane.jobs[j];
+    const g = board.lanes[i].jobs[j];
     $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
     block.setAttribute("aria-pressed", "true");
     $("#vp-inspect").innerHTML = `<strong>${esc(g.r.name)} → ${g.target}</strong>
-      <span>${lane.name} · ${g.live ? "In progress" : shortDate(g.start)} – ${shortDate(g.end)}</span>
-      ${g.live ? "" : `<button data-jump="${g.i}">Edit in queue ↓</button>`}`;
+      <span>${g.live ? "In progress" : shortDate(g.start)} – ${shortDate(g.end)}</span>
+      ${g.conflicts.length ? `<strong class="vp-warning">Conflict with ${esc(g.conflicts.join(", "))}</strong>` : ""}
+      ${g.live ? "" : `<small>${esc(g.cost.text)}</small>
+        ${B.track(g.r) === "Builder" ? `<select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select>` : ""}
+        ${button("remove","Remove",g.i)}`}`;
   }
   function plan() {
     const list = goals(), totals = new Map();
@@ -479,13 +666,15 @@ const Planner = (() => {
       time += g.cost.seconds;
       for (const [k, n] of g.cost.costs) totals.set(k, (totals.get(k) || 0) + n);
     }
+    board.cards = B.equipment(list);
+    const others = list.filter(g => g.r.category !== "equip" || g.blocked || g.status !== "Planned");
     const elapsed = board.end - board.now;
     return `<div class="vp-plan-title"><h1>My plan</h1>
       <div>${elapsed ? `Estimated finish <b>${shortDate(board.end)}</b> · ${compactTime(elapsed)}` : "All builders free"}</div></div>
       ${composer()}${timeline()}
-      <section class="vp-panel">${heading("Upgrade queue", counter(list) + '<a href="#/village/upgrades">Browse upgrades →</a>')}
-        ${list.map(goalRow).join("") || emptyPlan()}
-        ${note("Drag an icon or use the arrows to change priority. Auto picks the earliest available builder. Each level waits for the previous one.")}</section>
+      ${gearQueue()}
+      ${others.length ? `<details class="vp-panel vp-all"><summary>Other upgrades (${others.length})</summary>
+        ${others.map(g => goalRow(g,true)).join("")}</details>` : ""}
       ${list.length ? `<section class="vp-panel">${heading("Estimated totals")}
         ${[...totals].map(([k, n]) => `<div class="vp-line">${esc(k)}<b>${fmt(n)}</b></div>`).join("")}
         <div class="vp-line">Combined upgrade time<b>${fmtDuration(time)}</b></div>
@@ -607,6 +796,7 @@ const Planner = (() => {
       : VillageCloud.available ? () => VillageCloud.panel(null) : importer;
     app.innerHTML = `<div class="vp">${toolbar(tab)}${display()}
       ${previewSite ? '<footer class="vp-preview">ClashPlan preview · <a href="https://clashref.github.io/">Main reference ↗</a></footer>' : ""}</div>`;
+    layoutChart();
     if ($("#vp-items")) refreshList();
     if ($("#vp-pick")) updatePicker();
     tick();
@@ -627,10 +817,10 @@ const Planner = (() => {
     }
     if (act === "paste") return ingest(JSON.parse($("#vp-json").value.trim()));
     if (act === "backup") {
-      const { exports, plan } = active;
+      const { exports, plan, events = [] } = active;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-1", exports, plan })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -645,7 +835,6 @@ const Planner = (() => {
     if (act === "home" || act === "builder") {
       builder = act === "builder";
       choice = "";
-      preferred = 0;
       group = search = "";
       filter = "all";
       return;
@@ -658,14 +847,14 @@ const Planner = (() => {
       plan.push(g);
     } else if (act === "queue") {
       const input = picked(), through = +$("#vp-through").value;
-      const lane = +$("#vp-assign").value;
-      const steps = B.chain(rows, plan, input, through, lane);
+      const steps = B.chain(rows, plan, input, through);
       plan.push(...steps);
       choice = input.r.id + "-" + (input.count > 1 ? input.level : through);
-      if (lane) preferred = lane;
       toast(`${input.r.name} queued through level ${through}`);
     } else if (act === "move") {
-      B.move(plan, i, value);
+      if (value.card != null) {
+        if (!B.moveCard(plan,board.cards,value.card,value.anchor,value.after)) throw Error("Earlier levels must come first.");
+      } else B.move(plan, i, value);
     } else if (act === "assign") {
       if (value) plan[i].lane = value;
       else delete plan[i].lane;
@@ -684,12 +873,7 @@ const Planner = (() => {
         if (list.find((g) => g.i === index).status === "Planned") M.remove(plan, index);
         else plan.splice(index, 1);
       }
-    } else {
-      const order = goals().map((g) => g.i),
-        j = order[order.indexOf(i) + (act === "up" ? -1 : 1)];
-      if (j == null) return;
-      [plan[i], plan[j]] = [plan[j], plan[i]];
-    }
+    } else return;
     await save({ ...active, plan });
     if (act === "add") toast("Added to " + (plan.at(-1).builder ? "Builder Base" : "Home Village") + " plan");
   }
@@ -699,11 +883,13 @@ const Planner = (() => {
     // Keep controls visibly unavailable until the account refresh completes.
     const controls = document.querySelectorAll(".vp button[data-v]:enabled, .vp select:enabled, #vp-hook:enabled");
     const left = $(".vp-scroll")?.scrollLeft;
+    const expanded = $(".vp-all")?.open;
     for (const control of controls) control.disabled = true;
     try {
       await fn();
       await render();
-      if (left && $(".vp-scroll")) $(".vp-scroll").scrollLeft = left;
+      if (left && $(".vp-scroll")) layoutChart(left);
+      if (expanded && $(".vp-all")) $(".vp-all").open = true;
     } catch (e) {
       toast(e instanceof SyntaxError ? "Invalid JSON. Paste the complete export." : e.message);
     } finally {
@@ -715,15 +901,14 @@ const Planner = (() => {
   // start times, including timers and prerequisites on other builders.
   function dropTarget(d) {
     const hit = document.elementFromPoint(d.x, d.y);
-    const row = hit?.closest(".vp-job");
-    if (row) {
-      const grip = row.querySelector(".vp-grip");
-      if (!grip) return;
-      const anchor = +grip.dataset.drag;
-      if (anchor === d.i) return;
+    if (d.card != null) {
+      const row = hit?.closest("[data-card]");
+      if (!row || row.dataset.card === d.card) return;
+      const card = +d.card, anchor = +row.dataset.card;
       const box = row.getBoundingClientRect();
       const after = d.y > box.top + box.height / 2;
-      return { el: row, anchor, after, label: after ? "Move below" : "Move above" };
+      if (!B.moveCard(active.plan.slice(), board.cards, card, anchor, after)) return;
+      return { el: row, card, anchor, after, label: after ? "Move below" : "Move above" };
     }
     const track = hit?.closest("[data-track]");
     if (!track || !d.block) return;
@@ -752,8 +937,7 @@ const Planner = (() => {
     const indexInPlan = plan.indexOf(moved);
     const job = list.find((g) => g.i === indexInPlan);
     if (!job?.start) return;
-    const span = +el.closest(".vp-scroll").dataset.span;
-    target.mark = (job.start - board.now) / span * 100;
+    target.mark = (job.start - board.now) / 86400 * parseFloat(getComputedStyle(el).getPropertyValue("--day"));
     target.label = job.worker + " · " + shortDate(job.start);
     return target;
   }
@@ -765,10 +949,10 @@ const Planner = (() => {
     d.drop = dropTarget(d);
     if (d.drop) {
       const { el, mark, after } = d.drop;
-      if (mark != null) el.style.setProperty("--mark", mark + "%");
+      if (mark != null) el.style.setProperty("--mark", mark + "px");
       el.classList.add(after ? "vp-after" : "vp-before");
     }
-    d.chip.textContent = `${d.drop?.label || "Cancel"} · ${d.title}`;
+    d.chip.textContent = `${d.drop?.label || "Move"} · ${d.title}`;
     d.chip.style.left = Math.max(6, Math.min(d.x - 50, innerWidth - d.chip.offsetWidth - 6)) + "px";
     d.chip.style.top = (d.y > 65 ? d.y - 56 : d.y + 16) + "px";
     // Keep long queues and zoomed timelines reachable while holding a drag.
@@ -787,30 +971,44 @@ const Planner = (() => {
     if (!drag) return;
     const d = drag;
     drag = null;
+    clearTimeout(d.timer);
     cancelAnimationFrame(d.frame);
     d.chip?.remove();
     d.drop?.el.classList.remove("vp-before", "vp-after");
     d.source.classList.remove("vp-lifted");
     if (d.source.hasPointerCapture(d.id)) d.source.releasePointerCapture(d.id);
   }
+  // Native scrolling wins until a stationary half-second hold. Capturing
+  // immediately or disabling touch-action would steal ordinary swipes.
   document.addEventListener("pointerdown", (e) => {
     const source = e.target.closest("[data-drag]");
     if (!source || writing || drag || !e.isPrimary || e.button !== 0) return;
     const i = +source.dataset.drag;
-    drag = { source, i, id: e.pointerId, x: e.clientX, y: e.clientY,
-      block: $(`.vp-block[data-drag="${i}"]`),
-      title: $("#vp-goal-" + i + " strong").textContent };
-    source.setPointerCapture(e.pointerId);
+    const d = drag = { source, i, id: e.pointerId, x: e.clientX, y: e.clientY,
+      block: source.closest(".vp-block"), card: source.closest("[data-card]")?.dataset.card,
+      title: source.getAttribute("aria-label").split(" · ").slice(0,2).join(" · ") };
+    d.timer = setTimeout(() => {
+      if (drag !== d || !source.isConnected || writing) return stopDrag();
+      source.setPointerCapture(d.id);
+      source.classList.add("vp-lifted");
+      d.chip = document.createElement("div");
+      d.chip.className = "vp-drag-chip";
+      document.body.append(d.chip);
+      paintDrag();
+    }, 500);
+  });
+  function preventHeldScroll(e) {
+    if (drag?.chip && e.cancelable) e.preventDefault();
+  }
+  document.addEventListener("contextmenu", e => {
+    if (e.target.closest("[data-drag]")) e.preventDefault();
   });
   document.addEventListener("pointermove", (e) => {
     const d = drag;
     if (!d || e.pointerId !== d.id) return;
     if (!d.chip) {
-      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
-      d.source.classList.add("vp-lifted");
-      d.chip = document.createElement("div");
-      d.chip.className = "vp-drag-chip";
-      document.body.append(d.chip);
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) stopDrag();
+      return;
     }
     d.x = e.clientX;
     d.y = e.clientY;
@@ -833,29 +1031,44 @@ const Planner = (() => {
     stopDrag();
   });
   document.addEventListener("lostpointercapture", (e) => {
-    if (e.pointerId === drag?.id) stopDrag();
+    if (e.pointerId === drag?.id && e.target === drag.source) stopDrag();
   });
   document.addEventListener("pointercancel", (e) => {
     if (e.pointerId === drag?.id) stopDrag();
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopDrag(); });
   window.addEventListener("blur", stopDrag);
+  document.addEventListener("keydown", e => {
+    const row = e.target.closest(".vp-gear")?.closest("[data-card]");
+    if (!row || !["ArrowUp","ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const card = +row.dataset.card, after = e.key === "ArrowDown";
+    const anchor = card + (after ? 1 : -1);
+    if (board.cards[anchor]) run(() => handle("move",0,{ card, anchor, after }))
+      .then(() => document.querySelectorAll(".vp-gear")[anchor]?.focus());
+  });
   document.addEventListener("click", (e) => {
+    if (e.target.closest("#vp-pick")) return chooseUpgrade();
+    const jump = e.target.closest("[data-show-event]");
+    if (jump) {
+      const scroll = $(".vp-scroll");
+      const start = active.events[+jump.dataset.showEvent].start;
+      const day = parseFloat(getComputedStyle(scroll.firstElementChild).getPropertyValue("--day"));
+      scroll.scrollLeft = Math.max(0, (start - board.now) / 86400 * day - scroll.clientWidth * .12);
+      scroll.scrollIntoView({block:"center"});
+      return;
+    }
+    const event = e.target.closest("[data-event]");
+    if (event) return editEvent(+event.dataset.event);
     const scale = e.target.closest("[data-zoom]");
     if (scale) {
       zoom = scale.dataset.zoom;
       $(".vp-chart").outerHTML = timeline();
+      layoutChart();
       return;
     }
     const block = e.target.closest("[data-block]");
     if (block) return inspect(block);
-    const jump = e.target.closest("[data-jump]");
-    if (jump) {
-      const row = $("#vp-goal-" + jump.dataset.jump);
-      row.scrollIntoView({ block: "center" });
-      row.focus({ preventScroll: true });
-      return;
-    }
     const meter = e.target.closest(".vp-meter");
     if (meter) {
       group = meter.dataset.group;
@@ -878,11 +1091,6 @@ const Planner = (() => {
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (t.id === "vp-pick") {
-      choice = t.value;
-      updatePicker();
-    }
-    if (t.id === "vp-assign") preferred = +t.value;
     if (t.matches("[data-lane]")) run(() => handle("assign", +t.dataset.lane, +t.value));
     if (t.id === "vp-switch") {
       select(t.value, true);

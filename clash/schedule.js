@@ -73,6 +73,41 @@ globalThis.BuilderSchedule = (() => {
     indices.forEach((j, pos) => { plan[j] = sorted[pos]; });
   }
 
+  function conflicts(job, events) {
+    return events.filter(e => e.ids.includes(job.r.id) && job.start < e.end && job.end > e.start);
+  }
+
+  // Consecutive equipment levels share a card, even with timed jobs between them.
+  function equipment(goals) {
+    const cards = [];
+    for (const g of goals) {
+      if (g.r.category !== "equip" || g.status !== "Planned" || g.blocked) continue;
+      let card = cards.at(-1);
+      if (!card || card.r.id !== g.id || card.to !== g.target - 1) {
+        card = { r: g.r, from: g.target - 1, indices: [], costs: new Map() };
+        cards.push(card);
+      }
+      card.indices.push(g.i);
+      card.to = g.target;
+      for (const [k,n] of g.cost.costs) card.costs.set(k, (card.costs.get(k) || 0) + n);
+    }
+    return cards;
+  }
+
+  function moveCard(plan, cards, from, anchor, after) {
+    const order = cards.slice();
+    const [card] = order.splice(from, 1);
+    order.splice(order.indexOf(cards[anchor]) + Number(after), 0, card);
+    const last = new Map();
+    for (const c of order) {
+      if (last.has(c.r.id) && last.get(c.r.id) !== c.from) return false;
+      last.set(c.r.id, c.to);
+    }
+    const sorted = order.flatMap(c => c.indices.map(i => plan[i]));
+    cards.flatMap(c => c.indices).forEach((i,j) => plan[i] = sorted[j]);
+    return true;
+  }
+
   function schedule(rows, goals, builder, now) {
     const options = project(rows, goals);
     const busy = rows.filter((r) => r.end > now).sort((a,b) => a.end - b.end);
@@ -130,5 +165,5 @@ globalThis.BuilderSchedule = (() => {
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
     return { count, lanes, options, now, end };
   }
-  return { schedule, chain, track, project, move };
+  return { schedule, chain, track, project, move, equipment, moveCard, conflicts };
 })();

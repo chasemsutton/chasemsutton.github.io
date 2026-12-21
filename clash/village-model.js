@@ -54,6 +54,16 @@ globalThis.VillageModel = (() => {
         id, target, quantity, builder, ...(lane && { lane }), ...(source && { source }),
       }));
   }
+  function checkEvents(events = []) {
+    if (!Array.isArray(events) || events.length > 100) throw Error("Save up to 100 events per village.");
+    return events.map(({ name, start, end, ids, builder }) => {
+      if (typeof name !== "string" || !name.trim() || name.length > 60 ||
+          !integer(start, 1, 253402300799) || !integer(end, start + 1, 253402300799) ||
+          typeof builder !== "boolean" || !Array.isArray(ids) || ids.length > 64 ||
+          ids.some(id => !integer(id, 1, 999999999))) throw Error("Check event name, dates and selections.");
+      return { name: name.trim(), start, end, ids: [...new Set(ids)], builder };
+    });
+  }
   function inventory(raw, catalog) {
     const rows = groups.flatMap((group) =>
       (raw[group] || [])
@@ -159,5 +169,5 @@ globalThis.VillageModel = (() => {
       heroes2: [{ data: 28000003, lvl: 19 }],
     };
   }
-  return { check, checkPlan, inventory, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
+  return { check, checkPlan, checkEvents, inventory, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();

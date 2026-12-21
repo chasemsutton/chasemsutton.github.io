@@ -111,6 +111,25 @@ test("sync keeps lane selections and prerequisites and rejects invalid builder s
   assert.deepEqual((await post("pull", {tag: raw.tag})).plan, plan);
   await post("sync", {...body, rev:result.rev, plan:[{...plan[0],lane:7}]}, "a", 400);
 });
+test("events survive uploads and older clients, and invalid intervals cannot replace them", async () => {
+  const { post, session } = setup();
+  await session("a");
+  const raw = village(), tag = raw.tag;
+  const { key } = await post("token");
+  await post("v1/exports", raw, key);
+  const before = await post("pull", {tag});
+  assert.deepEqual(before.events, []);
+  const events = [{name:"War", start:1700000000, end:1700086400, ids:[28000000,73000003], builder:false}];
+  const body = {tag, exports:[raw], plan:[], rev:before.rev};
+  const {rev} = await post("sync", {...body, events});
+  await post("sync", {...body, rev, events:[{...events[0],end:1}]}, "a", 400);
+  await post("sync", {...body, rev});
+  await post("v1/exports",raw,key);
+  const after = await post("pull", {tag});
+  assert.deepEqual(after.events, events);
+  await post("sync", {...body, rev:after.rev, events:[]});
+  assert.deepEqual((await post("pull", {tag})).events, []);
+});
 test("account isolation, scope and quota", async () => {
   const { post, session } = setup();
   await session("a");
