@@ -186,9 +186,9 @@ async function handle(req, env) {
   if (!VillageModel.tagOK(tag) || tag === "#DEMO") fail(400, "Use a real village export.");
   const old = await sql("SELECT * FROM villages WHERE owner=? AND tag=?", owner, tag).first();
   const previous = old ? JSON.parse(old.snapshots) : [];
-  // Older rows store the goals array directly. Preserve events for legacy clients.
+  // Older rows store the goals array directly. Preserve extra settings for legacy clients.
   const stored = old ? JSON.parse(old.plan) : [];
-  const savedPlan = Array.isArray(stored) ? { plan: stored, events: [] } : stored;
+  const savedPlan = Array.isArray(stored) ? { plan: stored, events: [], boosts: [] } : { boosts: [], ...stored };
   if (path === "/pull") {
     if (!old) fail(404, "Village unavailable.");
     return { tag, exports: previous, ...savedPlan, rev: old.rev };
@@ -210,6 +210,7 @@ async function handle(req, env) {
     plan = upload ? old?.plan || "[]" : JSON.stringify(validate(() => ({
       plan: VillageModel.checkPlan(body.plan),
       events: body.events === undefined ? savedPlan.events : VillageModel.checkEvents(body.events),
+      boosts: body.boosts === undefined ? savedPlan.boosts : VillageModel.checkBoosts(body.boosts),
     })));
   if (new TextEncoder().encode(data).length > 900000) fail(413, "Cloud history exceeds 900 KB.");
   const changed = snapshots[0].timestamp !== previous[0]?.timestamp;

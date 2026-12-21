@@ -114,6 +114,7 @@ const VillageCloud = (() => {
         exports: active.exports.slice(0, 30),
         plan: active.plan,
         events: active.events || [],
+        boosts: active.boosts || [],
         rev,
       });
       await save({ ...active, cloudRev: result.rev, owner: auth.owner });
@@ -130,6 +131,7 @@ const VillageCloud = (() => {
           tag,
           plan: data.plan,
           events: data.events || [],
+          boosts: data.boosts ?? prior?.boosts ?? [],
           exports: VillageModel.merge(prior?.exports || [], data.exports),
           cloudRev: data.rev,
           owner: auth.owner,

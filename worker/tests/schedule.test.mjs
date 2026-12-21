@@ -11,6 +11,53 @@ const jobs = (rows, plan) => plan.map((g, i) => ({
   cost: catalog[g.id].levels[g.target],
 }));
 
+test("stacked potions accelerate running jobs and carry over to their next levels", () => {
+  const stamp = 1760000000, hour = 3600;
+  const rows = [
+    { id: 1, category: "elixir", level: 1, count: 1, cap: 3, end: stamp + 24 * hour },
+    { id: 2, category: "pets", level: 1, count: 1, cap: 3, end: stamp + 24 * hour },
+  ];
+  const next = { id: 1, target: 3, status: "Planned", r: rows[0], cost: { seconds: 48 * hour } };
+  const boosts = M.checkBoosts([
+    { type: "research", start: stamp, count: 2, repeat: "once" },
+    { type: "research", start: stamp + hour / 2, count: 1, repeat: "once" },
+    { type: "builder", start: stamp, count: 1, repeat: "once" },
+  ]);
+  const board = B.schedule(rows, [next], false, stamp + hour / 2, { boosts, stamp });
+  assert.deepEqual(board.timers.map(r => r.end), [stamp + hour, stamp + 24 * hour]);
+  assert.equal(next.start, stamp + hour);
+  assert.equal(next.end, stamp + 3 * hour);
+  const reimported = [{ ...rows[0], end: stamp + 49 * hour }];
+  const after = B.schedule(reimported, [], false, stamp + hour,
+    { boosts, stamp: stamp + hour });
+  assert.equal(after.timers[0].end, stamp + 3 * hour);
+});
+
+test("daily boosts preserve local time across DST and tower potions share the tower window", () => {
+  const zone = "America/Los_Angeles", hour = 3600;
+  const date = s => Date.parse(s) / 1000;
+  const start = date("2026-03-07T07:00:00-08:00");
+  const tomorrow = date("2026-03-08T07:00:00-07:00");
+  const rows = [{ id: 1000039, level: 10, count: 1 },
+    { id: 9, category: "bbtroops", level: 1, count: 1, end: start + 48 * hour }];
+  const potion = { type: "towerPotion", start: tomorrow, count: 1, repeat: "once" };
+  const tower = { type: "tower", start, count: 1 };
+  const board = B.schedule(rows, [], true, start + hour, {
+    boosts: [potion, { ...tower, repeat: "daily", zone }], stamp: start,
+  });
+  assert.equal(board.uses.get(1), tomorrow);
+  assert.deepEqual(board.spans(rows[1]).slice(0,2), [
+    { start, end: start + 32 * 60, rate: 10 },
+    { start: tomorrow, end: tomorrow + 62 * 60, rate: 10 },
+  ]);
+  assert.equal(board.timers[0].end, start + 48 * hour - 9 * 94 * 60);
+  const rolling = B.schedule(rows, [], true, start, {
+    boosts: [{ ...tower, repeat: "23h" }], stamp: start, towerReady: start + hour,
+  });
+  assert.equal(rolling.uses.get(0), start + hour);
+  assert.equal(rolling.spans(rows[1])[1].start, start + 24 * hour);
+});
+
 test("dragging changes priority and assignment while preserving the other base and linked levels", () => {
   const v = M.demo(), rows = inventory(v, false);
   const options = B.project(rows, []);

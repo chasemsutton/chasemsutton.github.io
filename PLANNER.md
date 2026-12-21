@@ -26,9 +26,13 @@ In My plan, open the icon picker, browse groups or search with reference shortha
 
 Use + Event to mark a time window and select heroes or pets to keep available. Times display in the device's local time zone. Overlapping jobs turn red and keep their scheduled dates. Use Events to jump to a window, edit it or delete it. Events belong to one village and base and travel with the plan in backups and explicit Sync. Each village can save up to 100 events.
 
+Use **+ Boost** on Overview or My plan to enter a Builder, Research, Pet or Clock Tower Potion, or a regular Clock Tower activation in Builder Base. Pick Now or a date and time, then choose Once, Daily or Every 23 hours. Daily uses keep the chosen local time in their saved time zone. Every 23 hours uses a rolling interval. Multiple potions extend the boost duration at the same speed.
+
+Scheduled boosts change running and queued upgrade estimates in the planner. The forecast treats the latest export's timers as work remaining at that timestamp and assumes each planned use happens as scheduled. Regular Clock Tower activations use its exported level and respect the known cooldown. Reimport after changes in the game. Boosts travel in backups and Sync. Discord reminders continue to use exported timers.
+
 Equipment has a separate list. Consecutive levels of the same item share one card with summed ore costs. Hold the card for half a second to reorder it, or focus it and press an arrow key. Other upgrades includes instant and blocked entries. Removing a prerequisite asks before removing linked future levels. Invalid higher-level Builder Base camp goals are discarded when read.
 
-The forecast starts at the current time. Running upgrades use exported end times. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The estimate assumes current discounts, sufficient resources and prerequisites other than prior levels and the current hall cap. It does not start upgrades or schedule alerts for hypothetical work.
+Queued work starts from the current time. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The estimate assumes current discounts, sufficient resources and prerequisites other than prior levels and the current hall cap. It does not start upgrades or schedule alerts for hypothetical work.
 
 ## Development
 

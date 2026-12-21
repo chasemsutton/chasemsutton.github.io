@@ -293,11 +293,14 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-gear>*{pointer-events:none}
 .vp-gear:before{content:"";flex:none;width:12px;height:20px;background:radial-gradient(circle,#969dab 1.6px,transparent 2px) 0 0/6px 7px}
 .vp-range{color:var(--gold);white-space:nowrap}
-.vp-ores{display:flex;gap:3px 12px;flex-wrap:wrap;font-size:13px;font-weight:500;margin-top:4px}
-.vp-ores span{white-space:nowrap}
-.ore-shinyore{color:#90d5ff}
-.ore-glowyore{color:#e5a3ff}
-.ore-starryore{color:#ffcf75}
+.vp-ores{display:block;margin-top:4px}
+.vp-ores .vp-game-costs{justify-content:flex-start;gap:4px 9px}
+.vp-ores .vp-game-cost{white-space:nowrap;gap:3px}
+.vp-ores .vp-game-cost b{font-size:13px}
+.vp-ores .vp-game-cost .resource-icon{width:14px;height:16px}
+.vp-boosts .vp-line>span,.vp-gear>span{min-width:0;overflow-wrap:anywhere}
+.vp-boosts .vp-line>button{flex:none}
+.vp-boost-form p{margin:0}
 .vp-track>div+div{position:relative;margin-inline:30px}
 .vp-axis span{position:absolute;top:50%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;line-height:1.2}
 .vp-axis span:first-child[style="left:0px"]{color:var(--gold)}
@@ -313,7 +316,6 @@ body:has(.vp-dialog[open]){overflow:hidden}
   .vp-options,.vp-units{grid-template-columns:1fr}
   .vp-groups{flex-wrap:nowrap;overflow:auto}
   .vp-groups button{flex:none}
-  .vp-ores{font-size:12px}
   .vp-gear:before{display:none}
   .vp .vp-gear{gap:7px}
   .vp-chart .vp-title{gap:8px}
@@ -411,6 +413,6 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-upgrade-card .vp-game-cost .resource-icon{width:clamp(10px,14cqi,21px);height:clamp(12px,16cqi,23px)}
 .vp-upgrade-card .vp-game-cost{gap:2px}
 .vp-equipment-controls{display:flex;gap:5px;flex:none;margin-left:auto}
-.vp-equipment-controls button{min-width:32px;min-height:36px;padding:4px 8px}
+.vp-equipment-controls button{width:36px;min-height:36px;padding:4px}
 .vp-job{flex-wrap:wrap}
-.vp-job .vp-gear{min-width:0;flex:1 1 180px}
+.vp-job .vp-gear{min-width:0;flex:1 1 145px}

@@ -4,6 +4,7 @@ const Planner = (() => {
     B = BuilderSchedule,
     previewSite = location.hostname === "chasemsutton.github.io";
   let board, zoom = "fit", zoomDay, choice = "";
+  let overviewBoard;
   let db,
     catalog,
     active,
@@ -92,6 +93,7 @@ const Planner = (() => {
     if (!remove) {
       next.plan = M.checkPlan(next.plan);
       next.events = M.checkEvents(next.events);
+      next.boosts = M.checkBoosts(next.boosts);
     }
     await new Promise((ok, fail) => {
       const tx = db.transaction("villages", "readwrite"),
@@ -126,6 +128,7 @@ const Planner = (() => {
       tag: key,
       plan: backup ? M.checkPlan(input.plan) : prior?.plan || [],
       events: backup && input.events !== undefined ? M.checkEvents(input.events) : prior?.events || [],
+      boosts: backup && input.boosts !== undefined ? M.checkBoosts(input.boosts) : prior?.boosts || [],
       exports: M.merge(snapshots, prior?.exports || []),
     };
     const duplicate = prior && prior.exports.length === next.exports.length;
@@ -254,10 +257,10 @@ const Planner = (() => {
     }
   }
   const levelLegend = () => `<div class="vp-level-legend">${levelSquare("#")} Current ${levelSquare("#", "vp-level-blue")} Hall max ${levelSquare("#", "vp-level-gold")} Game max</div>`;
-  function gameCost(cost) {
+  function gameCost(cost, format = amount => fmt(amount).replaceAll(",", " ")) {
     return `<span class="vp-game-costs">${(cost?.costs || []).map(([resource, amount]) => {
       const keys = resource.split(" or ");
-      return `<span class="vp-game-cost" aria-label="${esc(fmt(amount) + " " + resource)}" title="${esc(resource)}"><b>${fmt(amount).replaceAll(",", " ")}</b>${keys.map(k => {
+      return `<span class="vp-game-cost" aria-label="${esc(fmt(amount) + " " + resource)}" title="${esc(resource)}"><b>${format(amount)}</b>${keys.map(k => {
         const key = k.replace(/^Builder /, "");
         return RESOURCE_ICONS[key] ? img("https://static.wikia.nocookie.net/clashofclans/images/" + RESOURCE_ICONS[key], k, "resource-icon") : `<span>${esc(k)}</span>`;
       }).join('<span class="vp-cost-or">or</span>')}</span>`;
@@ -336,9 +339,9 @@ const Planner = (() => {
       const end = r.end || 0,
         track = B.track(r),
         duration = cooldown ? r.duration : price(catalog[r.id]?.levels[r.level + 1], r.category)?.seconds,
-        total = Math.max(duration || 0, end - current().timestamp, 1),
+        total = Math.max(duration || 0, (r.workEnd || end) - current().timestamp, 1),
         label = cooldown ? `Lv ${r.level || 1}` : `Lv ${r.level} → ${r.level + 1}`;
-      return `<article class="vp-timer" data-timer-end="${end}" data-duration="${total}" ${cooldown ? 'data-cooldown="true"' : ""}>
+      return `<article class="vp-timer" data-timer-end="${end}" data-duration="${total}" ${cooldown ? 'data-cooldown="true"' : `data-work-end="${r.workEnd}" data-category="${esc(r.category || "")}"`}>
         <div class="vp-timer-top">${icon(r)}<div><strong>${name(r)}</strong><small>${label}${!cooldown && track !== "Builder" ? " · " + track : ""}</small></div></div>
         <strong class="vp-time-left" data-end="${end}"></strong>
         <small class="vp-timer-date" title="${dates(end)}">${r.end ? finishDate.format(end * 1000) : "No cooldown"}</small>
@@ -350,7 +353,7 @@ const Planner = (() => {
     return `<section class="vp-panel vp-timers" data-timers="${cooldown ? "cooldowns" : "upgrades"}">${heading(cooldown ? "Cooldowns" : "Upgrades in progress", counter(items))}
       ${cooldown ? `<div class="vp-timer-grid">${items.map(card).join("")}</div>` :
         `<div class="vp-timer-grid vp-builders">${workers.map(card).join("")}</div>${research.length ? `<div class="vp-timer-grid vp-research">${research.sort((a,b) => Number(B.track(a) === "Pet House") - Number(B.track(b) === "Pet House")).map(card).join("")}</div>` : ""}`}
-      ${note(cooldown ? "Availability estimated from your last export. Import again to confirm." : "Expected times from the last export. Import again to confirm.")}</section>`;
+      ${note(cooldown ? "Availability estimated from your last export. Import again to confirm." : "Expected times from your last export and scheduled boosts. Import again to confirm.")}</section>`;
   }
   function cooldowns(list) {
     const raw = current();
@@ -376,15 +379,22 @@ const Planner = (() => {
     return `Next up &nbsp; <b>${esc(next.name)}</b> <strong data-end="${next.end}"></strong>`;
   }
   const emptyPlan = () => '<div class="vp-empty">No upgrades queued.<a href="#/village/upgrades">Choose an upgrade →</a></div>';
+  const towerReady = () => M.cooldowns(current().boosts, current().timestamp)
+    .find(([key]) => key === "clocktower_cooldown")?.[1] || 0;
+  function forecast(list, upcoming, now = Math.floor(Date.now() / 1000)) {
+    return B.schedule(list, upcoming, builder, now, {
+      boosts: active.boosts, stamp: current().timestamp, towerReady: towerReady(),
+    });
+  }
   function overview() {
     const list = visible(),
       hall = list.find((r) => r.id === (builder ? 1000034 : 1000001));
     if (!hall) return note("No Builder Base in this export.");
     const known = list.filter((r) => r.cap),
       max = sum(known.filter((r) => r.level >= r.cap));
-    const timers = list.filter((r) => r.end).sort((a, b) => a.end - b.end);
     const upcoming = goals();
-    B.schedule(list, upcoming, builder, Math.floor(Date.now() / 1000));
+    overviewBoard = forecast(list, upcoming);
+    const timers = overviewBoard.timers.sort((a,b) => a.end - b.end);
     const equipment = B.equipment(upcoming), grouped = new Set(equipment.flatMap(c => c.indices)),
       planned = [...upcoming.filter(g => g.start && !grouped.has(g.i)),
         ...equipment.map(c => ({ ...c, start: upcoming.find(g => g.i === c.indices[0]).start }))]
@@ -400,7 +410,7 @@ const Planner = (() => {
       <span class="vp-portrait">${hall.image ? img(hall.image, "", "lv") : ""}<img src="crest.svg" alt=""></span>
     </section>
     <div class="vp-columns">
-      <div>${timerCard(timers) || queue}${timerCard(cooldowns(list), true)}</div>
+      <div>${timerCard(timers) || queue}${boostPanel(overviewBoard)}${timerCard(cooldowns(list), true)}</div>
       <div>${timers.length ? queue : ""}
         <section class="vp-panel">${heading("Level progress", `<small>${max} / ${sum(known)} at cap</small>`)}
           ${[...new Set(known.map((r) => r.group))].map((k) => {
@@ -492,18 +502,19 @@ const Planner = (() => {
         return `<div class="vp-row vp-job" data-card="${i}">
           <button class="vp-gear" data-drag="${c.indices[0]}" aria-label="${esc(label)}" title="Hold to move or use the up and down keys">
             ${icon(c.r)}<span><strong>${esc(c.r.name)}</strong> <span class="vp-range">Lv ${c.from} → ${c.to}</span>
-            <span class="vp-ores">${[...c.costs].map(([k,n]) => `<span class="ore-${searchKey(k)}">${fmt(n)} ${esc(k)}</span>`).join("")}</span></span>
-          </button><div class="vp-equipment-controls">
+            ${oreCost(c.costs)}</span>
+          </button><span class="vp-equipment-controls">
           <button data-v="gear-minus" data-i="${i}" aria-label="Subtract one ${esc(c.r.name)} level" title="${later ? "Adjust the later levels of this equipment first" : "Subtract one level"}" ${later ? "disabled" : ""}>−</button>
           <button data-v="gear-plus" data-i="${i}" aria-label="Add one ${esc(c.r.name)} level" title="${later ? "Later levels are already queued" : c.to >= c.r.cap ? "At hall maximum" : "Add one level"}" ${extend ? "" : "disabled"}>+</button>
-          ${button("remove", '<span aria-label="Remove equipment">×</span>', c.indices[0])}</div></div>`;
+          <button data-v="remove" data-i="${c.indices[0]}" aria-label="Remove ${esc(c.r.name)} from plan" title="Remove from plan">×</button></span></div>`;
       }).join("")}
       ${cards.length > 1 ? note("Hold for 0.5 s to reorder equipment, or use ↑ and ↓ when focused.") : ""}</section>`;
   }
+  const oreCost = costs => `<span class="vp-ores">${gameCost({ costs: [...costs] }, fmt)}</span>`;
   function equipmentRow(c) {
     return `<div class="vp-row vp-equipment-summary">${icon(c.r)}<div><strong>${name(c.r)}</strong>
       <span class="vp-range">Lv ${c.from} → ${c.to}</span>
-      <span class="vp-ores">${[...c.costs].map(([k,n]) => `<span class="ore-${searchKey(k)}">${fmt(n)} ${esc(k)}</span>`).join("")}</span></div></div>`;
+      ${oreCost(c.costs)}</div></div>`;
   }
   const optionKey = (p) => p.r.id + "-" + p.level;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
@@ -594,6 +605,97 @@ const Planner = (() => {
       }
     };
     filterOptions();
+  }
+  const repeatNames = { once: "Once", daily: "Daily", "23h": "Every 23 hours" };
+  function boostPanel(schedule) {
+    const entries = (active.boosts || []).map((b,i) => ({ ...b, i }))
+      .filter(b => Boolean(M.boostTypes[b.type].base) === builder);
+    return `<section class="vp-panel vp-boosts">${heading("Boosts", '<button type="button" class="vp-plus" data-boost="-1">+ Boost</button>')}
+      ${entries.map(b => {
+        const next = schedule.uses.get(b.i);
+        const timing = b.repeat === "daily"
+          ? `Daily at ${new Intl.DateTimeFormat(undefined, { timeZone: b.zone, hour: "numeric", minute: "2-digit" }).format(b.start * 1000)} · ${b.zone}`
+          : b.repeat === "23h" ? repeatNames[b.repeat] : shortDate(b.start);
+        const detail = b.repeat === "once" ? timing : `${timing} · ${next ? "Next " + shortDate(next) : "Starts " + shortDate(b.start)}`;
+        return `<div class="vp-line"><span><strong>${M.boostTypes[b.type].name}${b.count > 1 ? " ×" + b.count : ""}</strong><small>${esc(detail)}</small></span>
+          <button type="button" data-boost="${b.i}" aria-label="Edit ${M.boostTypes[b.type].name}">Edit</button></div>`;
+      }).join("") || note(builder ? "Schedule Clock Tower boosts and potions." : "Schedule Builder, Research or Pet Potions.")}</section>`;
+  }
+  function editBoost(i) {
+    const boosts = [...(active.boosts || [])], entry = boosts[i];
+    const now = Math.floor(Date.now() / 1000), ready = towerReady();
+    const zone = entry?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const tower = visible().find(r => r.id === 1000039)?.level;
+    const types = Object.entries(M.boostTypes).filter(([key, type]) =>
+      Boolean(type.base) === builder && (key !== "tower" || tower || entry?.type === key));
+    const date = B.localTime(entry?.start || Math.ceil(Math.max(now, builder ? ready : 0) / 60) * 60, zone);
+    const box = dialog(entry ? "Edit boost" : "Schedule boost", `<form class="vp-event-form vp-boost-form">
+      <label>Boost<select name="type">${types.map(([key,type]) =>
+        `<option value="${key}" ${entry?.type === key ? "selected" : ""}>${type.name}</option>`).join("")}</select></label>
+      <div class="vp-dates">
+        <label>First use<select name="when"><option value="now">Now</option><option value="scheduled" ${entry ? "selected" : ""}>Choose date and time</option></select></label>
+        <label>Repeat<select name="repeat">${Object.entries(repeatNames).map(([key,label]) =>
+          `<option value="${key}" ${entry?.repeat === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+      </div>
+      <label data-boost-start>Start date and time<input type="datetime-local" name="start" required value="${date}"><small>${esc(zone)}</small></label>
+      <label data-boost-count>Potions per use<input type="number" name="count" min="1" max="${M.potionLimit}" required value="${entry?.count || 1}"></label>
+      <p class="vp-muted" data-boost-hint></p><p role="alert" class="vp-warning" data-boost-error hidden></p>
+      <div class="vp-buttons">${entry ? '<button type="button" class="vp-danger">Delete</button>' : ""}
+        <button class="vp-primary">Save boost</button></div></form>`);
+    const form = $("form", box), fields = form.elements;
+    const input = key => fields.namedItem(key);
+    const refresh = () => {
+      const type = M.boostTypes[input("type").value], free = !type.seconds;
+      const start = input("start"), count = input("count"), when = input("when");
+      when.options[0].disabled = free && ready > Date.now() / 1000;
+      if (when.options[0].disabled) when.value = "scheduled";
+      start.disabled = when.value === "now";
+      $("[data-boost-start]",form).hidden = start.disabled;
+      count.disabled = free;
+      $("[data-boost-count]",form).hidden = free;
+      $("[data-boost-hint]",form).textContent = free
+        ? `×10 for ${(12 + 2 * tower)} min at level ${tower}. ${ready > now ? "Available " + shortDate(ready) + ". " : ""}Scheduled uses follow the Clock Tower cooldown.`
+        : `×${type.rate} for ${type.seconds / 60} min per potion. Extra potions extend the duration.`;
+    };
+    form.onchange = e => {
+      if (!entry && e.target === input("repeat") && input("repeat").value === "daily") {
+        const local = B.localTime(Math.floor(Date.now() / 1000), zone);
+        const morning = new Date(local.slice(0,10) + "T07:00Z");
+        if (local.slice(11) >= "07:00") morning.setUTCDate(morning.getUTCDate() + 1);
+        input("start").value = morning.toISOString().slice(0,16);
+        input("when").value = "scheduled";
+      }
+      $("[data-boost-error]",form).hidden = true;
+      refresh();
+    };
+    const commit = () => {
+      box.close();
+      run(() => save({ ...active, boosts }));
+    };
+    if (entry) $(".vp-danger",form).onclick = () => { boosts.splice(i,1); commit(); };
+    form.onsubmit = e => {
+      e.preventDefault();
+      const type = input("type").value, repeat = input("repeat").value, free = type === "tower";
+      const start = input("when").value === "now" ? Math.floor(Date.now() / 1000)
+        : entry && input("start").value === date ? entry.start : B.parseLocal(input("start").value, zone);
+      const index = entry ? i : boosts.length;
+      const next = { type, start, repeat, count: free ? 1 : +input("count").value, zone };
+      try {
+        if (free && repeat === "once" && start >= current().timestamp && start < ready)
+          throw Error("Choose a time after the Clock Tower cooldown ends.");
+        boosts[index] = next;
+        M.checkBoosts(boosts);
+      } catch (error) {
+        if (entry) boosts[i] = entry;
+        else boosts.length = index;
+        const message = $("[data-boost-error]",form);
+        message.textContent = error.message;
+        message.hidden = false;
+        return;
+      }
+      commit();
+    };
+    refresh();
   }
   const eventsForBase = () => (active.events || []).map((e,i) => ({ ...e, i }))
     .filter(e => e.builder === builder).sort((a,b) => a.start - b.start);
@@ -834,7 +936,7 @@ const Planner = (() => {
   }
   function plan() {
     const list = goals(), totals = new Map();
-    board = B.schedule(visible(), list, builder, Math.floor(Date.now()/1000));
+    board = forecast(visible(), list);
     if (!board.count) return note("No Builder Base in this export.");
     let time = 0, unknown = 0;
     for (const g of list.filter((g) => g.status === "Planned")) {
@@ -847,12 +949,12 @@ const Planner = (() => {
     const elapsed = board.end - board.now;
     return `<div class="vp-plan-title"><h1>My plan</h1>
       <div>${elapsed ? `Estimated finish <b>${shortDate(board.end)}</b> · ${compactTime(elapsed)}` : "All builders free"}</div></div>
-      ${composer()}${timeline()}
+      ${composer()}${timeline()}${boostPanel(board)}
       ${gearQueue()}
       ${others.length ? `<details class="vp-panel vp-all"><summary>Other upgrades (${others.length})</summary>
         ${others.map(g => goalRow(g,true)).join("")}</details>` : ""}
       ${list.length ? `<section class="vp-panel">${heading("Estimated totals")}
-        ${[...totals].map(([k, n]) => `<div class="vp-line">${esc(k)}<b>${fmt(n)}</b></div>`).join("")}
+        ${[...totals].map(([k, n]) => `<div class="vp-line">${k.endsWith(" Ore") ? oreCost([[k,n]]) : `${esc(k)}<b>${fmt(n)}</b>`}</div>`).join("")}
         <div class="vp-line">Combined upgrade time<b>${fmtDuration(time)}</b></div>
         ${note("New work only, with current discounts." + (unknown ? " Unscheduled items excluded." : ""))}</section>` : ""}
       ${note("Forecast from now using the latest export. Builder numbers are planning slots. Assumes resources and other requirements are met at your current hall. Import again to confirm progress.")}`;
@@ -909,7 +1011,7 @@ const Planner = (() => {
     const now = Math.floor(Date.now() / 1000), today = new Date(now * 1000).toDateString();
     const next = $("#vp-next [data-end]");
     if (next && +next.dataset.end <= Date.now() / 1000) {
-      $("#vp-next").innerHTML = nextUpgrade(visible().filter((r) => r.end).sort((a,b) => a.end - b.end));
+      $("#vp-next").innerHTML = nextUpgrade(overviewBoard.timers);
     }
     for (const el of document.querySelectorAll("[data-end]")) {
       const t = +el.dataset.end - now, cooldown = el.closest("[data-cooldown]");
@@ -920,7 +1022,11 @@ const Planner = (() => {
     }
     for (const card of document.querySelectorAll("[data-timer-end]")) {
       const t = +card.dataset.timerEnd - now, progress = card.querySelector("progress");
-      progress.value = Math.max(0, Math.min(1, 1 - t / +card.dataset.duration));
+      const stamp = current().timestamp;
+      const work = t > 0 && card.hasAttribute("data-work-end")
+        ? +card.dataset.workEnd - stamp - B.workBetween(stamp, Math.max(stamp, now), overviewBoard.spans(card.dataset))
+        : t;
+      progress.value = Math.max(0, Math.min(1, 1 - work / +card.dataset.duration));
       card.classList.toggle("vp-ready", t <= 0);
       card.querySelector(".vp-timer-date").hidden = t <= 0;
     }
@@ -1002,10 +1108,10 @@ const Planner = (() => {
     }
     if (act === "paste") return ingest(JSON.parse($("#vp-json").value.trim()));
     if (act === "backup") {
-      const { exports, plan, events = [] } = active;
+      const { exports, plan, events = [], boosts = [] } = active;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -1128,7 +1234,7 @@ const Planner = (() => {
     const moved = plan[d.i] = { ...plan[d.i] };
     B.move(plan, d.i, target);
     const list = goals(plan);
-    B.schedule(visible(), list, builder, board.now);
+    forecast(visible(), list, board.now);
     const indexInPlan = plan.indexOf(moved);
     const job = list.find((g) => g.i === indexInPlan);
     if (!job?.start) return;
@@ -1244,6 +1350,8 @@ const Planner = (() => {
   });
   document.addEventListener("click", (e) => {
     if (e.target.closest("#vp-pick")) return chooseUpgrade();
+    const boost = e.target.closest("[data-boost]");
+    if (boost) return editBoost(+boost.dataset.boost);
     const jump = e.target.closest("[data-show-event]");
     if (jump) {
       const scroll = $(".vp-scroll");

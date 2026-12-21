@@ -100,6 +100,30 @@ globalThis.VillageModel = (() => {
     }
     return rows;
   }
+  const boostTypes = {
+    builder: { name: "Builder Potion", rate: 10, seconds: 3600 },
+    research: { name: "Research Potion", rate: 24, seconds: 3600 },
+    pet: { name: "Pet Potion", rate: 24, seconds: 3600 },
+    tower: { name: "Clock Tower", rate: 10, base: true },
+    towerPotion: { name: "Clock Tower Potion", rate: 10, base: true, seconds: 1800 },
+  };
+  const boostLimit = 50, potionLimit = 20;
+  function checkBoosts(boosts = []) {
+    if (!Array.isArray(boosts) || boosts.length > boostLimit)
+      throw Error("Save up to 50 boosts per village.");
+    return boosts.map((boost) => {
+      const { type, start, repeat, count, zone } = boost || {};
+      if (!Object.hasOwn(boostTypes, type) || !integer(start, 1, 253402214399) ||
+          !["once", "daily", "23h"].includes(repeat) ||
+          !integer(count, 1, type === "tower" ? 1 : potionLimit))
+        throw Error("Check the boost type, start time and quantity.");
+      if (repeat === "daily") {
+        if (typeof zone !== "string" || zone.length > 80) throw Error("Choose a valid time zone.");
+        new Intl.DateTimeFormat("en", { timeZone: zone });
+      }
+      return { type, start, repeat, count, ...(repeat === "daily" && { zone }) };
+    });
+  }
   const total = (rows) => rows.reduce((n, r) => n + r.count, 0);
   function cooldowns(fields, stamp) {
     return Object.entries(fields || {})
@@ -172,5 +196,6 @@ globalThis.VillageModel = (() => {
       heroes2: [{ data: 28000003, lvl: 19 }],
     };
   }
-  return { check, checkPlan, checkEvents, inventory, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
+  return { check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
+    inventory, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();

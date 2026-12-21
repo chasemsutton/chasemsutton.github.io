@@ -108,7 +108,109 @@ globalThis.BuilderSchedule = (() => {
     return true;
   }
 
-  function schedule(rows, goals, builder, now) {
+  const day = 86400, rolling = 23 * 3600;
+  function wallClock(zone) {
+    const format = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    });
+    return (time) => Date.parse(format.format(time * 1000).replace(" ", "T") + "Z") / 1000;
+  }
+  function wallToUnix(local, wall) {
+    // Use the earlier time in a fall-back fold and move forward through a spring gap.
+    const offsets = [local - day, local + day].map(t => wall(t) - t);
+    const times = offsets.map(offset => local - offset).sort((a,b) => a - b);
+    return times.find(t => wall(t) === local) ?? times[1];
+  }
+  const localTime = (time, zone) => new Date(wallClock(zone)(time) * 1000).toISOString().slice(0,16);
+  const parseLocal = (value, zone) => wallToUnix(Date.parse(value + "Z") / 1000, wallClock(zone));
+
+  function boostWindows(rows, goals, builder, now, boosts, stamp, towerReady) {
+    const keys = builder ? ["tower", "towerPotion"] : ["builder", "research", "pet"];
+    const tower = rows.find(r => r.id === 1000039)?.level || 0;
+    // Unboosted work done serially bounds every possible scheduled finish.
+    const last = Math.max(now + 3 * day, ...rows.map(r => r.end || 0))
+      + goals.reduce((sum,g) => sum + (g.status === "Planned" ? g.cost?.seconds || 0 : 0), 0);
+    const uses = new Map(), windows = {};
+    const batches = boosts.flatMap((boost, index) => {
+      if (!keys.includes(boost.type) || (boost.type === "tower" && !tower)) return [];
+      const type = M.boostTypes[boost.type];
+      return [{ ...boost, index, duration: (type.seconds || (12 + 2 * tower) * 60) * boost.count }];
+    });
+    const floor = Math.max(stamp, now - 365 * day) - batches.reduce((total, b) => total + b.duration, 0);
+    const doses = [];
+    for (const b of batches) {
+      const add = (start) => { if (start >= floor && start < last) doses.push({ ...b, start }); };
+      if (b.repeat === "once") add(b.start);
+      else if (b.repeat === "23h") {
+        let first = b.start + Math.max(0, Math.ceil((floor - b.start) / rolling)) * rolling;
+        if (b.type === "tower" && towerReady > stamp) {
+          for (; first < stamp; first += rolling) add(first);
+          first = Math.max(first, towerReady);
+        }
+        for (let time = first; time < last; time += rolling) add(time);
+      } else {
+        const wall = wallClock(b.zone), origin = wall(b.start);
+        const first = origin + Math.max(0, Math.floor((wall(floor) - origin) / day)) * day;
+        for (let local = first; local < last + day; local += day)
+          add(local === origin ? b.start : wallToUnix(local, wall));
+      }
+    }
+    for (const dose of doses.sort((a,b) => a.start - b.start)) {
+      const { type, start, duration, index } = dose;
+      if (type === "tower" && start >= stamp) {
+        if (start < towerReady) continue;
+        towerReady = start + duration + 22 * 3600;
+      }
+      if (start >= now && !uses.has(index)) uses.set(index, start);
+      const key = builder ? "tower" : type;
+      const spans = windows[key] ||= [];
+      const span = spans.at(-1);
+      if (span && start <= span.end) span.end += duration;
+      else spans.push({ start, end: start + duration, rate: M.boostTypes[type].rate });
+    }
+    return { uses, spans: (r) => windows[builder ? "tower" :
+      ({ "Builder": "builder", "Laboratory": "research", "Pet House": "pet" })[track(r)]] || [] };
+  }
+  function firstSpan(spans, time) {
+    let lo = 0, hi = spans.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (spans[mid].end <= time) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function finish(start, work, spans) {
+    let time = start;
+    for (let i = firstSpan(spans, start); i < spans.length; i++) {
+      const span = spans[i];
+      if (time + work <= span.start) break;
+      const idle = Math.max(0, span.start - time);
+      work -= idle;
+      time += idle;
+      const capacity = (span.end - time) * span.rate;
+      if (work <= capacity) return time + Math.ceil(work / span.rate);
+      work -= capacity;
+      time = span.end;
+    }
+    return time + work;
+  }
+  function workBetween(start, end, spans) {
+    let work = end - start;
+    for (let i = firstSpan(spans, start); i < spans.length && spans[i].start < end; i++) {
+      const span = spans[i];
+      work += (Math.min(span.end, end) - Math.max(span.start, start)) * (span.rate - 1);
+    }
+    return work;
+  }
+
+  function schedule(rows, goals, builder, now, { boosts = [], stamp = now, towerReady = 0 } = {}) {
+    const { uses, spans } = boostWindows(rows, goals, builder, now, boosts, stamp, towerReady);
+    rows = rows.map(r => r.end ? {
+      ...r, end: finish(stamp, r.end - stamp, spans(r)), workEnd: r.end,
+    } : r);
+    const timers = rows.filter(r => r.end);
     const options = project(rows, goals);
     const busy = rows.filter((r) => r.end > now).sort((a,b) => a.end - b.end);
     const count = Math.max(builders(rows, builder),
@@ -146,7 +248,7 @@ globalThis.BuilderSchedule = (() => {
       for (const lane of choices) {
         let start = ready;
         for (const job of lane.jobs) {
-          if (start + length <= job.start) break;
+          if (finish(start, length, spans(g.r)) <= job.start) break;
           start = Math.max(start, job.end);
         }
         if (!best || start < best.start) best = { lane, start };
@@ -156,14 +258,14 @@ globalThis.BuilderSchedule = (() => {
         return;
       }
       g.start = best.start;
-      g.end = g.start + length;
+      g.end = finish(g.start, length, spans(g.r));
       g.worker = best.lane.name;
       best.lane.jobs.push(g);
       best.lane.jobs.sort((a,b) => a.start - b.start);
     }
     goals.forEach(place);
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
-    return { count, lanes, options, now, end };
+    return { count, lanes, options, now, end, timers, uses, spans };
   }
-  return { schedule, chain, track, project, move, equipment, moveCard, conflicts };
+  return { schedule, chain, track, project, move, equipment, moveCard, conflicts, localTime, parseLocal, workBetween };
 })();

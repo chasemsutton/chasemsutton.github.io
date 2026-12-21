@@ -33,6 +33,7 @@ try:
         expect(page.locator('.vp-hero')).to_contain_text('Town Hall 13')
         raw = page.evaluate("VillageModel.demo()")
         raw["tag"] = "#CARDS123"
+        raw["buildings2"].append({"data": 1000039, "lvl": 8})
         raw["buildings"] = [{"data": 1000001, "lvl": 17},
                             {"data": 1000015, "lvl": 1, "cnt": 5},
                             {"data": 1000008, "lvl": 21},
@@ -146,6 +147,14 @@ try:
         expect(gear.locator('[data-v="gear-plus"]')).to_be_disabled()
         for total in ['11,400', '760', '135']:
             expect(gear).to_contain_text(total)
+        assert gear.locator(".vp-ores img.resource-icon").count() == 3
+        assert "Ore" not in gear.locator(".vp-ores").inner_text()
+        for width in (320, 390):
+            page.set_viewport_size({"width": width, "height": 874})
+            remove = gear.get_by_role("button", name="Remove Blizzard Axe from plan")
+            assert remove.bounding_box()["x"] + remove.bounding_box()["width"] <= width
+            remove.click(trial=True)
+        page.set_viewport_size({"width": 402, "height": 874})
         page.click('[data-v="gear-minus"]')
         expect(gear).to_contain_text('27 → 29')
         expect(gear.locator('.vp-ores')).to_have_text(prior_cost)
@@ -156,6 +165,23 @@ try:
         expect(gear).to_contain_text('27 → 28')
         page.click('[data-v="gear-minus"]')
         expect(gear).to_have_count(0)
+        page.goto("http://127.0.0.1:8795/#/village")
+        lab = page.locator('[data-work-end][data-category="elixir"]')
+        original_end = int(lab.get_attribute("data-timer-end"))
+        page.click('[data-boost="-1"]')
+        page.select_option('.vp-boost-form [name="type"]', 'research')
+        expect(page.locator('.vp-boost-form [name="when"]')).to_have_value('now')
+        page.fill('.vp-boost-form [name="count"]', '2')
+        page.get_by_role("button", name="Save boost").click()
+        expect(page.locator(".vp-boosts")).to_contain_text("Research Potion ×2")
+        now = raw["timestamp"]
+        assert int(lab.get_attribute("data-timer-end")) == now + (original_end - now + 23) // 24
+        page.reload()
+        expect(lab).to_have_attribute("data-timer-end", str(now + (original_end - now + 23) // 24))
+        page.get_by_role("button", name="Edit Research Potion").click()
+        page.locator('.vp-boost-form .vp-danger').click()
+        expect(lab).to_have_attribute("data-timer-end", str(original_end))
+        page.goto("http://127.0.0.1:8795/#/village/plan")
         # Both Cannon copies can be chained to 21, then remain visible as fully queued.
         for _ in range(2):
             page.click('#vp-pick')
@@ -250,8 +276,18 @@ try:
             const end=(new Date('2026-12-24T10:45:00-08:00').getTime()-Date.now())/86400000*day;
             return Math.abs(el.offsetLeft+el.offsetWidth-end)<2;
         }''')
+        page.click('[data-v="builder"]')
+        page.click('[data-boost="-1"]')
+        page.select_option('.vp-boost-form [name="repeat"]', 'daily')
+        expect(page.locator('.vp-boost-form [name="start"]')).to_have_value('2026-12-21T07:00')
+        page.get_by_role("button", name="Save boost").click()
+        expect(page.locator(".vp-boosts")).to_contain_text("Daily at 7:00 AM")
+        page.get_by_role("button", name="Edit Clock Tower").click()
+        page.select_option('.vp-boost-form [name="repeat"]', '23h')
+        page.get_by_role("button", name="Save boost").click()
+        expect(page.locator(".vp-boosts")).to_contain_text("Every 23 hours")
         assert not errors, errors
         browser.close()
-        print('Cards: hero sections, two-row scrolling, rarity, levels, costs, fully queued Cannons, timeline artwork and local-midnight alignment passed')
+        print('Cards, ore icons and controls, timeline layout and zoom, and scheduled boosts passed')
 finally:
     server.shutdown()
