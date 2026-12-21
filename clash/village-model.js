@@ -64,41 +64,50 @@ globalThis.VillageModel = (() => {
       return { name: name.trim(), start, end, ids: [...new Set(ids)], builder };
     });
   }
+  const hallId = builder => builder ? 1000034 : 1000001;
+  function item(catalog, id, builder, level, hall, group) {
+    const unit = catalog[id] || {}, full = unit.name || `Item #${id}`;
+    const levels = Object.entries(unit.levels || {}).filter(([n]) => !camp(id) || +n === 1);
+    const unlocked = levels.filter(([, u]) => u[builder ? "bh" : "th"] <= hall);
+    return {
+      id, full, name: full.split("/")[0], category: unit.category, group: unit.group || group,
+      hero: unit.hero, rarity: unit.rarity, builder, level, merge: unit.merge,
+      image: unit.images?.[level] || unit.image,
+      cap: Math.max(0, ...unlocked.map(([n]) => +n)),
+      gameCap: Math.max(0, ...levels.map(([n]) => +n)),
+      next: unlocked.find(([n]) => +n === level + 1)?.[1],
+    };
+  }
   function inventory(raw, catalog) {
-    const rows = groups.flatMap((group) =>
-      (raw[group] || [])
-        .filter((x) => x.lvl != null)
-        .map((x) => {
-          const id = x.data,
-            unit = catalog[id] || {},
-            full = unit.name || `Item #${id}`;
-          return {
-            id,
-            full,
-            name: full.split("/")[0],
-            category: unit.category,
-            group: unit.group || group.replace(/2$/, ""),
-            hero: unit.hero,
-            rarity: unit.rarity,
-            builder: group.endsWith("2"),
-            level: x.lvl,
-            count: x.cnt || 1,
-            image: unit.images?.[x.lvl] || unit.image,
-            end: x.timer == null ? null : raw.timestamp + x.timer,
-            cooldowns: cooldowns(x, raw.timestamp).map(([, end]) => end),
-          };
-        }),
-    );
-    const halls = [1000001, 1000034].map((i) => rows.find((r) => r.id === i)?.level || 0);
+    const halls = [false, true].map(builder =>
+      (raw[builder ? "buildings2" : "buildings"] || []).find(x => x.data === hallId(builder))?.lvl || 0);
+    return groups.flatMap(group => {
+      const builder = group.endsWith("2");
+      return (raw[group] || []).filter(x => x.lvl != null).map(x => ({
+        ...item(catalog, x.data, builder, x.lvl, halls[+builder], group.replace(/2$/, "")),
+        count: x.cnt || 1,
+        geared: x.gear_up === 1 || x.gear_up === true,
+        end: x.timer == null ? null : raw.timestamp + x.timer,
+        cooldowns: cooldowns(x, raw.timestamp).map(([, end]) => end),
+      }));
+    });
+  }
+  function purchases(rows, catalog, builder) {
+    const hall = rows.find(r => r.id === hallId(builder))?.level || 0;
+    const placed = new Map();
     for (const r of rows) {
-      const entries = Object.entries(catalog[r.id]?.levels || {}).filter(
-        ([n, u]) => (!camp(r.id) || +n === 1) && u[r.builder ? "bh" : "th"] <= halls[+r.builder],
-      );
-      r.cap = Math.max(0, ...entries.map(([n]) => +n));
-      r.gameCap = Math.max(0, ...Object.keys(catalog[r.id]?.levels || {}).filter(n => !camp(r.id) || +n === 1).map(Number));
-      r.next = entries.find(([n]) => +n === r.level + 1)?.[1];
+      if (r.builder !== builder) continue;
+      placed.set(r.id, (placed.get(r.id) || 0) + r.count);
+      // The shop limits count the original copies, including those already merged.
+      for (const input of r.merge || [])
+        placed.set(input.id, (placed.get(input.id) || 0) + r.count * input.count);
     }
-    return rows;
+    return Object.entries(catalog).flatMap(([key, unit]) => {
+      if (!unit.limits || !(unit.levels[1][builder ? "bh" : "th"] <= hall)) return [];
+      const limit = Object.entries(unit.limits).findLast(([level]) => +level <= hall)?.[1] || 0;
+      const id = +key, count = limit - (placed.get(id) || 0);
+      return count > 0 ? [{ ...item(catalog, id, builder, 0, hall), count, purchase: true }] : [];
+    });
   }
   const boostTypes = {
     builder: { name: "Builder Potion", rate: 10, seconds: 3600 },
@@ -212,5 +221,5 @@ globalThis.VillageModel = (() => {
   }
   return { check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
     checkGoldPass, goldPassTiers,
-    inventory, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
+    inventory, purchases, item, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();

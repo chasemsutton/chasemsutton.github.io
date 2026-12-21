@@ -294,7 +294,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-gear:before{content:"";flex:none;width:12px;height:20px;background:radial-gradient(circle,#969dab 1.6px,transparent 2px) 0 0/6px 7px}
 .vp-range{color:var(--gold);white-space:nowrap}
 .vp-ores{display:block;margin-top:4px}
-.vp-ores .vp-game-costs{justify-content:flex-start;gap:4px 9px}
+.vp-ores .vp-game-costs{height:auto;flex-flow:row wrap;align-items:center;justify-content:flex-start;gap:4px 9px;padding:0}
 .vp-ores .vp-game-cost{white-space:nowrap;gap:3px}
 .vp-ores .vp-game-cost b{font-size:13px}
 .vp-ores .vp-game-cost .resource-icon{width:14px;height:16px}
@@ -314,6 +314,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-band{position:absolute;inset-block:0;background:#ad95ff1c;border-inline:2px dotted #baacffad;pointer-events:none}
 .vp button.vp-conflict{background:linear-gradient(120deg,#e1535d,#b82641);color:white}
 .vp-warning{color:#ff939e}
+.vp-merge-warning{background:#e1535d14}
 #vp-inspect select{width:auto;padding:5px 9px;font-size:14px}
 @media(max-width:570px){
   .vp-compose{align-items:end}
@@ -337,6 +338,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp .vp-level{display:inline-grid;place-items:center;min-width:25px;height:27px;padding:0 3px;border:2px solid #111820;border-radius:6px;background:linear-gradient(#353b46,#0d1118);box-shadow:inset 0 1px #fff9,0 1px 1px #0007;color:white;font:900 19px/1 "Arial Black","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000;white-space:nowrap}
 .vp .vp-level-blue{background:linear-gradient(#64c8ff,#1678d7)}
 .vp .vp-level-gold{background:linear-gradient(#ffe68a,#e9a72c)}
+.vp .vp-level-new{font-size:11px}
 .vp-level-legend{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px var(--space);color:var(--quiet);font-size:11px}
 .vp-level-legend .vp-level{min-width:18px;height:19px;font-size:12px;border-radius:4px;margin-left:6px}
 .vp-level-legend .vp-level:first-child{margin-left:0}
@@ -414,6 +416,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-pick-card,.vp-upgrade-card{container-type:inline-size}
 .vp-pick-card .vp-levels,.vp-upgrade-card .vp-levels{left:clamp(1px,4cqi,5px);right:clamp(1px,4cqi,5px);gap:2px}
 .vp-pick-card .vp-level,.vp-upgrade-card .vp-level{min-width:clamp(9px,18cqi,25px);height:clamp(11px,20cqi,27px);font-size:clamp(6px,14cqi,19px);border-width:clamp(1px,1.5cqi,2px);padding:0 1px}
+.vp-pick-card .vp-level-new{font-size:clamp(6px,10cqi,11px)}
 .vp-upgrade-card .vp-game-cost b{font-size:clamp(8px,10cqi,20px)}
 .vp-upgrade-card .vp-game-cost .resource-icon{width:clamp(10px,14cqi,21px);height:clamp(12px,16cqi,23px)}
 .vp-upgrade-card .vp-game-cost{gap:2px}

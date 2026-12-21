@@ -216,3 +216,57 @@ test("auto uses idle builders, lab and pets run independently, walls take no tim
   assert.equal(list[2].start, now+92000);
   assert.equal(list[3].start, list[3].end);
 });
+
+test("shop purchases respect hall caps, built and merging copies, and chained placement", () => {
+  const v = M.demo(), now = v.timestamp;
+  v.buildings = [{ data: 1000001, lvl: 17 }, { data: 1000008, lvl: 21, cnt: 2 },
+    { data: 1000008, lvl: 21, gear_up: 1 }, { data: 1000085, lvl: 1, cnt: 2 },
+    { data: 1000084, lvl: 1, cnt: 2 }, { data: 1000009, lvl: 21, cnt: 4 }];
+  v.traps = [{ data: 12000002, lvl: 7, cnt: 7 }];
+  const rows = inventory(v, false), purchases = M.purchases(rows, catalog, false);
+  const newCopy = id => purchases.find(r => r.id === id);
+  assert.equal(newCopy(1000089).count, 2);
+  assert.equal(newCopy(1000009).count, 1);
+  assert.equal(newCopy(1000008), undefined);
+  assert.equal(newCopy(1000102), undefined);
+  const plan = B.chain(rows, [], { r: newCopy(12000002), level: 0 }, 2);
+  assert.deepEqual(M.checkPlan(plan), plan);
+  const list = jobs([...rows, ...purchases], plan);
+  const board = B.schedule(rows, list, false, now, { purchases });
+  assert.equal(list[0].start, list[0].end);
+  assert.equal(list[1].after, list[0]);
+  assert.equal(list[1].start, now);
+  assert(!board.options.some(p => p.r.id === 12000002 && p.level === 0));
+  v.buildings.push({ data: 1000089, lvl: 0, timer: 60 });
+  const updated = M.purchases(inventory(v, false), catalog, false);
+  assert.equal(updated.find(r => r.id === 1000089).count, 1);
+});
+
+test("merges check projected finish times, reserve ingredients, and honor gear-up state", () => {
+  const v = M.demo(), now = v.timestamp;
+  v.buildings = [{ data: 1000001, lvl: 17 }, { data: 1000008, lvl: 20, cnt: 2 },
+    { data: 1000008, lvl: 21, gear_up: 1 }, { data: 1000009, lvl: 21, cnt: 2 }];
+  const rows = inventory(v, false), purchases = M.purchases(rows, catalog, false);
+  const goal = (id, target, quantity, lane) => ({ id, target, quantity, builder: false, lane });
+  const plan = [goal(1000008, 21, 2, 1), goal(1000008, 21, 3, 1), goal(1000085, 1, 1, 2),
+    goal(1000085, 1, 2, 1), goal(1000085, 1, 3, 1), goal(1000079, 1, 1, 3),
+    goal(1000085, 2, 1, 2)];
+  plan.at(-1).source = 1;
+  const forecast = () => {
+    const list = jobs([...rows, ...purchases], plan);
+    B.schedule(rows, list, false, now, { purchases });
+    return list;
+  };
+  const early = forecast();
+  assert.equal(early[2].mergeWarnings[0].available, 0);
+  assert.equal(early[3].start, early[1].end);
+  assert.equal(early[3].mergeWarnings.length, 0);
+  assert.equal(early[4].mergeWarnings[0].available, 0);
+  assert.deepEqual(early[5].mergeWarnings.map(r => r.id), [1000009]);
+  assert.equal(early[6].mergeWarnings, early[2].mergeWarnings);
+  plan[2].lane = 1;
+  const later = forecast();
+  assert.equal(later[2].mergeWarnings.length, 0);
+  assert.equal(later[3].mergeWarnings[0].available, 0);
+  assert.equal(later[6].mergeWarnings, undefined);
+});

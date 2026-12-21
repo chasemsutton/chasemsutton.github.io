@@ -37,9 +37,49 @@ globalThis.BuilderSchedule = (() => {
       input.count--;
       g.after = input.after;
       g.ready = input.ready;
+      g.geared = input.r.geared;
       pool.push({ r: input.r, level: g.target, count: 1, after: g, ready: 0 });
     }
     return pool.filter((p) => p.count && p.level < p.r.cap);
+  }
+
+  function checkMerges(rows, goals) {
+    const jobs = goals.filter(g => g.end).sort((a,b) => a.start - b.start);
+    const recipes = jobs.filter(g => g.target === 1 && g.r.merge);
+    if (!recipes.length) return;
+
+    // Merge ingredients are max-level defenses. Count each copy once, at the
+    // time it reaches the required level, and consume it at the merge's start.
+    const levels = new Map(recipes.flatMap(g => g.r.merge.map(input => [input.id, input.level])));
+    const stock = rows.filter(r => levels.has(r.id) && r.level + Number(!!r.end) >= levels.get(r.id))
+      .map(r => ({ id: r.id, geared: !!r.geared, count: r.count, ready: r.end || 0 }));
+    for (const g of jobs) {
+      if (g.target === levels.get(g.id))
+        stock.push({ id: g.id, geared: !!g.geared, count: 1, ready: g.end });
+    }
+    stock.sort((a,b) => a.ready - b.ready);
+    for (const g of recipes) {
+      const needed = g.r.merge.map(input => {
+        const copies = stock.filter(r => r.id === input.id && r.ready <= g.start &&
+          (input.geared === undefined || input.geared === r.geared));
+        return { input, copies, available: M.total(copies) };
+      });
+      g.mergeWarnings = needed.filter(x => x.available < x.input.count)
+        .map(({ input, available }) => ({ ...input, available }));
+      if (g.mergeWarnings.length) continue;
+      for (const { input, copies } of needed) {
+        let remaining = input.count;
+        for (const copy of copies) {
+          const used = Math.min(remaining, copy.count);
+          copy.count -= used;
+          remaining -= used;
+          if (!remaining) break;
+        }
+      }
+    }
+    for (const g of jobs) {
+      if (g.after?.mergeWarnings?.length) g.mergeWarnings = g.after.mergeWarnings;
+    }
   }
 
   function chain(rows, plan, input, through, lane) {
@@ -241,14 +281,14 @@ globalThis.BuilderSchedule = (() => {
   }
 
   function schedule(rows, goals, builder, now, {
-    boosts = [], stamp = now, towerReady = 0, costAt = g => g.cost,
+    boosts = [], stamp = now, towerReady = 0, costAt = g => g.cost, purchases = [],
   } = {}) {
     const { uses, spans } = boostWindows(rows, goals, builder, now, boosts, stamp, towerReady);
     rows = rows.map(r => r.end ? {
       ...r, end: finish(stamp, r.end - stamp, spans(r)), workEnd: r.end,
     } : r);
     const timers = rows.filter(r => r.end);
-    const options = project(rows, goals);
+    const options = project([...rows, ...purchases], goals);
     const busy = rows.filter((r) => r.end > now).sort((a,b) => a.end - b.end);
     const count = Math.max(builders(rows, builder),
       Math.min(builder ? 3 : 6, M.total(busy.filter((r) => track(r) === "Builder"))));
@@ -311,6 +351,7 @@ globalThis.BuilderSchedule = (() => {
       best.lane.jobs.sort((a,b) => a.start - b.start);
     }
     goals.forEach(place);
+    checkMerges(rows, goals);
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
     return { count, lanes, options, now, end, timers, uses, spans };
   }

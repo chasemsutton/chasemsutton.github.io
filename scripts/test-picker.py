@@ -158,6 +158,11 @@ try:
             remove = gear.get_by_role("button", name="Remove Blizzard Axe from plan")
             assert remove.bounding_box()["x"] + remove.bounding_box()["width"] <= width
             remove.click(trial=True)
+            assert gear.locator('.vp-ores').evaluate('''el=>{
+                const card = el.closest('.vp-job').getBoundingClientRect();
+                const ores = [...el.querySelectorAll('.vp-game-cost')].map(cost=>cost.getBoundingClientRect());
+                return ores.length === 3 && ores.every(ore=>ore.right <= card.right && ore.bottom <= card.bottom);
+            }''')
         page.set_viewport_size({"width": 402, "height": 874})
         page.click('[data-v="gear-minus"]')
         expect(gear).to_contain_text('27 → 29')
@@ -320,8 +325,34 @@ try:
         page.select_option('.vp-boost-form [name="repeat"]', '23h')
         page.get_by_role("button", name="Save boost").click()
         expect(page.locator(".vp-boosts")).to_contain_text("Every 23 hours")
+        page.click('[data-v="home"]')
+        page.click('#vp-pick')
+        page.click('[data-group-filter="New purchases & merges"]')
+        expect(page.locator('[data-option="1000089-0"] .vp-copy-count')).to_have_text('×2')
+        expect(page.locator('[data-option="1000079-0"]')).to_contain_text('Merge')
+        for item in [1000084, 1000009, 12000020, 12000002, 12000006]:
+            expect(page.locator(f'[data-option="{item}-0"]')).to_be_enabled()
+        page.click('[data-option="12000020-0"]')
+        expect(page.locator('#vp-through')).to_have_value('2')
+        page.click('[data-v="queue"]')
+        expect(page.locator('.vp-block[aria-label^="Giga Bomb → 2"]')).to_have_count(1)
+        page.click('#vp-pick')
+        page.fill('#vp-find', 'ricochet')
+        page.click('[data-option="1000085-0"]')
+        expect(page.locator('#vp-through')).to_have_value('1')
+        page.click('[data-v="queue"]')
+        merge = page.locator('.vp-block[aria-label^="Merge Ricochet Cannon"]')
+        expect(page.locator('.vp-block.vp-conflict[aria-label^="Merge Ricochet Cannon"]')).to_have_count(1)
+        merge.click()
+        expect(page.locator('#vp-inspect .vp-warning')).to_contain_text('Needs 2 level 21 non-geared Cannons')
+        page.select_option('#vp-inspect [data-lane]', '1')
+        expect(page.locator('.vp-block.vp-conflict[aria-label^="Merge Ricochet Cannon"]')).to_have_count(0)
+        expect(merge).to_have_count(1)
+        page.reload()
+        expect(merge).to_have_count(1)
+        expect(page.locator('.vp-block.vp-conflict[aria-label^="Merge Ricochet Cannon"]')).to_have_count(0)
         assert not errors, errors
         browser.close()
-        print('Cards, timeline, scheduled boosts and Gold Pass passed')
+        print('Cards, timeline, scheduled boosts, Gold Pass, shop purchases and merge warnings passed')
 finally:
     server.shutdown()

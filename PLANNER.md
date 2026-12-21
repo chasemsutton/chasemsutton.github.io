@@ -4,7 +4,7 @@ The personal GitHub Pages site opens ClashPlan at `/clash/` or `/clash/#/village
 
 ## Browser storage
 
-The planner stores exports and plans by tag in IndexedDB. Select Import to download or restore a single-village backup. Backups contain game data and plans, so keep them private. Import merges timestamps and restores the backed-up plan. Newer timestamps win and a duplicate cannot replace an existing snapshot. Timers are estimates. Costs apply Gold Pass and event discounts. Eligibility checks hall caps only. Only owned items with a reference mapping count toward completion.
+The planner stores exports and plans by tag in IndexedDB. Select Import to download or restore a single-village backup. Backups contain game data and plans, so keep them private. Import merges timestamps and restores the backed-up plan. Newer timestamps win and a duplicate cannot replace an existing snapshot. Timers are estimates. Costs apply Gold Pass and event discounts. Only owned items with a reference mapping count toward completion.
 
 The accountless planner works without a Worker. Signing out of cloud sync leaves local history on the device. Use Import → Remove from device on a shared browser. The main site and preview have separate browser storage and passkeys.
 
@@ -24,6 +24,8 @@ Timeline bars show the starting icon/level, an arrow and the target-level square
 
 In My plan, open the icon picker, browse groups or search with reference shorthand, and choose the last level to queue. The picker includes copies due from timers and existing plans. New work uses the earliest available builder. Select a bar for times, assignment and removal. Hold a gold or red planned bar for half a second to move it between builders or change priority. The marker previews the start after timers and prerequisites. Research and pets stay on their own tracks. Scroll sideways in any zoom to see later dates. Fit scales to the scheduled work.
 
+The picker’s **New purchases & merges** section includes remaining shop copies at the current hall. Instant purchases default to planning through level 2 when available, and their placement cost is included. Merge warnings turn the bar red when the required levels or geared-up defenses are missing at the scheduled start. Each valid merge consumes its ingredients for later merges. The placement limits and recipes come from `scripts/planner-shop.json` and use Reference’s costs and times.
+
 Use + Event to mark a time window and select heroes or pets to keep available. Times display in the device's local time zone. Overlapping jobs turn red and keep their scheduled dates. Use Events to jump to a window, edit it or delete it. Events belong to one village and base and travel with the plan in backups and explicit Sync. Each village can save up to 100 events.
 
 Use **+ Boost** on Overview or My plan to enter a Builder, Research, Pet or Clock Tower Potion, or a regular Clock Tower activation in Builder Base. Pick Now or a date and time, then choose Once, Daily or Every 23 hours. Daily uses keep the chosen local time in their saved time zone. Every 23 hours uses a rolling interval. Multiple potions extend the boost duration at the same speed.
@@ -34,7 +36,7 @@ Use **+ Unlock** in the Gold Pass panel to schedule 10%, 15% or 20% savings once
 
 Equipment has a separate list. Consecutive levels of the same item share one card with summed ore costs. Hold the card for half a second to reorder it, or focus it and press an arrow key. Other upgrades includes instant and blocked entries. Removing a prerequisite asks before removing linked future levels. Invalid higher-level Builder Base camp goals are discarded when read.
 
-Queued work starts from the current time. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The estimate assumes sufficient resources and prerequisites other than prior levels and the current hall cap. It does not start upgrades or schedule alerts for hypothetical work.
+Queued work starts from the current time. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The forecast checks prior levels, hall caps and shop merge ingredients. It assumes sufficient resources and remaining prerequisites. It does not start upgrades or schedule alerts for hypothetical work.
 
 ## Development
 

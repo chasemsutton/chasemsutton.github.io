@@ -23,7 +23,7 @@ def norm(name):
     return re.sub(r"/(Builder Base|Home Village)$", "", name).lower().replace("’", "'").replace("walls", "wall")
 
 
-def catalog(site, sources):
+def catalog(site, sources, shop):
     levels = read(site / "data/levels.json")
     if levels["version"] != 1:
         raise ValueError("Review the new levels schema before publishing")
@@ -70,6 +70,12 @@ def catalog(site, sources):
     for key, expected in [("1000001", "Town Hall"), ("1000034", "Builder Hall"), ("28000000", "Barbarian King")]:
         if index[key]["name"] != expected or not index[key]["levels"]:
             raise ValueError("Missing required reference entry " + expected)
+    for key, limits in shop["limits"].items():
+        if index.get(key, {}).get("levels", {}).get(1):
+            index[key]["limits"] = limits
+    for key, ingredients in shop["merges"].items():
+        if index.get(key, {}).get("limits"):
+            index[key]["merge"] = ingredients
     return index
 
 
@@ -80,6 +86,6 @@ if __name__ == "__main__":
     repo = Path(sys.argv[1]) if len(sys.argv)>1 else root
     spec = root / "scripts/game-data-manifest.json"
     sources = read(spec)["sources"] if spec.exists() else read(root / "scripts/planner-sources.json")
-    index = catalog(site, exports(repo, {"sources":sources}))
+    index = catalog(site, exports(repo, {"sources":sources}), read(root / "scripts/planner-shop.json"))
     (site/"data/planner.json").write_text(json.dumps(index,separators=(",",":"))+"\n",encoding="utf8")
     print(len(index), "village IDs")
