@@ -44,6 +44,7 @@ def catalog(site, sources):
                         ("cost", "resource", "payment", "time", "seconds", hall, "lab", "hh", "ph", "bs", "starLab") if k in r})
             lookup[cat["village"], norm(name)] = dict(
                 name=name, category=key, group=cat["label"], levels=rows,
+                **{k: unit[k] for k in ("hero", "rarity") if k in unit},
                 image=unit.get("av"), images={lv: v.get("url") for lv, v in unit.get("levelImages", {}).items()})
     index = {}
     for source in sources:

@@ -1,0 +1,158 @@
+"""Shared upgrade cards, hero rails, queued copies and calendar-aligned timeline."""
+import json
+import threading
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOG = json.loads((ROOT / "clash/data/planner.json").read_text())
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT / "clash"), **kwargs)
+
+    def log_message(self, *args):
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 8795), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+try:
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        context = browser.new_context(viewport={"width": 402, "height": 874},
+                                      timezone_id="America/Los_Angeles", has_touch=True)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("Date.now=()=>Date.parse('2026-12-20T23:30:00-08:00')")
+        page.goto("http://127.0.0.1:8795/#/village")
+        page.click('[data-v="demo"]')
+        expect(page.locator('.vp-hero')).to_contain_text('Town Hall 13')
+        raw = page.evaluate("VillageModel.demo()")
+        raw["tag"] = "#CARDS123"
+        raw["buildings"] = [{"data": 1000001, "lvl": 17},
+                            {"data": 1000015, "lvl": 1, "cnt": 5},
+                            {"data": 1000008, "lvl": 21},
+                            {"data": 1000008, "lvl": 19, "cnt": 2}]
+        raw["equipment"] = [{"data": int(k), "lvl": 11} for k, u in CATALOG.items()
+                            if u.get("category") == "equip"]
+        page.goto("http://127.0.0.1:8795/#/village/import")
+        page.fill("#vp-json", json.dumps(raw))
+        page.click('[data-v="paste"]')
+        expect(page.locator('.vp-hero')).to_contain_text('Town Hall 17')
+        page.goto("http://127.0.0.1:8795/#/village/upgrades")
+        cannon = page.locator('[data-owned="1000008-19"]')
+        expect(cannon.locator('.vp-level[title="Current level"]')).to_have_text("19")
+        expect(cannon.locator('.vp-level-gold')).to_have_text("21")
+        expect(cannon.locator('.vp-game-cost b')).to_have_text("2 600 000")
+        expect(cannon.locator('.resource-icon')).to_have_attribute("alt", "Gold")
+        queen = page.locator('[data-owned="28000001-69"]')
+        expect(queen.locator('.vp-level-blue')).to_have_count(1)
+        page.fill("#vp-search", "cannons")
+        expect(cannon).to_be_visible()
+        page.fill("#vp-search", "")
+        for width in [320, 402, 768, 1280]:
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            for rail in page.locator('.vp-hero-rail').all():
+                assert rail.evaluate("el=>getComputedStyle(el).gridTemplateRows.split(' ').length===2")
+        page.set_viewport_size({"width": 402, "height": 874})
+        page.select_option("#vp-group", "Hero Equipment")
+        page.wait_for_function("[...document.querySelectorAll('.vp-hero-rail:first-of-type .vp-art-image')].slice(0,2).every(x=>x.complete&&x.naturalWidth>0)")
+        page.screenshot(path=str(ROOT.parent / "upgrade-cards.png"))
+        page.goto("http://127.0.0.1:8795/#/village/plan")
+        page.click('#vp-pick')
+        page.click('[data-group-filter="Hero Equipment"]')
+        expect(page.locator('.vp-options .vp-card-section')).to_have_count(6)
+        expect(page.locator('.vp-options h3')).to_contain_text(['Barbarian King', 'Archer Queen', 'Minion Prince', 'Grand Warden', 'Royal Champion', 'Dragon Duke'])
+        rail = page.locator('.vp-options .vp-card-section').filter(has=page.locator('h3', has_text='Barbarian King')).locator('.vp-hero-rail')
+        expect(rail.locator('.vp-rarity-common')).not_to_have_count(0)
+        expect(rail.locator('.vp-rarity-epic')).not_to_have_count(0)
+        expect(rail.locator('.vp-rarity-legendary')).to_have_count(1)
+        for name, row, column in [('Barbarian Puppet',1,1), ('Rage Vial',2,1),
+                                  ('Earthquake Boots',1,2), ('Vampstache',2,2),
+                                  ('Blizzard Axe',1,4), ('Snake Bracelet',2,4)]:
+            tile = rail.locator('button').filter(has=page.locator('.vp-pick-name', has_text=name))
+            assert tile.evaluate('el=>[el.style.gridRow,el.style.gridColumn]') == [str(row), str(column)]
+        assert rail.locator('.vp-art').first.evaluate('''el=>{
+            const art=el.getBoundingClientRect(), badges=el.querySelector('.vp-levels');
+            const current=badges.firstElementChild.getBoundingClientRect();
+            const max=badges.lastElementChild.getBoundingClientRect();
+            return current.left<art.left+10 && current.bottom>art.bottom-10 && max.left>current.right;
+        }''')
+        for width, height in [(320, 568), (402, 874), (402, 460), (1280, 900)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert rail.evaluate("el=>getComputedStyle(el).gridTemplateRows.split(' ').length===2")
+            if width <= 402:
+                assert rail.evaluate("el=>el.scrollWidth>el.clientWidth")
+                rail.evaluate("el=>el.scrollLeft=el.scrollWidth")
+                assert rail.evaluate("el=>el.scrollLeft>0")
+            expect(page.locator('.vp-options')).to_be_visible()
+        page.set_viewport_size({"width": 402, "height": 874})
+        rail.evaluate("el=>el.scrollLeft=0")
+        page.screenshot(path=str(ROOT.parent / "hero-picker.png"))
+        page.fill('#vp-find', 'axe')
+        page.click('[data-option="90000063-11"]')
+        # Both Cannon copies can be chained to 21, then remain visible as fully queued.
+        for _ in range(2):
+            page.click('#vp-pick')
+            page.fill('#vp-find', 'cannon')
+            page.click('[data-option="1000008-19"]')
+            page.select_option('#vp-through', '21')
+            page.click('[data-v="queue"]')
+        page.click('#vp-pick')
+        page.fill('#vp-find', 'cannon')
+        queued = page.locator('[data-option="1000008-19"]')
+        expect(queued).to_be_disabled()
+        expect(queued).to_contain_text('Queued to 21')
+        expect(queued.locator('.vp-level[title="Current level"]')).to_have_text('19')
+        page.click('.vp-dialog [aria-label="Close"]')
+        # Every date label and vertical line shares the same timestamp scale as jobs.
+        for zoom in ['day', 'week', 'fit']:
+            page.click(f'[data-zoom="{zoom}"]')
+            assert page.locator('.vp-axis [data-time]').evaluate_all('''els=>els.every(e=>{
+                const time=+e.dataset.time, d=new Date(time*1000);
+                return e.textContent.startsWith('Now') || (d.getHours()===0 && d.getMinutes()===0);
+            })''')
+            assert page.locator('.vp-axis [data-time]').evaluate_all('''els=>els.every(e=>{
+                const canvas=e.closest('.vp-scroll').firstElementChild;
+                const day=parseFloat(getComputedStyle(canvas).getPropertyValue('--day'));
+                const now=Date.now()/1000;
+                return Math.abs(parseFloat(e.style.left)-(+e.dataset.time-now)/86400*day)<.02;
+            })''')
+        page.click('[data-zoom="day"]')
+        assert page.locator('.vp-block').first.evaluate("el=>el.querySelector('.vp-bar-content').scrollWidth<=el.clientWidth")
+        block = page.locator('.vp-block[data-drag="0"]')
+        expect(block.locator('.vp-level[title="Current level"]')).to_have_text('19')
+        expect(block.locator('.vp-level-target')).to_have_text('20')
+        assert block.locator('.vp-art').evaluate('''el=>{
+            const icon=el.getBoundingClientRect(), badge=el.querySelector('.vp-level').getBoundingClientRect();
+            return Math.abs(icon.width-icon.height)<1 && badge.height<=14 && badge.width*badge.height<icon.width*icon.height*.2;
+        }''')
+        page.screenshot(path=str(ROOT.parent / 'timeline-icons.png'), full_page=True)
+        # Confirm a Dec 24 10:45 AM completion sits between Dec 24 and 25 midnights.
+        raw['buildings'].append({'data':1000009,'lvl':19,'timer':int((24*3+11.25)*3600)})
+        page.goto('http://127.0.0.1:8795/#/village/import')
+        raw['timestamp'] += 1
+        raw['buildings'][-1]['timer'] -= 1
+        page.fill('#vp-json', json.dumps(raw))
+        page.click('[data-v="paste"]')
+        expect(page.locator('.vp-hero')).to_contain_text('Town Hall 17')
+        page.goto('http://127.0.0.1:8795/#/village/plan')
+        page.click('[data-zoom="day"]')
+        live = page.locator('.vp-live').filter(has_text='Archer Tower')
+        expect(live).to_have_count(1)
+        assert live.evaluate('''el=>{
+            const day=parseFloat(getComputedStyle(el).getPropertyValue('--day'));
+            const end=(new Date('2026-12-24T10:45:00-08:00').getTime()-Date.now())/86400000*day;
+            return Math.abs(el.offsetLeft+el.offsetWidth-end)<2;
+        }''')
+        assert not errors, errors
+        browser.close()
+        print('Cards: hero sections, two-row scrolling, rarity, levels, costs, fully queued Cannons, timeline artwork and local-midnight alignment passed')
+finally:
+    server.shutdown()

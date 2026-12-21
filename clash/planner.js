@@ -227,6 +227,69 @@ const Planner = (() => {
   function icon(r) {
     return `<span class="vp-icon" aria-hidden="true"><b>${esc(r.name[0])}</b>${r.image ? img(r.image, "") : ""}</span>`;
   }
+  const levelSquare = (level, cls = "", label = "Current level") =>
+    `<span class="vp-level ${cls}" title="${esc(label)}" aria-label="${esc(label)} ${level}">${level}</span>`;
+  function artwork(r, level = r.level, cap = true) {
+    const rarity = r.rarity ? ` vp-rarity-${r.rarity.toLowerCase()}` : "";
+    const image = catalog[r.id]?.images?.[level] || r.image;
+    return `<span class="vp-art${rarity}" ${r.rarity ? `title="${esc(r.rarity)} equipment"` : ""}>
+      ${image ? img(image, "", "vp-art-image") : `<b>${esc(r.name[0])}</b>`}<span class="vp-levels">${levelSquare(level)}${cap && r.cap ? levelSquare(r.cap,
+        r.cap === r.gameCap ? "vp-level-gold" : "vp-level-blue",
+        r.cap === r.gameCap ? "Maximum level in game" : `Maximum at your ${r.builder ? "Builder Hall" : "Town Hall"}`) : ""}</span></span>`;
+  }
+  const levelLegend = () => `<div class="vp-level-legend">${levelSquare("#")} Current ${levelSquare("#", "vp-level-blue")} Hall max ${levelSquare("#", "vp-level-gold")} Game max</div>`;
+  function gameCost(cost) {
+    if (!cost) return "";
+    return `<span class="vp-game-costs">${cost.costs.map(([resource, amount]) => {
+      const keys = resource.split(" or ");
+      return `<span class="vp-game-cost" aria-label="${esc(fmt(amount) + " " + resource)}" title="${esc(resource)}"><b>${fmt(amount).replaceAll(",", " ")}</b>${keys.map(k => {
+        const key = k.replace(/^Builder /, "");
+        return RESOURCE_ICONS[key] ? img("https://static.wikia.nocookie.net/clashofclans/images/" + RESOURCE_ICONS[key], k, "resource-icon") : `<span>${esc(k)}</span>`;
+      }).join('<span class="vp-cost-or">or</span>')}</span>`;
+    }).join("")}</span>`;
+  }
+  // Column-first order matches the two-row in-game equipment display.
+  const equipmentLayout = {
+    "Barbarian King": ["Barbarian Puppet", "Rage Vial", "Earthquake Boots", "Vampstache", "Giant Gauntlet", "Spiky Ball", "Blizzard Axe", "Snake Bracelet", "Stick Horse"],
+    "Archer Queen": ["Archer Puppet", "Invisibility Vial", "Giant Arrow", "Healer Puppet", "Frozen Arrow", "Magic Mirror", "Monolith Arrow", "Action Figure"],
+    "Minion Prince": ["Henchmen Puppet", "Dark Orb", "Metal Pants", "Noble Iron", "Dark Crown", "Meteor Staff", "Portal Pendant"],
+    "Grand Warden": ["Eternal Tome", "Life Gem", "Rage Gem", "Healing Tome", "Fireball", "Heroic Torch", "Lavaloon Puppet"],
+    "Royal Champion": ["Seeking Shield", "Royal Gem", "Hog Rider Puppet", "Haste Vial", "Rocket Spear", "Electro Boots", "Frost Flake"],
+    "Dragon Duke": ["Fire Heart", "Flame Blower", "Stun Blaster", "Electro Fangs", "Rocket Backpack", "Revenge Deck"],
+  };
+  // Equipment always has two rows; each hero gets an independent horizontal rail.
+  function cardGroups(items, render, titleFor, preserveSlots = true) {
+    const groups = new Map();
+    for (const item of items) {
+      const r = item.r || item, title = titleFor(item);
+      const key = r.category === "equip" ? `Equipment / ${r.hero || "Other heroes"}` : title;
+      if (!groups.has(key)) groups.set(key, { equipment: r.category === "equip", items: [] });
+      groups.get(key).items.push(item);
+    }
+    const sections = [...groups], order = ["Barbarian King", "Archer Queen", "Minion Prince", "Grand Warden", "Royal Champion", "Dragon Duke"];
+    const heroes = sections.filter(([,s]) => s.equipment).sort(([,a],[,b]) =>
+      order.indexOf((a.items[0].r || a.items[0]).hero) - order.indexOf((b.items[0].r || b.items[0]).hero));
+    let hero = 0;
+    return sections.map(s => s[1].equipment ? heroes[hero++] : s).map(([title, section]) => {
+      const layout = equipmentLayout[(section.items[0].r || section.items[0]).hero] || [];
+      const rank = item => { const at = layout.indexOf((item.r || item).name); return at < 0 ? layout.length : at; };
+      if (section.equipment) section.items.sort((a,b) => rank(a)-rank(b));
+      return `<section class="vp-card-section"><h3>${esc(title)}</h3>
+        <div class="${section.equipment ? "vp-hero-rail" : "vp-card-grid"}" ${section.equipment ? `tabindex="0" role="region" aria-label="${esc(title)}; scroll sideways"` : ""}>${section.items.map(item => {
+          const slot = rank(item);
+          const placement = section.equipment && preserveSlots && slot < layout.length ? `style="grid-row:${slot%2+1};grid-column:${Math.floor(slot/2)+1}"` : "";
+          return render(item, placement);
+        }).join("")}</div></section>`;
+    }).join("");
+  }
+  function upgradeCard(r, placement = "") {
+    const g = M.candidate(rows, active.plan, r), cost = !r.end && price(r.next, r.category);
+    const state = r.end ? "Upgrading" : r.cap && r.level >= r.cap ? "At cap" : r.next ? "Queued" : catalog[r.id]?.note || (catalog[r.id]?.helper ? "Helper" : "No level data");
+    return `<article class="vp-upgrade-card" data-owned="${r.id}-${r.level}" ${placement}>${gameCost(cost)}${artwork(r)}
+      <strong>${name(r)}</strong><small>Lv ${r.level}${r.count > 1 ? " × " + r.count : ""}</small>
+      ${cost ? `<small>${cost.seconds === null ? "Time unknown" : cost.seconds ? fmtDuration(cost.seconds) : "Instant"} → ${r.level + 1}</small>` : ""}
+      ${g ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : `<small class="vp-card-state">${esc(state)}</small>`}</article>`;
+  }
   function name(r) {
     const link = `#/c/${r.category}/${encodeURIComponent(r.full)}?from=${encodeURIComponent(location.hash)}`;
     return r.category ? `<a href="${esc(link)}">${esc(r.name)}</a>` : esc(r.name);
@@ -355,19 +418,19 @@ const Planner = (() => {
         ],
         filter,
       )}</select></div>
-      <section class="vp-panel"><div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan">My plan</a>. Active discounts apply.')}</section>`;
+      <section class="vp-panel">${levelLegend()}<div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan">My plan</a>. Active discounts apply.')}</section>`;
   }
   function refreshList() {
     const list = visible().filter(
       (r) =>
         (!group || r.group === group) &&
-        r.name.toLowerCase().includes(search.toLowerCase()) &&
+        (!search.trim() || searchScore(searchEntry({ name: r.name, key: r.full, extra: r.hero || "" }), searchTokens(search)) > 0) &&
         (filter === "all" ||
           (filter === "busy" && r.end) ||
           (filter === "next" && M.candidate(rows, active.plan, r)) ||
           (filter === "max" && r.cap && r.level >= r.cap)),
     );
-    $("#vp-items").innerHTML = list.map((r) => row(r)).join("") || note("No matching upgrades.");
+    $("#vp-items").innerHTML = cardGroups(list, upgradeCard, r => r.group, !search.trim()) || note("No matching upgrades.");
   }
   function goals(plan = active.plan) {
     return plan
@@ -422,9 +485,8 @@ const Planner = (() => {
   }
   const optionKey = (p) => p.r.id + "-" + p.level;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
-  const pickLabel = p => `${icon(p.r)}<span>${esc(p.r.name)}<small>Lv ${p.level}${p.count > 1 ? " × " + p.count : ""}${p.after ? " · queued" : p.ready ? " · after timer" : ""}</small></span>`;
+  const pickLabel = p => `${artwork(p.r)}<span class="vp-pick-name">${esc(p.r.name)}<small>Lv ${p.r.level}${p.count > 1 ? " × " + p.count : ""}${p.unavailable ? " · " + esc(p.unavailable) : p.after ? " · queued to " + p.level : p.ready ? " · after timer" : ""}</small></span>`;
   function composer() {
-    if (!board.options.length) return note("No further upgrades available at this hall level.");
     const choices = new Map();
     for (const p of board.options) {
       const key = optionKey(p);
@@ -434,10 +496,15 @@ const Planner = (() => {
     board.choices = [...choices.values()].map(p => {
       const { r } = p;
       const group = B.track(r) === "Laboratory" ? "Lab" : r.group;
-      return { ...p, group, entry: searchEntry({ name: r.name, key: r.full, extra: r.group }) };
+      return { ...p, group, entry: searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") }) };
     }).sort((a,b) => a.group.localeCompare(b.group) || a.r.group.localeCompare(b.r.group) ||
       a.r.name.localeCompare(b.r.name) || a.level - b.level);
-    if (!choices.has(choice)) choice = optionKey(board.choices[0]);
+    if (!choices.has(choice)) choice = board.choices.length ? optionKey(board.choices[0]) : "";
+    board.displayChoices = [...board.choices, ...visible().filter(r => !board.choices.some(p => p.r.id === r.id && p.r.level === r.level)).map(r => ({
+      r, level: r.level, count: r.count, group: B.track(r) === "Laboratory" ? "Lab" : r.group,
+      unavailable: !r.cap ? "Level data pending" : r.level >= r.cap ? "At cap" : `Queued to ${r.cap}`,
+      entry: searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") }),
+    }))];
     return `<div class="vp-panel vp-compose">
       <button id="vp-pick" aria-haspopup="dialog" aria-label="Choose upgrade"></button>
       <label>Through<select id="vp-through"></select></label>
@@ -445,9 +512,11 @@ const Planner = (() => {
   }
   function updatePicker() {
     const p = board.choices.find(p => optionKey(p) === choice);
-    $("#vp-pick").innerHTML = pickLabel(p);
+    $("#vp-pick").innerHTML = p ? pickLabel(p) : "Browse your upgrades";
+    $("[data-v=queue]").disabled = !p;
+    $("#vp-through").disabled = !p;
     const levels = [];
-    for (let target = p.level + 1; target <= p.r.cap; target++) {
+    for (let target = (p?.level || 0) + 1; p && target <= p.r.cap; target++) {
       if (!catalog[p.r.id].levels[target]) break;
       levels.push(`<option value="${target}">Lv ${target}</option>`);
     }
@@ -465,15 +534,15 @@ const Planner = (() => {
     return box;
   }
   function chooseUpgrade() {
-    const groups = ["All", ...new Set(board.choices.map(p => p.group))];
+    const groups = ["All", ...new Set(board.displayChoices.map(p => p.group))];
     const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
       <div class="vp-groups">${groups.map(k => `<button data-group-filter="${esc(k)}">${esc(k)}</button>`).join("")}</div>
-      <div class="vp-options"></div>`);
+      ${levelLegend()}<div class="vp-options"></div>`);
     const field = $("#vp-find",box), results = $(".vp-options",box);
     let current = "All";
     function filterOptions() {
       const tokens = searchTokens(field.value);
-      let matches = board.choices.filter(p => current === "All" || p.group === current);
+      let matches = board.displayChoices.filter(p => current === "All" || p.group === current);
       if (tokens.length) {
         const scores = matches.map(p => ({ p, score: searchScore(p.entry,tokens) }));
         const threshold = scores.some(x => x.score >= 60) ? 50 : 1;
@@ -481,24 +550,21 @@ const Planner = (() => {
       }
       for (const b of box.querySelectorAll("[data-group-filter]"))
         b.setAttribute("aria-pressed", b.dataset.groupFilter === current);
-      let heading;
-      results.innerHTML = matches.map(p => {
-        const title = p.group === "Lab" ? "Lab / " + p.r.group : p.group;
-        const header = title === heading ? "" : `<h3>${esc(title)}</h3>`;
-        heading = title;
-        return header + `<button data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}">${pickLabel(p)}</button>`;
-      }).join("") || note("No matching upgrades at this hall level.");
+      // Available matches lead, while fully queued and capped copies remain visible.
+      matches.sort((a,b) => Number(!!a.unavailable) - Number(!!b.unavailable));
+      results.innerHTML = cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
+        p => p.group === "Lab" ? "Lab / " + p.r.group : p.group, !tokens.length) || note("No matching upgrades at this hall level.");
       results.scrollTop = 0;
     }
     field.oninput = () => { current = "All"; filterOptions(); };
-    field.onkeydown = e => { if (e.key === "Enter") $("button",results)?.click(); };
+    field.onkeydown = e => { if (e.key === "Enter") $("button:not(:disabled)",results)?.click(); };
     box.onclick = e => {
       const b = e.target.closest("button");
       if (b?.dataset.groupFilter) {
         current = b.dataset.groupFilter;
         field.value = "";
         filterOptions();
-      } else if (b?.dataset.option) {
+      } else if (b?.dataset.option && !b.disabled) {
         choice = b.dataset.option;
         updatePicker();
         box.close();
@@ -579,12 +645,11 @@ const Planner = (() => {
         g.conflicts = B.conflicts(g,events).map(e => e.name);
         if (g.conflicts.length) conflicts++;
         const label = `${g.r.name} → ${g.target} · ${shortDate(g.start)} – ${shortDate(g.end)}${g.conflicts.length ? " · Conflict with " + g.conflicts.join(", ") : ""}`;
-        const initials = g.r.name.split(/\s+/).map((word) => word[0]).join("").slice(0,3);
         return `<button class="vp-block ${g.live ? "vp-live" : ""} ${g.conflicts.length ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
-          style="${position(g.start,g.end)}"><b>${g.conflicts.length ? "⚠ " : ""}${esc(g.r.name)} → ${g.target}</b><i><strong>${esc(initials)} </strong>${g.target}</i><span>${compactTime(g.end-g.start)}</span></button>`;
+          style="${position(g.start,g.end)}"><div class="vp-bar-content">${artwork(g.r, g.target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, "vp-level-target", "After upgrade")}<span class="vp-bar-copy"><b>${g.conflicts.length ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>`;
       }).join("");
       return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name === "Laboratory" ? "Lab" : lane.name}</b><small>${availability}</small></div>
-        <div class="vp-gantt">${bands}${bars || '<span class="vp-idle">Available</span>'}</div></div>`;
+        <div class="vp-gantt"><div class="vp-grid" aria-hidden="true"></div>${bands}${bars || '<span class="vp-idle">Available</span>'}</div></div>`;
     });
     return `<section class="vp-panel vp-chart">
       <div class="vp-title"><h2>Builder timeline</h2>
@@ -614,21 +679,29 @@ const Planner = (() => {
       source.addEventListener("touchmove", preventHeldScroll, { passive:false });
     const canvas = scroll.firstElementChild, axis = $(".vp-axis>div+div",scroll);
     const labels = [...scroll.querySelectorAll(".vp-names button")];
-    let width, day, step, px, extent, first;
+    let width, day, step, px, extent, first, origin;
+    const stamp = i => {
+      const date = new Date(origin);
+      if (step >= 86400) date.setDate(date.getDate() + i * step / 86400);
+      else date.setTime(origin + i * step * 1000);
+      return date.getTime() / 1000;
+    };
     function draw() {
       const x = scroll.scrollLeft;
       if (x + width * 2 > extent) {
         extent = x + width * 5;
         canvas.style.setProperty("--chart", extent + "px");
       }
-      const start = Math.max(0, Math.floor(x/px)-1);
+      const start = Math.max(0, Math.floor(x/px)-2);
       if (start === first) return;
       first = start;
-      axis.innerHTML = Array.from({ length: Math.ceil(width/px)+3 }, (_,n) => {
-        const i = start+n, t = (board.now + i*step)*1000;
-        const text = !i ? "Now" : step >= 86400 ? railDate.format(t) : railTime.format(t);
-        return `<span style="left:${i*px}px" title="${shortDate(t/1000)}">${text}${i && step < 86400 ? `<small>${railDate.format(t)}</small>` : ""}</span>`;
-      }).join("");
+      const ticks = Array.from({ length: Math.ceil(width/px)+6 }, (_,n) => {
+        const time = stamp(start+n), left = (time-board.now)/86400*day;
+        return { time, left };
+      }).filter(t => t.left >= 0);
+      const label = ({time,left}, now = false) => `<span style="left:${left}px" data-time="${time}" title="${shortDate(time)}">${now ? "Now" : step >= 86400 ? railDate.format(time*1000) : railTime.format(time*1000)}<small>${now || step >= 86400 ? railTime.format(time*1000) : railDate.format(time*1000)}</small></span>`;
+      axis.innerHTML = (x < width && !ticks.some(t => t.left < 60) ? label({time:board.now,left:0},true) : "") + ticks.map(t => label(t)).join("");
+      for (const grid of scroll.querySelectorAll(".vp-grid")) grid.innerHTML = ticks.map(t => `<span style="left:${t.left}px"></span>`).join("");
     }
     function resize() {
       if (!scroll.isConnected) return;
@@ -637,9 +710,14 @@ const Planner = (() => {
       width = Math.max(100,available);
       const fit = Math.max(board.end - board.now, 86400);
       const ticks = Math.max(1, Math.min(8, Math.floor(width / 80)));
-      step = zoom === "fit" ? fit/ticks : zoom === "day" ? 86400 : 604800;
-      px = zoom === "fit" ? width/ticks : 155;
-      day = px * 86400 / step;
+      const desired = fit / ticks;
+      step = zoom === "fit" ? [3600,10800,21600,43200,86400,172800,604800,1209600,2592000].find(s => s >= desired) || Math.ceil(desired/2592000)*2592000 : zoom === "day" ? 86400 : 604800;
+      day = zoom === "fit" ? width * 86400 / fit : 155 * 86400 / step;
+      px = day * step / 86400;
+      const anchor = new Date(board.now*1000);
+      if (step >= 86400) anchor.setHours(0,0,0,0);
+      else anchor.setHours(Math.floor(anchor.getHours()/(step/3600))*(step/3600),0,0,0);
+      origin = anchor.getTime();
       extent = Math.max(restore + width*4, (Math.max(board.end,...eventsForBase().map(e => e.end))-board.now)/86400*day + width);
       canvas.style.setProperty("--chart",extent+"px");
       canvas.style.setProperty("--day",day+"px");

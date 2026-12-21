@@ -18,6 +18,10 @@ Helper identities and local portraits come from ClashKingAssets at the revision 
 
 ## Builder schedule
 
+The picker and Upgrades share game-style artwork: black current-level squares at bottom left and a blue hall-cap square at bottom right, gold when that cap is the maximum in Reference. Equipment uses the reference hero and rarity metadata, with labeled sections, two rows per hero and independent horizontal scrolling. Fully queued copies remain visible but disabled, labeled with their queued cap. Upgrades shows space-separated costs with resource icons and keeps reference discounts applied.
+
+Timeline bars show the starting icon/level, an arrow and the target-level square when space allows. Narrow bars retain the icon or target number; tapping always opens full details. Calendar-day gridlines mark local midnight, including daylight-saving transitions. Labels, gridlines, events and upgrade positions use the same timestamp scale. Now is separately labeled with its local time.
+
 In My plan, open the icon picker, browse groups or search with reference shorthand, and choose the last level to queue. The picker includes copies due from timers and existing plans. New work uses the earliest available builder. Select a bar for times, assignment and removal. Hold a gold or red planned bar for half a second to move it between builders or change priority. The marker previews the start after timers and prerequisites. Research and pets stay on their own tracks. Scroll sideways in any zoom to see later dates. Fit scales to the scheduled work.
 
 Use + Event to mark a time window and select heroes or pets to keep available. Times display in the device's local time zone. Overlapping jobs turn red and keep their scheduled dates. Use Events to jump to a window, edit it or delete it. Events belong to one village and base and travel with the plan in backups and explicit Sync. Each village can save up to 100 events.
@@ -42,6 +46,8 @@ npx wrangler dev --local --port 8793 --var SITE:http://localhost:8792 --test-sch
 From the repository root, run `python scripts/test-planner.py` with Python Playwright and Chrome. The test uses a loopback-only server, a throwaway browser profile, a virtual passkey and synthetic exports. Optional LOCAL_SNAPSHOTS points at a local collector SQLite database for extra browser-only tests. The Discord tests use an injected fake sender. Never use a real Discord webhook for a test.
 
 `python scripts/test-overview.py` independently checks the two-column overview, local-midnight timer colors, live helper readiness, grouped equipment, category sizing under scrolling, and offline helper portraits. It requires no Worker.
+
+`python scripts/test-picker.py` checks hero sections, two-row rails, rarity colors, current/cap badges, game-style costs, fully queued Cannon copies, timeline icons and calendar-date alignment at phone and desktop sizes. It requires no Worker and uses synthetic data.
 
 ## Preview deployment
 

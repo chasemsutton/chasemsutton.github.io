@@ -78,6 +78,8 @@ globalThis.VillageModel = (() => {
             name: full.split("/")[0],
             category: unit.category,
             group: unit.group || group.replace(/2$/, ""),
+            hero: unit.hero,
+            rarity: unit.rarity,
             builder: group.endsWith("2"),
             level: x.lvl,
             count: x.cnt || 1,
@@ -93,6 +95,7 @@ globalThis.VillageModel = (() => {
         ([n, u]) => (!camp(r.id) || +n === 1) && u[r.builder ? "bh" : "th"] <= halls[+r.builder],
       );
       r.cap = Math.max(0, ...entries.map(([n]) => +n));
+      r.gameCap = Math.max(0, ...Object.keys(catalog[r.id]?.levels || {}).filter(n => !camp(r.id) || +n === 1).map(Number));
       r.next = entries.find(([n]) => +n === r.level + 1)?.[1];
     }
     return rows;

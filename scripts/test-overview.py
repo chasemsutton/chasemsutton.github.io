@@ -31,6 +31,7 @@ try:
         page.add_init_script("window.testNow=Date.parse('2026-12-20T20:00:00Z'); Date.now=()=>window.testNow")
         page.goto("http://127.0.0.1:8794/#/village", wait_until="domcontentloaded")
         page.click('[data-v="demo"]')
+        expect(page.locator('.vp-hero')).to_be_visible()
         raw = page.evaluate("VillageModel.demo()")
         raw["tag"] = "#TEST123"
         raw["buildings"] = [{"data": 1000001, "lvl": 17}, {"data": 1000015, "lvl": 1, "cnt": 5},
@@ -106,7 +107,7 @@ try:
         for width, height in [(320, 568), (402, 874), (402, 460), (1280, 900)]:
             page.set_viewport_size({"width": width, "height": height})
             page.click("#vp-pick")
-            strip = page.locator(".vp-groups")
+            strip = page.locator(".vp-groups").first
             rect = strip.bounding_box()
             buttons = strip.locator("button")
             for i in range(buttons.count()):

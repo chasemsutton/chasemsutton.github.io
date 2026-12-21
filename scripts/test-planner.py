@@ -176,10 +176,12 @@ try:
             fits()
             assert page.locator(".vp-scroll").evaluate("""el => {
               const lane=el.querySelector('.vp-gantt'), x=lane.getBoundingClientRect().left
-              const step=parseFloat(getComputedStyle(lane).getPropertyValue('--tick'))
-              return el.scrollWidth>el.clientWidth && [...el.querySelectorAll('.vp-axis span')].every((s,i)=>{
+              const day=parseFloat(getComputedStyle(lane).getPropertyValue('--day'))
+              const labels=[...el.querySelectorAll('.vp-axis [data-time]')]
+              const origin=+labels[0].dataset.time-parseFloat(labels[0].style.left)/day*86400
+              return el.scrollWidth>el.clientWidth && labels.every(s=>{
                 const b=s.getBoundingClientRect()
-                return Math.abs(b.left+b.width/2-x-step*i)<1
+                return Math.abs(b.left+b.width/2-x-(+s.dataset.time-origin)/86400*day)<1
               })
             }""")
             assert page.locator(".vp-label").first.bounding_box()["width"] <= (70 if w<=800 else 88)
