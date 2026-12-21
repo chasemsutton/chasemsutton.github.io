@@ -1,0 +1,140 @@
+"""Overview layout, calendar-day timer colors, helper readiness and picker scrolling."""
+import json
+import os
+import threading
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT / "clash"), **kwargs)
+
+    def log_message(self, *args):
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 8794), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+try:
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        context = browser.new_context(viewport={"width": 402, "height": 874},
+                                      timezone_id="America/Los_Angeles", has_touch=True)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        # Local noon. Date.now can advance independently to exercise midnight and expiry.
+        page.add_init_script("window.testNow=Date.parse('2026-12-20T20:00:00Z'); Date.now=()=>window.testNow")
+        page.goto("http://127.0.0.1:8794/#/village", wait_until="domcontentloaded")
+        page.click('[data-v="demo"]')
+        raw = page.evaluate("VillageModel.demo()")
+        raw["tag"] = "#TEST123"
+        raw["buildings"] = [{"data": 1000001, "lvl": 17}, {"data": 1000015, "lvl": 1, "cnt": 5},
+                            {"data": 1000064, "lvl": 1}] + [
+            {"data": 1000008, "lvl": 15, "timer": n} for n in [180000, 144000, 36000, 7200, 600, 30]]
+        raw["heroes"] = [{"data": 28000000, "lvl": 61}]
+        raw["pets"] = [{"data": 73000003, "lvl": 6, "timer": 500}]
+        raw["helpers"] = [{"data": 93000000, "lvl": 6, "helper_cooldown": 100},
+                          {"data": 93000001, "lvl": 1, "helper_cooldown": 100},
+                          {"data": 93000002, "lvl": 2, "helper_cooldown": 0},
+                          {"data": 93000003, "lvl": 1}]
+        raw["equipment"] += [{"data": 90000062, "lvl": 1}, {"data": 90000063, "lvl": 27}]
+        page.goto("http://127.0.0.1:8794/#/village/import")
+        page.fill("#vp-json", json.dumps(raw))
+        page.click('[data-v="paste"]')
+        builders = page.locator(".vp-builders .vp-timer")
+        research = page.locator(".vp-research .vp-timer")
+        helpers = page.locator('[data-timers="cooldowns"] .vp-timer')
+        long = page.locator(f'.vp-builders [data-timer-end="{raw["timestamp"] + 180000}"]')
+        tomorrow = page.locator(f'.vp-builders [data-timer-end="{raw["timestamp"] + 144000}"]')
+        today = page.locator(f'.vp-builders [data-timer-end="{raw["timestamp"] + 36000}"]')
+        expect(builders).to_have_count(6)
+        expect(research).to_have_count(2)
+        expect(research.nth(0)).to_contain_text("Laboratory")
+        expect(research.nth(1)).to_contain_text("Pet House")
+        expect(helpers).to_have_count(4)
+        for i, name in enumerate(["Builder's Apprentice", "Lab Assistant", "Alchemist", "Prospector"]):
+            expect(helpers.nth(i)).to_contain_text(name)
+            expect(helpers.nth(i).locator("img")).to_be_visible()
+        expect(page.locator('[data-cooldown].vp-ready')).to_have_count(2)
+        expect(long.locator(".vp-soon")).to_have_count(0)
+        expect(tomorrow.locator(".vp-soon")).to_have_count(1)
+        expect(tomorrow.locator(".vp-today")).to_have_count(0)  # Tomorrow despite <48h.
+        expect(today.locator(".vp-today")).to_have_count(1)
+        for width in [320, 390, 402, 440, 768, 1280]:
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            boxes = [builders.nth(i).bounding_box() for i in range(6)]
+            assert abs(boxes[0]["y"] - boxes[1]["y"]) < 1
+            assert boxes[2]["y"] > boxes[0]["y"] and boxes[4]["y"] > boxes[2]["y"]
+            assert research.first.bounding_box()["y"] > boxes[-1]["y"]
+            assert page.locator(".vp-timers").first.evaluate("el=>[...el.querySelectorAll('*')].every(x=>x.scrollWidth<=x.clientWidth+1)")
+        page.set_viewport_size({"width": 402, "height": 874})
+        before = long.locator("progress").evaluate("el=>el.value")
+        page.evaluate("testNow+=110000")
+        expect(page.locator('[data-cooldown].vp-ready')).to_have_count(4)
+        assert long.locator("progress").evaluate("el=>el.value") > before
+        # Midnight changes today's gold to tomorrow's green even though <24h remains.
+        page.evaluate("testNow=Date.parse('2026-12-20T07:30:00Z')")  # Dec 19, 11:30 PM.
+        expect(today.locator(".vp-today")).to_have_count(0)
+        expect(today.locator(".vp-soon")).to_have_count(1)
+        page.evaluate("testNow=Date.parse('2026-12-20T08:00:00Z')")
+        expect(today.locator(".vp-today")).to_have_count(1)
+        page.evaluate("testNow=Date.parse('2026-12-20T20:00:00Z')")
+        expect(helpers.nth(2).locator(".vp-time-left")).to_have_text("Available")
+        expect(today.locator(".vp-time-left")).to_have_text("10h")
+        if os.getenv("PLANNER_SCREENSHOTS"):
+            page.screenshot(path=str(ROOT.parent / "overview-cards.png"), full_page=True)
+        page.goto("http://127.0.0.1:8794/#/village/upgrades")
+        for query, label in [("930000", None), ("Shield", "Shield Brooch"), ("Prospector", "Prospector")]:
+            if label:
+                page.fill("#vp-search", query)
+                expect(page.locator("#vp-items")).to_contain_text(label)
+                expect(page.locator("#vp-items")).not_to_contain_text("Item #")
+        page.goto("http://127.0.0.1:8794/#/village/plan")
+        page.click("#vp-pick")
+        page.fill("#vp-find", "axe")
+        page.click('[data-option="90000063-27"]')
+        page.select_option("#vp-through", "30")
+        page.click('[data-v="queue"]')
+        expect(page.locator(".vp-gear")).to_contain_text("27 → 30")
+        # Plenty of results at multiple viewport sizes must not shrink the categories.
+        for width, height in [(320, 568), (402, 874), (402, 460), (1280, 900)]:
+            page.set_viewport_size({"width": width, "height": height})
+            page.click("#vp-pick")
+            strip = page.locator(".vp-groups")
+            rect = strip.bounding_box()
+            buttons = strip.locator("button")
+            for i in range(buttons.count()):
+                b = buttons.nth(i).bounding_box()
+                assert b["height"] >= 30 and b["y"] >= rect["y"]
+                assert b["y"] + b["height"] <= rect["y"] + rect["height"] + 1
+            before = strip.bounding_box()
+            assert page.locator(".vp-options").evaluate("el=>el.scrollHeight>el.clientHeight")
+            page.locator(".vp-options").evaluate("el=>el.scrollTop=el.scrollHeight")
+            assert strip.bounding_box() == before
+            page.click('[data-group-filter="Lab"]')
+            expect(page.locator(".vp-options")).to_contain_text("Lab /")
+            page.click('.vp-dialog [aria-label="Close"]')
+        page.set_viewport_size({"width": 402, "height": 874})
+        page.goto("http://127.0.0.1:8794/#/village")
+        summary = page.locator(".vp-equipment-summary")
+        expect(summary).to_have_count(1)
+        for text in ["27 → 30", "11,400", "760", "135"]:
+            expect(summary).to_contain_text(text)
+        expect(page.locator(".vp-up-next .vp-title em")).to_have_text("1")
+        page.evaluate("navigator.serviceWorker.ready.then(()=>true)")
+        context.set_offline(True)
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator(".vp-equipment-summary")).to_contain_text("27 → 30")
+        expect(page.locator('[data-cooldown] img')).to_have_count(4)
+        assert page.locator('[data-cooldown] img').evaluate_all("els=>els.every(x=>x.complete&&x.naturalWidth>0)")
+        assert not errors, errors
+        browser.close()
+        print("Overview: six builders in three rows; research below; local-day colors; live progress; individual helpers; grouped equipment; picker scrolling; offline portraits passed")
+finally:
+    server.shutdown()

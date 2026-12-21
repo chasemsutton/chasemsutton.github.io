@@ -246,38 +246,50 @@ const Planner = (() => {
   function row(r, compact = false) {
     const max = r.cap && r.level >= r.cap,
       g = M.candidate(rows, active.plan, r);
-    const state = r.end ? "Upgrading" : max ? "At cap" : r.next ? "Planned" : "No data";
+    const state = r.end ? "Upgrading" : max ? "At cap" : r.next ? "Planned" :
+      catalog[r.id]?.helper ? "Helper" : catalog[r.id]?.note || "No data";
     return `<div class="vp-row">${compact ? "" : icon(r)}<div>${compact ? "" : `<strong>${name(r)}</strong>`}<small>Lv ${r.level}${r.cap ? " / " + r.cap : ""}${r.count > 1 ? " × " + r.count : ""}</small>
       ${r.next && !r.end ? `<small>${esc(price(r.next, r.category).text)}</small>` : ""}</div>
       ${g ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : `<small>${state}</small>`}</div>`;
   }
   function timerCard(items, cooldown = false) {
     if (!items.length) return "";
-    return `<section class="vp-panel">${heading(cooldown ? "Cooldowns" : "Upgrades in progress", counter(items))}
-      ${items.map((r) => `<div class="vp-row">${icon(r)}
-        <div><strong>${name(r)}</strong><small>${cooldown ? "Cooldown" : "Lv " + r.level + " → " + (r.level + 1)}</small></div>
-        <div class="vp-right"><strong data-end="${r.end}"></strong><small title="${dates(r.end)}">${finishDate.format(r.end * 1000)}</small></div></div>`).join("")}
-      ${note("Expected times from the last export. Import again to confirm.")}</section>`;
+    const card = r => {
+      const end = r.end || 0,
+        track = B.track(r),
+        duration = cooldown ? r.duration : price(catalog[r.id]?.levels[r.level + 1], r.category)?.seconds,
+        total = Math.max(duration || 0, end - current().timestamp, 1),
+        label = cooldown ? `Lv ${r.level || 1}` : `Lv ${r.level} → ${r.level + 1}`;
+      return `<article class="vp-timer" data-timer-end="${end}" data-duration="${total}" ${cooldown ? 'data-cooldown="true"' : ""}>
+        <div class="vp-timer-top">${icon(r)}<div><strong>${name(r)}</strong><small>${label}${!cooldown && track !== "Builder" ? " · " + track : ""}</small></div></div>
+        <strong class="vp-time-left" data-end="${end}"></strong>
+        <small class="vp-timer-date" title="${dates(end)}">${r.end ? finishDate.format(end * 1000) : "No cooldown"}</small>
+        <progress max="1" value="0" aria-label="${esc(r.name)} ${cooldown ? "cooldown" : "upgrade"} progress"></progress>
+      </article>`;
+    };
+    const workers = items.filter(r => B.track(r) === "Builder"),
+      research = items.filter(r => B.track(r) !== "Builder");
+    return `<section class="vp-panel vp-timers" data-timers="${cooldown ? "cooldowns" : "upgrades"}">${heading(cooldown ? "Cooldowns" : "Upgrades in progress", counter(items))}
+      ${cooldown ? `<div class="vp-timer-grid">${items.map(card).join("")}</div>` :
+        `<div class="vp-timer-grid vp-builders">${workers.map(card).join("")}</div>${research.length ? `<div class="vp-timer-grid vp-research">${research.sort((a,b) => Number(B.track(a) === "Pet House") - Number(B.track(b) === "Pet House")).map(card).join("")}</div>` : ""}`}
+      ${note(cooldown ? "Availability estimated from your last export. Import again to confirm." : "Expected times from the last export. Import again to confirm.")}</section>`;
   }
   function cooldowns(list) {
     const raw = current();
     const items = [];
-    const helpers = new Map();
+    const helpers = new Set((raw.helpers || []).map(r => r.data));
     for (const r of list) {
-      for (const end of r.cooldowns) {
-        if (r.group === "helpers" && !r.category) helpers.set(end, (helpers.get(end) || 0) + r.count);
-        else items.push({ ...r, end });
-      }
+      if (helpers.has(r.id)) items.push({ ...r, end: Math.max(0, ...r.cooldowns, r.end || 0), duration: 23 * 3600 });
+      else for (const end of r.cooldowns) items.push({ ...r, end, duration: end - raw.timestamp });
     }
-    for (const [end, n] of helpers) items.push({ name: n > 1 ? `Helpers × ${n}` : "Helper", end });
     for (const [field, end] of M.cooldowns(raw.boosts, raw.timestamp)) {
       if (field.startsWith("clocktower") !== builder) continue;
       const label = field.split("_")[0];
       const name = label === "clocktower" ? "Clock Tower" : label.charAt(0).toUpperCase() + label.slice(1);
       const unit = list.find((r) => r.name === name);
-      items.push({ ...unit, name, end });
+      items.push({ ...unit, name, end, duration: label === "clocktower" ? 22 * 3600 : end - raw.timestamp });
     }
-    return items.sort((a, b) => a.end - b.end);
+    return items;
   }
   const counter = (list) => `<em>${list.length}</em>`;
   function nextUpgrade(timers) {
@@ -295,9 +307,12 @@ const Planner = (() => {
     const timers = list.filter((r) => r.end).sort((a, b) => a.end - b.end);
     const upcoming = goals();
     B.schedule(list, upcoming, builder, Math.floor(Date.now() / 1000));
-    const planned = upcoming.filter((g) => g.start).sort((a,b) => a.start - b.start);
-    const queue = `<section class="vp-panel">${heading("Up next", counter(planned) + '<a href="#/village/plan">My plan →</a>')}
-      ${planned.slice(0, 3).map((g) => goalRow(g)).join("") || emptyPlan()}</section>`;
+    const equipment = B.equipment(upcoming), grouped = new Set(equipment.flatMap(c => c.indices)),
+      planned = [...upcoming.filter(g => g.start && !grouped.has(g.i)),
+        ...equipment.map(c => ({ ...c, start: upcoming.find(g => g.i === c.indices[0]).start }))]
+        .sort((a,b) => a.start - b.start);
+    const queue = `<section class="vp-panel vp-up-next">${heading("Up next", counter(planned) + '<a href="#/village/plan">My plan →</a>')}
+      ${planned.slice(0, 3).map(g => g.indices ? equipmentRow(g) : goalRow(g)).join("") || emptyPlan()}</section>`;
     return `<section class="vp-hero">
       <div><small>${esc(tag())} &nbsp; / &nbsp; ${builder ? "Builder Base" : "Home Village"}</small>
         <h1>${esc(hall.name)} ${hall.level}</h1>
@@ -399,6 +414,11 @@ const Planner = (() => {
           </button>${button("remove", '<span aria-label="Remove equipment">×</span>', c.indices[0])}</div>`;
       }).join("")}
       ${cards.length > 1 ? note("Hold for 0.5 s to reorder equipment, or use ↑ and ↓ when focused.") : ""}</section>`;
+  }
+  function equipmentRow(c) {
+    return `<div class="vp-row vp-equipment-summary">${icon(c.r)}<div><strong>${name(c.r)}</strong>
+      <span class="vp-range">Lv ${c.from} → ${c.to}</span>
+      <span class="vp-ores">${[...c.costs].map(([k,n]) => `<span class="ore-${searchKey(k)}">${fmt(n)} ${esc(k)}</span>`).join("")}</span></div></div>`;
   }
   const optionKey = (p) => p.r.id + "-" + p.level;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
@@ -730,14 +750,23 @@ const Planner = (() => {
       }</div>`;
   }
   function tick() {
+    const now = Math.floor(Date.now() / 1000), today = new Date(now * 1000).toDateString();
     const next = $("#vp-next [data-end]");
     if (next && +next.dataset.end <= Date.now() / 1000) {
       $("#vp-next").innerHTML = nextUpgrade(visible().filter((r) => r.end).sort((a,b) => a.end - b.end));
     }
     for (const el of document.querySelectorAll("[data-end]")) {
-      const t = +el.dataset.end - Math.floor(Date.now() / 1000);
-      el.textContent = t <= 0 ? "Expected ready" : fmtDuration(t).split(" ").slice(0, 2).join(" ");
+      const t = +el.dataset.end - now, cooldown = el.closest("[data-cooldown]");
+      el.textContent = t <= 0 ? cooldown ? "Available" : "Expected ready" : fmtDuration(t).split(" ").slice(0, 2).join(" ");
       el.classList.toggle("vp-done", t <= 0);
+      el.classList.toggle("vp-today", t > 0 && new Date(+el.dataset.end * 1000).toDateString() === today);
+      el.classList.toggle("vp-soon", t > 0 && t < 48 * 3600);
+    }
+    for (const card of document.querySelectorAll("[data-timer-end]")) {
+      const t = +card.dataset.timerEnd - now, progress = card.querySelector("progress");
+      progress.value = Math.max(0, Math.min(1, 1 - t / +card.dataset.duration));
+      card.classList.toggle("vp-ready", t <= 0);
+      card.querySelector(".vp-timer-date").hidden = t <= 0;
     }
   }
   setInterval(tick, 1000);

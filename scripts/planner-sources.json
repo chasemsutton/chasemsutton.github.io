@@ -6,6 +6,11 @@
       "src/util/units.json"
     ]
   },
+  "ClashKingHelpers": {
+    "repo": "ClashKingInc/ClashKingAssets",
+    "ref": "996a639ec887560bead815f76bc3942d1c931930",
+    "files": ["assets/static_data/helpers.json"]
+  },
   "ClashKingAssets": {
     "repo": "ClashKingInc/ClashKingAssets",
     "ref": "9446c022333c591c4cab4422d745f4e90b1d3b00",

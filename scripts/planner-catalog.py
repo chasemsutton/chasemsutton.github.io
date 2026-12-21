@@ -56,8 +56,16 @@ def catalog(site, sources):
                 name = name.replace("\ufffd", "'")
                 item = lookup.get(("home" if village == "home" else "builder", norm(name)))
                 index[str(entry.get("_id", entry.get("id")))] = item or {"name": name, "levels": {}}
+                if 93000000 <= entry.get("_id", entry.get("id", 0)) <= 93000003:
+                    index[str(entry.get("_id", entry.get("id")))].update(
+                        helper=True, group="Helpers", image=f"helpers/{name.lower().replace(' ', '_')}.webp")
     # The pinned units dump predates Blizzard Axe. Prefer upstream once it catches up.
     index.setdefault("90000063", lookup["home", "blizzard axe"])
+    # character_items index 62, verified against the 19.32.20 game-file record:
+    # https://github.com/Sir-Teo/web-coc/blob/080e86c57a3bf3ce303c3d862ca96cffde094b34/reference/equipment/shield-brooch-19.json
+    # Keep upgrade data pending until the shared Reference tables include it.
+    index.setdefault("90000062", dict(name="Shield Brooch", group="Hero Equipment",
+        levels={}, image="helpers/shield-brooch.png", note="Reference data pending"))
     for key, expected in [("1000001", "Town Hall"), ("1000034", "Builder Hall"), ("28000000", "Barbarian King")]:
         if index[key]["name"] != expected or not index[key]["levels"]:
             raise ValueError("Missing required reference entry " + expected)

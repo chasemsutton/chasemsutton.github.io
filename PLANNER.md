@@ -8,6 +8,14 @@ The planner stores exports and plans by tag in IndexedDB. Select Import to downl
 
 The accountless planner works without a Worker. Signing out of cloud sync leaves local history on the device. Use Import → Remove from device on a shared browser. The main site and preview have separate browser storage and passkeys.
 
+## Overview
+
+Running builder upgrades use a two-column card grid, with Laboratory/Star Lab and Pet House research in a separate row below. Each card has an estimated progress bar based on its exported finish time and the current reference duration, adjusted for discounts. Countdown text is white for longer work, green below 48 hours, and gold when the finish falls on the device's current calendar day. Completed timers remain visible as expected ready until a new export confirms them.
+
+Each owned helper has its own cooldown card, even when multiple helpers share a deadline. Zero or absent cooldowns show Available; elapsed cooldowns turn the border gold without reloading. Helper bars use Supercell's 23-hour workday. Up next uses the same consecutive-equipment grouping and summed ore costs as My plan.
+
+Helper identities and local portraits come from ClashKingAssets at the revision in `scripts/planner-sources.json`. Equipment index 62 is Shield Brooch, confirmed by the [19.32.20 game-file record](https://github.com/Sir-Teo/web-coc/blob/080e86c57a3bf3ce303c3d862ca96cffde094b34/reference/equipment/shield-brooch-19.json). Its icon comes from the [November game-data report](https://github.com/NotAmti/Clash-of-Clans-Datamine/blob/763a08aa9cab2aba52a522e7ccaf192b9b2379b8/reports/2026-11-16_0f8af5ebc59d.md). It displays Reference data pending until the shared reference release supplies its upgrade table.
+
 ## Builder schedule
 
 In My plan, open the icon picker, browse groups or search with reference shorthand, and choose the last level to queue. The picker includes copies due from timers and existing plans. New work uses the earliest available builder. Select a bar for times, assignment and removal. Hold a gold or red planned bar for half a second to move it between builders or change priority. The marker previews the start after timers and prerequisites. Research and pets stay on their own tracks. Scroll sideways in any zoom to see later dates. Fit scales to the scheduled work.
@@ -32,6 +40,8 @@ npx wrangler dev --local --port 8793 --var SITE:http://localhost:8792 --test-sch
 ```
 
 From the repository root, run `python scripts/test-planner.py` with Python Playwright and Chrome. The test uses a loopback-only server, a throwaway browser profile, a virtual passkey and synthetic exports. Optional LOCAL_SNAPSHOTS points at a local collector SQLite database for extra browser-only tests. The Discord tests use an injected fake sender. Never use a real Discord webhook for a test.
+
+`python scripts/test-overview.py` independently checks the two-column overview, local-midnight timer colors, live helper readiness, grouped equipment, category sizing under scrolling, and offline helper portraits. It requires no Worker.
 
 ## Preview deployment
 
