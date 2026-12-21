@@ -8,6 +8,12 @@ The planner stores exports and plans by tag in IndexedDB. Select Import to downl
 
 The accountless planner works without a Worker. Signing out of cloud sync leaves local history on the device. Use Import → Remove from device on a shared browser. The main site and preview have separate browser storage and passkeys.
 
+## Builder schedule
+
+In My plan, choose an upgrade, the last level to queue, and Auto or a specific builder. The picker includes copies due from timers and existing plans. Select a timeline bar for exact times, or use the queue to reassign and reorder work. Removing a prerequisite asks before removing linked future levels. The queue is shared through backups and explicit Sync. Older plans default to Auto. Invalid higher-level Builder Base camp goals are discarded when read.
+
+The forecast starts at the current time. Running upgrades use exported end times. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The estimate assumes current discounts, sufficient resources and prerequisites other than prior levels and the current hall cap. It does not start upgrades or schedule alerts for hypothetical work.
+
 ## Development
 
 Run `python scripts/planner-catalog.py` to generate `clash/data/planner.json` using the pinned game sources. An optional checkout path supplies its .game-data cache. The main reference repository's game-data-manifest.json takes precedence when present.

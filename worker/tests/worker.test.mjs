@@ -98,6 +98,19 @@ test("reject plain HTTP on a live deployment and allow local development", async
   assert.equal((await worker.fetch(request, env)).status, 403);
   assert.equal((await worker.fetch(request, { ...env, SITE: "http://localhost:8792" })).status, 200);
 });
+test("sync keeps lane selections and prerequisites and rejects invalid builder slots", async () => {
+  const { post, session } = setup();
+  await session("a");
+  const raw = village();
+  const plan = [
+    { id:1000008, target:16, quantity:1, builder:false, lane:3 },
+    { id:1000008, target:17, quantity:1, builder:false, lane:2, source:1 },
+  ];
+  const body = { tag: raw.tag, rev:0, exports:[raw], plan };
+  const result = await post("sync", body);
+  assert.deepEqual((await post("pull", {tag: raw.tag})).plan, plan);
+  await post("sync", {...body, rev:result.rev, plan:[{...plan[0],lane:7}]}, "a", 400);
+});
 test("account isolation, scope and quota", async () => {
   const { post, session } = setup();
   await session("a");

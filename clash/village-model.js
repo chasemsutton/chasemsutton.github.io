@@ -6,6 +6,8 @@ globalThis.VillageModel = (() => {
       " ",
     );
   const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+  // The Builder Base tables number separate camp placements, not upgrade levels.
+  const camp = (id) => id === 1000042 || id === 1000049;
   const tagOK = (t) => typeof t === "string" && /^#[A-Z0-9]{2,23}$/.test(t);
   function check(raw) {
     if (
@@ -41,11 +43,16 @@ globalThis.VillageModel = (() => {
           !integer(g?.id, 1, 999999999) ||
           !integer(g.target, 1, 999) ||
           !integer(g.quantity, 1, 10000) ||
+          (g.lane !== undefined && !integer(g.lane, 1, g.builder ? 3 : 6)) ||
+          (g.source !== undefined && !integer(g.source, 1, 10000)) ||
           typeof g.builder !== "boolean",
       )
     )
       throw Error("Invalid plan or more than 1,000 entries.");
-    return plan.map(({ id, target, quantity, builder }) => ({ id, target, quantity, builder }));
+    return plan.filter((g) => !camp(g.id) || g.target === 1)
+      .map(({ id, target, quantity, builder, lane, source }) => ({
+        id, target, quantity, builder, ...(lane && { lane }), ...(source && { source }),
+      }));
   }
   function inventory(raw, catalog) {
     const rows = groups.flatMap((group) =>
@@ -73,7 +80,7 @@ globalThis.VillageModel = (() => {
     const halls = [1000001, 1000034].map((i) => rows.find((r) => r.id === i)?.level || 0);
     for (const r of rows) {
       const entries = Object.entries(catalog[r.id]?.levels || {}).filter(
-        ([, u]) => u[r.builder ? "bh" : "th"] <= halls[+r.builder],
+        ([n, u]) => (!camp(r.id) || +n === 1) && u[r.builder ? "bh" : "th"] <= halls[+r.builder],
       );
       r.cap = Math.max(0, ...entries.map(([n]) => +n));
       r.next = entries.find(([n]) => +n === r.level + 1)?.[1];
@@ -106,9 +113,12 @@ globalThis.VillageModel = (() => {
   }
   function remove(plan, i) {
     const [g] = plan.splice(i, 1);
-    for (const x of plan)
-      if (x.id === g.id && x.builder === g.builder && x.target === g.target && x.quantity > g.quantity)
-        x.quantity--;
+    for (const x of plan) {
+      if (x.id !== g.id || x.builder !== g.builder) continue;
+      if (x.target === g.target && x.quantity > g.quantity) x.quantity--;
+      if (x.target === g.target + 1 && x.source === g.quantity) delete x.source;
+      else if (x.target === g.target + 1 && x.source > g.quantity) x.source--;
+    }
   }
   function merge(...sets) {
     return [...new Map(sets.flat().map((x) => [x.timestamp, x])).values()].sort(
@@ -127,6 +137,7 @@ globalThis.VillageModel = (() => {
         { data: 1000004, lvl: 15, cnt: 7 },
         { data: 1000000, lvl: 10, cnt: 4 },
         { data: 1000007, lvl: 11 },
+        { data: 1000015, lvl: 1, cnt: 5 },
       ],
       heroes: [
         { data: 28000000, lvl: 61 },

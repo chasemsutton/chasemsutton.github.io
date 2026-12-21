@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import "../../clash/village-model.js";
+import "../../clash/schedule.js";
+import catalog from "../../clash/data/planner.json" with { type: "json" };
+
+const M = VillageModel, B = BuilderSchedule;
+const inventory = (v, builder) => M.inventory(v, catalog).filter((r) => r.builder === builder);
+const jobs = (rows, plan) => plan.map((g, i) => ({
+  ...g, i, ...M.progress(rows, g), r: rows.find((r) => r.id === g.id),
+  cost: catalog[g.id].levels[g.target],
+}));
+
+test("Builder Base placement tables don't unlock higher camp levels or affect Home Village", () => {
+  const v = M.demo();
+  v.buildings2[0].lvl = 10;
+  v.buildings2.push({data:1000042,lvl:1,cnt:6}, {data:1000049,lvl:1,cnt:2});
+  const rows = inventory(v, true);
+  for (const id of [1000042,1000049]) {
+    const r = rows.find((r) => r.id === id);
+    assert.equal(r.cap, 1);
+    assert.equal(M.candidate(rows, [], r), null);
+    assert(!B.project(rows, []).some((x) => x.r.id === id));
+    assert.deepEqual(M.checkPlan([{id, target:2, quantity:1, builder:true}]), []);
+  }
+  assert(inventory(v, false).find((r) => r.id === 1000000).next);
+});
+
+test("active timers, extra builders, chained levels and priority changes", () => {
+  const v = M.demo(), now = v.timestamp;
+  v.buildings2.push({data:1000047,lvl:1});
+  v.buildings2[1].lvl = 5;
+  v.buildings2[1].timer = 3200;
+  const rows = inventory(v, true);
+  const first = B.schedule(rows, [], true, now);
+  assert.equal(first.count, 3);
+  const input = first.options.find((p) => p.r.id === 1000041);
+  const plan = B.chain(rows, [], input, 8, 1);
+  plan[1].lane = 2;
+  assert.deepEqual(M.checkPlan(plan), plan);
+  assert.throws(() => M.checkPlan([{...plan[0],lane:4}]));
+  const list = jobs(rows, plan.reverse());
+  const chart = B.schedule(rows, list, true, now);
+  assert.equal(list[1].start, now + 3200);
+  assert.equal(list[0].start, list[1].end);
+  assert.equal(list[0].worker, "Builder 2");
+  assert.equal(chart.end, list[0].end);
+  assert.equal(chart.options.filter((p) => p.r.id === 1000041).length, 1);
+});
+
+test("auto uses idle builders, lab and pets run independently, walls take no time", () => {
+  const v = M.demo(), now = v.timestamp;
+  v.buildings.push({data:1000064,lvl:1});
+  v.buildings.push({data:1000010,lvl:10});
+  v.pets = [{data:73000003,lvl:1,timer:100}];
+  const rows = inventory(v, false);
+  const first = B.schedule(rows, [], false, now);
+  assert.equal(first.count, 6);
+  assert(first.lanes.find((l) => l.name === "Pet House"));
+  const plan = [1000008,1000008,4000001,1000010].flatMap((id, i) => {
+    const p = first.options.find((x) => x.r.id === id);
+    return [{id,builder:false,quantity:id === 1000008 ? i+2 : 1,target:p.level+1}];
+  });
+  const list = jobs(rows, plan);
+  B.schedule(rows, list, false, now);
+  assert.deepEqual(list.map((x) => x.worker), ["Builder 3","Builder 4","Laboratory","Instant"]);
+  assert.equal(list[2].start, now+92000);
+  assert.equal(list[3].start, list[3].end);
+});
