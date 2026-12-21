@@ -632,9 +632,9 @@ function eventOff(e) {
   const c = e.costMultiplier ?? 1, t = e.timeMultiplier ?? 1, pct = (m) => `${Math.round((1 - m) * 100)}% off`;
   return c === t ? pct(c) : t === 1 ? `${pct(c)} costs` : c === 1 ? `${pct(t)} times` : `${pct(c)} costs, ${pct(t)} times`;
 }
-function discountsFor(catId) {
+function discountsFor(catId, goldPass = S.gp) {
   const list = [];
-  if (S.gp && !GOLD_PASS_EXCLUDED.includes(catId)) list.push({label: `Gold Pass ${S.gp}%`, cost: 1 - S.gp / 100, time: 1 - S.gp / 100});
+  if (goldPass && !GOLD_PASS_EXCLUDED.includes(catId)) list.push({label: `Gold Pass ${goldPass}%`, cost: 1 - goldPass / 100, time: 1 - goldPass / 100});
   for (const e of DISCOUNT_EVENTS) {
     if (S.events.has(e.name) && (e.categories || []).includes(catId)) list.push({label: `${e.name} ${eventOff(e)}`, cost: e.costMultiplier ?? 1, time: e.timeMultiplier ?? 1});
   }

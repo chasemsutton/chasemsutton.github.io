@@ -94,6 +94,7 @@ const Planner = (() => {
       next.plan = M.checkPlan(next.plan);
       next.events = M.checkEvents(next.events);
       next.boosts = M.checkBoosts(next.boosts);
+      next.goldPass = M.checkGoldPass(next.goldPass);
     }
     await new Promise((ok, fail) => {
       const tx = db.transaction("villages", "readwrite"),
@@ -129,6 +130,7 @@ const Planner = (() => {
       plan: backup ? M.checkPlan(input.plan) : prior?.plan || [],
       events: backup && input.events !== undefined ? M.checkEvents(input.events) : prior?.events || [],
       boosts: backup && input.boosts !== undefined ? M.checkBoosts(input.boosts) : prior?.boosts || [],
+      goldPass: backup && input.goldPass !== undefined ? M.checkGoldPass(input.goldPass) : prior?.goldPass || [],
       exports: M.merge(snapshots, prior?.exports || []),
     };
     const duplicate = prior && prior.exports.length === next.exports.length;
@@ -312,9 +314,18 @@ const Planner = (() => {
     const link = `#/c/${r.category}/${encodeURIComponent(r.full)}?from=${encodeURIComponent(location.hash)}`;
     return r.category ? `<a href="${esc(link)}">${esc(r.name)}</a>` : esc(r.name);
   }
-  function price(u, category) {
+  const goldPassForecasts = new WeakMap();
+  function goldPassAt(time = Math.floor(Date.now() / 1000)) {
+    const entries = active.goldPass;
+    if (entries?.length) {
+      if (!goldPassForecasts.has(entries)) goldPassForecasts.set(entries, B.goldPassDiscount(entries));
+      return goldPassForecasts.get(entries)(time);
+    }
+    return B.goldPassSeason(time) === B.goldPassSeason(Date.now() / 1000) ? loadGoldPass() : 0;
+  }
+  function price(u, category, goldPass = goldPassAt()) {
     if (!u) return null;
-    const d = discountsFor(category),
+    const d = discountsFor(category, goldPass),
       amounts = [u.cost].flat(),
       resources = [u.resource].flat();
     const parts = amounts.map((n, i) => [resources[i], Math.round(n * d.cost)]).filter(([, n]) => n > 0);
@@ -322,7 +333,9 @@ const Planner = (() => {
       u.payment === "any" && parts.length ? [[parts.map((p) => p[0]).join(" or "), parts[0][1]]] : parts;
     const seconds = Number.isFinite(u.seconds) ? Math.round(u.seconds * d.time) : null;
     const time = seconds === null ? "Time unknown" : seconds ? fmtDuration(seconds) : "Instant";
-    return { costs, seconds, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time].join(" · ") };
+    const pass = GOLD_PASS_EXCLUDED.includes(category) ? 0 : goldPass;
+    return { costs, seconds, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time,
+      ...(pass ? [`Gold Pass ${pass}%`] : [])].join(" · ") };
   }
   function row(r, compact = false) {
     const max = r.cap && r.level >= r.cap,
@@ -338,7 +351,7 @@ const Planner = (() => {
     const card = r => {
       const end = r.end || 0,
         track = B.track(r),
-        duration = cooldown ? r.duration : price(catalog[r.id]?.levels[r.level + 1], r.category)?.seconds,
+        duration = cooldown ? r.duration : price(catalog[r.id]?.levels[r.level + 1], r.category, 0)?.seconds,
         total = Math.max(duration || 0, (r.workEnd || end) - current().timestamp, 1),
         label = cooldown ? `Lv ${r.level || 1}` : `Lv ${r.level} → ${r.level + 1}`;
       return `<article class="vp-timer" data-timer-end="${end}" data-duration="${total}" ${cooldown ? 'data-cooldown="true"' : `data-work-end="${r.workEnd}" data-category="${esc(r.category || "")}"`}>
@@ -384,6 +397,7 @@ const Planner = (() => {
   function forecast(list, upcoming, now = Math.floor(Date.now() / 1000)) {
     return B.schedule(list, upcoming, builder, now, {
       boosts: active.boosts, stamp: current().timestamp, towerReady: towerReady(),
+      costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, goldPassAt(start)),
     });
   }
   function overview() {
@@ -410,7 +424,7 @@ const Planner = (() => {
       <span class="vp-portrait">${hall.image ? img(hall.image, "", "lv") : ""}<img src="crest.svg" alt=""></span>
     </section>
     <div class="vp-columns">
-      <div>${timerCard(timers) || queue}${boostPanel(overviewBoard)}${timerCard(cooldowns(list), true)}</div>
+      <div>${timerCard(timers) || queue}${boostPanel(overviewBoard)}${goldPassPanel()}${timerCard(cooldowns(list), true)}</div>
       <div>${timers.length ? queue : ""}
         <section class="vp-panel">${heading("Level progress", `<small>${max} / ${sum(known)} at cap</small>`)}
           ${[...new Set(known.map((r) => r.group))].map((k) => {
@@ -469,7 +483,7 @@ const Planner = (() => {
           i,
           r,
           ...M.progress(rows, g),
-          cost: price(catalog[g.id]?.levels[g.target], r.category),
+          cost: price(catalog[g.id]?.levels[g.target], r.category, 0),
         };
       })
       .filter((g) => g.builder === builder);
@@ -696,6 +710,70 @@ const Planner = (() => {
       commit();
     };
     refresh();
+  }
+  function goldPassPanel() {
+    const entries = (active.goldPass || []).map((entry, i) => ({ ...entry, i }))
+      .sort((a, b) => a.start - b.start || a.pct - b.pct);
+    const pct = goldPassAt();
+    return `<section class="vp-panel vp-gold-pass">${heading("Gold Pass",
+      '<button type="button" class="vp-plus" data-gold-pass="-1">+ Unlock</button>')}
+      <div class="vp-line"><strong>${pct}% off new upgrades now</strong></div>
+      ${entries.map(entry => {
+        const clock = new Intl.DateTimeFormat(undefined, {
+          timeZone: entry.zone, hour: "numeric", minute: "2-digit",
+        }).format(entry.start * 1000);
+        const local = B.localTime(entry.start, entry.zone);
+        const timing = entry.repeat === "monthly"
+          ? `Day ${Number(local.slice(8, 10))} at ${clock} each month · ${entry.zone} · From ${shortDate(entry.start)}`
+          : `${shortDate(entry.start)} · Once`;
+        return `<div class="vp-line"><span><strong>${entry.pct}% unlock</strong><small>${esc(timing)}</small></span>
+          <button type="button" data-gold-pass="${entry.i}" aria-label="Edit ${entry.pct}% Gold Pass unlock">Edit</button></div>`;
+      }).join("")}
+      ${note(entries.length ? "Tiers reset each season. Upgrades keep the savings from their start."
+        : "Add unlock dates to forecast your tiers. The Reference setting applies until you add a schedule.")}</section>`;
+  }
+  function editGoldPass(i) {
+    const entries = [...(active.goldPass || [])], entry = entries[i];
+    const zone = entry?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const date = B.localTime(entry?.start ?? Math.floor(Date.now() / 1000), zone);
+    const box = dialog(entry ? "Edit Gold Pass unlock" : "Schedule Gold Pass unlock",
+      `<form class="vp-event-form vp-gold-pass-form">
+        <div class="vp-dates">
+          <label>Savings<select name="pct">${M.goldPassTiers.map(pct =>
+            `<option value="${pct}" ${entry?.pct === pct ? "selected" : ""}>${pct}%</option>`).join("")}</select></label>
+          <label>Repeat<select name="repeat"><option value="once">Once</option>
+            <option value="monthly" ${entry?.repeat === "monthly" ? "selected" : ""}>Monthly</option></select></label>
+        </div>
+        <label>First unlock<input type="datetime-local" name="start" required value="${date}"><small>${esc(zone)}</small></label>
+        <p class="vp-muted">Monthly unlocks repeat on the same day and time. Shorter months use their last day.
+          New seasons start at 08:00 UTC on the first.</p>
+        <p role="alert" class="vp-warning" hidden></p>
+        <div class="vp-buttons">${entry ? '<button type="button" class="vp-danger">Delete</button>' : ""}
+          <button class="vp-primary">Save unlock</button></div></form>`);
+    const form = $("form", box), fields = form.elements;
+    const commit = goldPass => {
+      box.close();
+      run(() => save({ ...active, goldPass }));
+    };
+    if (entry) $(".vp-danger", form).onclick = () => commit(entries.filter((_, index) => index !== i));
+    form.onsubmit = e => {
+      e.preventDefault();
+      const value = fields.namedItem("start").value;
+      entries[entry ? i : entries.length] = {
+        pct: Number(fields.namedItem("pct").value),
+        repeat: fields.namedItem("repeat").value,
+        start: entry && value === date ? entry.start : B.parseLocal(value, zone),
+        zone,
+      };
+      try {
+        commit(M.checkGoldPass(entries));
+      } catch (error) {
+        const message = $(".vp-warning", form);
+        message.textContent = error.message;
+        message.hidden = false;
+        if (!entry) entries.pop();
+      }
+    };
   }
   const eventsForBase = () => (active.events || []).map((e,i) => ({ ...e, i }))
     .filter(e => e.builder === builder).sort((a,b) => a.start - b.start);
@@ -949,14 +1027,14 @@ const Planner = (() => {
     const elapsed = board.end - board.now;
     return `<div class="vp-plan-title"><h1>My plan</h1>
       <div>${elapsed ? `Estimated finish <b>${shortDate(board.end)}</b> · ${compactTime(elapsed)}` : "All builders free"}</div></div>
-      ${composer()}${timeline()}${boostPanel(board)}
+      ${composer()}${timeline()}${boostPanel(board)}${goldPassPanel()}
       ${gearQueue()}
       ${others.length ? `<details class="vp-panel vp-all"><summary>Other upgrades (${others.length})</summary>
         ${others.map(g => goalRow(g,true)).join("")}</details>` : ""}
       ${list.length ? `<section class="vp-panel">${heading("Estimated totals")}
         ${[...totals].map(([k, n]) => `<div class="vp-line">${k.endsWith(" Ore") ? oreCost([[k,n]]) : `${esc(k)}<b>${fmt(n)}</b>`}</div>`).join("")}
         <div class="vp-line">Combined upgrade time<b>${fmtDuration(time)}</b></div>
-        ${note("New work only, with current discounts." + (unknown ? " Unscheduled items excluded." : ""))}</section>` : ""}
+        ${note("Gold Pass savings use each upgrade’s scheduled start." + (unknown ? " Unscheduled items excluded." : ""))}</section>` : ""}
       ${note("Forecast from now using the latest export. Builder numbers are planning slots. Assumes resources and other requirements are met at your current hall. Import again to confirm progress.")}`;
   }
   function history() {
@@ -1108,10 +1186,10 @@ const Planner = (() => {
     }
     if (act === "paste") return ingest(JSON.parse($("#vp-json").value.trim()));
     if (act === "backup") {
-      const { exports, plan, events = [], boosts = [] } = active;
+      const { exports, plan, events = [], boosts = [], goldPass = [] } = active;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts, goldPass })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -1352,6 +1430,8 @@ const Planner = (() => {
     if (e.target.closest("#vp-pick")) return chooseUpgrade();
     const boost = e.target.closest("[data-boost]");
     if (boost) return editBoost(+boost.dataset.boost);
+    const pass = e.target.closest("[data-gold-pass]");
+    if (pass) return editGoldPass(+pass.dataset.goldPass);
     const jump = e.target.closest("[data-show-event]");
     if (jump) {
       const scroll = $(".vp-scroll");

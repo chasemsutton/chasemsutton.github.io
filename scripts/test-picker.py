@@ -276,7 +276,24 @@ try:
             const end=(new Date('2026-12-24T10:45:00-08:00').getTime()-Date.now())/86400000*day;
             return Math.abs(el.offsetLeft+el.offsetWidth-end)<2;
         }''')
+        for pct, day in [(10, "03"), (15, "05"), (20, "08")]:
+            page.click('[data-gold-pass="-1"]')
+            page.select_option('.vp-gold-pass-form [name="pct"]', str(pct))
+            page.select_option('.vp-gold-pass-form [name="repeat"]', 'monthly')
+            page.fill('.vp-gold-pass-form [name="start"]', f'2026-12-{day}T07:00')
+            page.get_by_role("button", name="Save unlock").click()
+            expect(page.locator(".vp-gold-pass")).to_contain_text(f"{pct}% unlock")
+        expect(page.locator(".vp-gold-pass")).to_contain_text("20% off new upgrades now")
+        page.locator('.vp-block[data-drag="0"]').click()
+        expect(page.locator('#vp-inspect')).to_contain_text("Gold Pass 20%")
+        page.goto('http://127.0.0.1:8795/#/village')
+        expect(page.locator('[data-work-end][data-category="elixir"]')).to_have_attribute(
+            "data-timer-end", str(original_end + 1))  # The second export is one second newer.
+        page.reload()
+        expect(page.locator(".vp-gold-pass")).to_contain_text("Day 8 at 7:00 AM each month")
+        page.goto('http://127.0.0.1:8795/#/village/plan')
         page.click('[data-v="builder"]')
+        expect(page.locator(".vp-gold-pass")).to_contain_text("20% off new upgrades now")
         page.click('[data-boost="-1"]')
         page.select_option('.vp-boost-form [name="repeat"]', 'daily')
         expect(page.locator('.vp-boost-form [name="start"]')).to_have_value('2026-12-21T07:00')
@@ -288,6 +305,6 @@ try:
         expect(page.locator(".vp-boosts")).to_contain_text("Every 23 hours")
         assert not errors, errors
         browser.close()
-        print('Cards, ore icons and controls, timeline layout and zoom, and scheduled boosts passed')
+        print('Cards, timeline, scheduled boosts and Gold Pass passed')
 finally:
     server.shutdown()

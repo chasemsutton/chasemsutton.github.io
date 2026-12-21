@@ -4,7 +4,7 @@ The personal GitHub Pages site opens ClashPlan at `/clash/` or `/clash/#/village
 
 ## Browser storage
 
-The planner stores exports and plans by tag in IndexedDB. Select Import to download or restore a single-village backup. Backups contain game data and plans, so keep them private. Import merges timestamps and restores the backed-up plan. Newer timestamps win and a duplicate cannot replace an existing snapshot. Timers are estimates. Costs apply the reference page's Gold Pass and event settings. Eligibility checks hall caps only. Only owned items with a reference mapping count toward completion.
+The planner stores exports and plans by tag in IndexedDB. Select Import to download or restore a single-village backup. Backups contain game data and plans, so keep them private. Import merges timestamps and restores the backed-up plan. Newer timestamps win and a duplicate cannot replace an existing snapshot. Timers are estimates. Costs apply Gold Pass and event discounts. Eligibility checks hall caps only. Only owned items with a reference mapping count toward completion.
 
 The accountless planner works without a Worker. Signing out of cloud sync leaves local history on the device. Use Import → Remove from device on a shared browser. The main site and preview have separate browser storage and passkeys.
 
@@ -30,9 +30,11 @@ Use **+ Boost** on Overview or My plan to enter a Builder, Research, Pet or Cloc
 
 Scheduled boosts change running and queued upgrade estimates in the planner. The forecast treats the latest export's timers as work remaining at that timestamp and assumes each planned use happens as scheduled. Regular Clock Tower activations use its exported level and respect the known cooldown. Reimport after changes in the game. Boosts travel in backups and Sync. Discord reminders continue to use exported timers.
 
+Use **+ Unlock** in the Gold Pass panel to schedule 10%, 15% or 20% savings once or every month. Monthly unlocks use the chosen day and time in their saved time zone. Short months use the final day. Tiers reset at 08:00 UTC on the first, and the highest tier unlocked that season sets the cost and duration for each new upgrade at its scheduled start. Imported upgrades keep their exported timers. Gold Pass schedules travel in backups and Sync. Villages without a schedule use the Gold Pass setting from Reference for the current season.
+
 Equipment has a separate list. Consecutive levels of the same item share one card with summed ore costs. Hold the card for half a second to reorder it, or focus it and press an arrow key. Other upgrades includes instant and blocked entries. Removing a prerequisite asks before removing linked future levels. Invalid higher-level Builder Base camp goals are discarded when read.
 
-Queued work starts from the current time. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The estimate assumes current discounts, sufficient resources and prerequisites other than prior levels and the current hall cap. It does not start upgrades or schedule alerts for hypothetical work.
+Queued work starts from the current time. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The estimate assumes sufficient resources and prerequisites other than prior levels and the current hall cap. It does not start upgrades or schedule alerts for hypothetical work.
 
 ## Development
 

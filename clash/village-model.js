@@ -124,6 +124,20 @@ globalThis.VillageModel = (() => {
       return { type, start, repeat, count, ...(repeat === "daily" && { zone }) };
     });
   }
+  const goldPassLimit = 50;
+  const goldPassTiers = [10, 15, 20];
+  function checkGoldPass(entries = []) {
+    if (!Array.isArray(entries) || entries.length > goldPassLimit)
+      throw Error("Save up to 50 Gold Pass unlocks per village.");
+    return entries.map((entry) => {
+      const { pct, start, repeat, zone } = entry || {};
+      if (!goldPassTiers.includes(pct) || !integer(start, 1, 253402214399) ||
+          !["once", "monthly"].includes(repeat) || typeof zone !== "string" || zone.length > 80)
+        throw Error("Choose a Gold Pass tier, date, and time zone.");
+      new Intl.DateTimeFormat("en", { timeZone: zone });
+      return { pct, start, repeat, zone };
+    });
+  }
   const total = (rows) => rows.reduce((n, r) => n + r.count, 0);
   function cooldowns(fields, stamp) {
     return Object.entries(fields || {})
@@ -197,5 +211,6 @@ globalThis.VillageModel = (() => {
     };
   }
   return { check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
+    checkGoldPass, goldPassTiers,
     inventory, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();

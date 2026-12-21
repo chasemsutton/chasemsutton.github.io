@@ -125,6 +125,41 @@ globalThis.BuilderSchedule = (() => {
   const localTime = (time, zone) => new Date(wallClock(zone)(time) * 1000).toISOString().slice(0,16);
   const parseLocal = (value, zone) => wallToUnix(Date.parse(value + "Z") / 1000, wallClock(zone));
 
+  function goldPassSeason(time) {
+    // Clash seasons roll over at 08:00 UTC on the first of the month.
+    const date = new Date((time - 8 * 3600) * 1000);
+    date.setUTCDate(1);
+    return date.setUTCHours(8, 0, 0, 0) / 1000;
+  }
+  function goldPassDiscount(entries) {
+    const rules = entries.map(entry => {
+      if (entry.repeat === "once") return { ...entry, season: goldPassSeason(entry.start) };
+      const wall = wallClock(entry.zone), anchor = new Date(wall(entry.start) * 1000);
+      return { ...entry, wall, anchor };
+    });
+    const unlocksBySeason = new Map();
+    return time => {
+      const season = goldPassSeason(time);
+      if (!unlocksBySeason.has(season)) {
+        const monthStart = new Date(season * 1000);
+        const year = monthStart.getUTCFullYear(), month = monthStart.getUTCMonth();
+        const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+        const unlocks = rules.flatMap(rule => {
+          if (rule.repeat === "once") return rule.season === season ? [rule] : [];
+          const date = new Date(rule.anchor);
+          date.setUTCFullYear(year, month, Math.min(lastDay, date.getUTCDate()));
+          const wallTime = date.getTime() / 1000;
+          const unlock = wallTime === rule.anchor.getTime() / 1000
+            ? rule.start : wallToUnix(wallTime, rule.wall);
+          return unlock < rule.start ? [] : [{ pct: rule.pct, start: Math.max(season, unlock) }];
+        });
+        unlocksBySeason.set(season, unlocks);
+      }
+      return unlocksBySeason.get(season).reduce((pct, unlock) =>
+        time >= unlock.start ? Math.max(pct, unlock.pct) : pct, 0);
+    };
+  }
+
   function boostWindows(rows, goals, builder, now, boosts, stamp, towerReady) {
     const keys = builder ? ["tower", "towerPotion"] : ["builder", "research", "pet"];
     const tower = rows.find(r => r.id === 1000039)?.level || 0;
@@ -205,7 +240,9 @@ globalThis.BuilderSchedule = (() => {
     return work;
   }
 
-  function schedule(rows, goals, builder, now, { boosts = [], stamp = now, towerReady = 0 } = {}) {
+  function schedule(rows, goals, builder, now, {
+    boosts = [], stamp = now, towerReady = 0, costAt = g => g.cost,
+  } = {}) {
     const { uses, spans } = boostWindows(rows, goals, builder, now, boosts, stamp, towerReady);
     rows = rows.map(r => r.end ? {
       ...r, end: finish(stamp, r.end - stamp, spans(r)), workEnd: r.end,
@@ -240,25 +277,35 @@ globalThis.BuilderSchedule = (() => {
       const length = g.cost.seconds;
       if (!length) {
         g.start = g.end = ready;
+        g.cost = costAt(g, ready);
         g.worker = "Instant";
         return;
       }
       const choices = track(g.r) === "Builder" && workers[g.lane - 1] ? [workers[g.lane - 1]] : slots(g.r);
+      const windows = spans(g.r);
+      const quote = start => {
+        const cost = costAt(g, start);
+        return { cost, end: finish(start, cost.seconds, windows) };
+      };
       let best;
       for (const lane of choices) {
         let start = ready;
+        let estimate = quote(start);
         for (const job of lane.jobs) {
-          if (finish(start, length, spans(g.r)) <= job.start) break;
-          start = Math.max(start, job.end);
+          if (estimate.end <= job.start) break;
+          if (job.end <= start) continue;
+          start = job.end;
+          estimate = quote(start);
         }
-        if (!best || start < best.start) best = { lane, start };
+        if (!best || start < best.start) best = { lane, start, ...estimate };
       }
       if (!best) {
         g.blocked = "No builder available";
         return;
       }
       g.start = best.start;
-      g.end = finish(g.start, length, spans(g.r));
+      g.end = best.end;
+      g.cost = best.cost;
       g.worker = best.lane.name;
       best.lane.jobs.push(g);
       best.lane.jobs.sort((a,b) => a.start - b.start);
@@ -267,5 +314,6 @@ globalThis.BuilderSchedule = (() => {
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
     return { count, lanes, options, now, end, timers, uses, spans };
   }
-  return { schedule, chain, track, project, move, equipment, moveCard, conflicts, localTime, parseLocal, workBetween };
+  return { schedule, chain, track, project, move, equipment, moveCard, conflicts, localTime, parseLocal,
+    workBetween, goldPassSeason, goldPassDiscount };
 })();

@@ -298,8 +298,8 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-ores .vp-game-cost{white-space:nowrap;gap:3px}
 .vp-ores .vp-game-cost b{font-size:13px}
 .vp-ores .vp-game-cost .resource-icon{width:14px;height:16px}
-.vp-boosts .vp-line>span,.vp-gear>span{min-width:0;overflow-wrap:anywhere}
-.vp-boosts .vp-line>button{flex:none}
+.vp-boosts .vp-line>span,.vp-gold-pass .vp-line>span,.vp-gear>span{min-width:0;overflow-wrap:anywhere}
+.vp-boosts .vp-line>button,.vp-gold-pass .vp-line>button{flex:none}
 .vp-boost-form p{margin:0}
 .vp-track>div+div{position:relative;margin-inline:30px}
 .vp-axis span{position:absolute;top:50%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;line-height:1.2}

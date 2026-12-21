@@ -5,6 +5,7 @@ import "../../clash/schedule.js";
 import catalog from "../../clash/data/planner.json" with { type: "json" };
 
 const M = VillageModel, B = BuilderSchedule;
+const seconds = value => Date.parse(value) / 1000;
 const inventory = (v, builder) => M.inventory(v, catalog).filter((r) => r.builder === builder);
 const jobs = (rows, plan) => plan.map((g, i) => ({
   ...g, i, ...M.progress(rows, g), r: rows.find((r) => r.id === g.id),
@@ -56,6 +57,61 @@ test("daily boosts preserve local time across DST and tower potions share the to
   });
   assert.equal(rolling.uses.get(0), start + hour);
   assert.equal(rolling.spans(rows[1])[1].start, start + 24 * hour);
+});
+
+test("Gold Pass unlocks use the season boundary, calendar day and local time", () => {
+  const zone = "America/Los_Angeles";
+  const monthly = (pct, day) => ({
+    pct, start: seconds(`2026-01-${day}T07:00:00-08:00`), repeat: "monthly", zone,
+  });
+  const once = { pct: 20, start: seconds("2026-02-06T09:30:00-08:00"), repeat: "once", zone };
+  const at = B.goldPassDiscount(M.checkGoldPass([
+    monthly(10, "03"), monthly(15, "05"), monthly(20, "08"), once,
+  ]));
+  for (const [time, pct] of [
+    ["2026-01-03T06:59:59-08:00", 0],
+    ["2026-01-03T07:00:00-08:00", 10],
+    ["2026-01-05T07:00:00-08:00", 15],
+    ["2026-02-01T07:59:59Z", 20],
+    ["2026-02-01T08:00:00Z", 0],
+    ["2026-02-06T09:30:00-08:00", 20],
+    ["2026-03-06T09:30:00-08:00", 15],
+    ["2026-03-08T06:59:59-07:00", 15],
+    ["2026-03-08T07:00:00-07:00", 20],
+  ]) assert.equal(at(seconds(time)), pct, time);
+
+  const late = B.goldPassDiscount([monthly(15, "31")]);
+  assert.equal(late(seconds("2026-02-28T06:59:59-08:00")), 0);
+  assert.equal(late(seconds("2026-02-28T07:00:00-08:00")), 15);
+});
+
+test("each queued level uses its start tier and imported timers retain their remaining work", () => {
+  const now = seconds("2026-12-31T07:00:00Z"), hour = 3600;
+  const at = B.goldPassDiscount([
+    { pct: 20, start: seconds("2026-12-08T15:00:00Z"), repeat: "once" },
+    { pct: 10, start: seconds("2027-01-03T15:00:00Z"), repeat: "monthly", zone: "America/Los_Angeles" },
+  ]);
+  const building = { id: 1, level: 1, count: 1, cap: 4 };
+  const lab = { id: 2, category: "elixir", level: 1, count: 1, cap: 2, end: now + 30 * hour };
+  const goals = [2, 3, 4].map(target => ({
+    id: 1, target, status: "Planned", r: building, cost: { seconds: 48 * hour },
+  }));
+  const costAt = (_, start) => ({
+    seconds: 48 * hour * (1 - at(start) / 100),
+    costs: [["Gold", 100 - at(start)]],
+  });
+  const board = B.schedule([building, lab], goals, false, now, { costAt });
+  assert.equal(board.timers[0].end, lab.end);
+  assert.equal(goals[0].end, now + 48 * hour * 0.8);
+  assert(goals[0].end > seconds("2027-01-01T08:00:00Z"));
+  assert.equal(goals[1].start, goals[0].end);
+  assert.equal(goals[2].start, goals[1].end);
+  assert.deepEqual(goals.map(g => g.cost.costs[0][1]), [80, 100, 90]);
+  assert.equal(goals[2].end - goals[2].start, 48 * hour * 0.9);
+
+  const nextStamp = now + 26 * hour;
+  const refreshed = B.schedule([lab], [], false, nextStamp, { stamp: nextStamp, costAt });
+  assert.equal(refreshed.timers[0].end, lab.end);
 });
 
 test("dragging changes priority and assignment while preserving the other base and linked levels", () => {

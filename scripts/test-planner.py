@@ -187,10 +187,17 @@ try:
             assert page.locator(".vp-label").first.bounding_box()["width"] <= (70 if w<=800 else 88)
             if os.getenv("PLANNER_SCREENSHOTS"):snap("events-"+str(w))
         page.set_viewport_size({"width":390,"height":844})
+        page.click('[data-gold-pass="-1"]')
+        page.select_option('.vp-gold-pass-form [name="pct"]', '15')
+        page.select_option('.vp-gold-pass-form [name="repeat"]', 'monthly')
+        page.fill('.vp-gold-pass-form [name="start"]', '2099-01-05T07:00')
+        page.get_by_role("button", name="Save unlock").click()
+        expect(page.locator(".vp-gold-pass")).to_contain_text("15% unlock")
         tab("import")
         with page.expect_download() as download:click("backup")
         saved=json.loads(Path(download.value.path()).read_text())
         assert saved["events"][0]["name"]=="War"
+        assert saved["goldPass"][0]["pct"]==15 and saved["goldPass"][0]["repeat"]=="monthly"
         assert saved["plan"][-1]["lane"]==5 and saved["plan"][-1]["source"]==1
         tab("cloud")
         click("cloud-register")
@@ -207,9 +214,15 @@ try:
         assert post("/v1/exports",sample,key).ok
         click("cloud-push")
         expect(page.locator("#vtoast")).to_contain_text("Cloud changed")
+        tab("plan")
+        page.get_by_role("button", name="Edit 15% Gold Pass unlock").click()
+        page.click(".vp-gold-pass-form .vp-danger")
+        expect(page.locator(".vp-gold-pass")).not_to_contain_text("15% unlock")
+        tab("cloud")
         click("cloud-pull")
         expect(page.locator("#vtoast")).to_contain_text("Cloud copy loaded")
         tab("plan")
+        expect(page.locator(".vp-gold-pass")).to_contain_text("15% unlock")
         expect(page.locator(".vp-conflict")).to_have_count(1)
         expect(track(4).locator('[data-drag="2"]')).to_have_count(1)
         job(0).click()

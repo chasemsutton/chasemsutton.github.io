@@ -111,7 +111,7 @@ test("sync keeps lane selections and prerequisites and rejects invalid builder s
   assert.deepEqual((await post("pull", {tag: raw.tag})).plan, plan);
   await post("sync", {...body, rev:result.rev, plan:[{...plan[0],lane:7}]}, "a", 400);
 });
-test("events and boosts survive uploads and older clients, and invalid entries cannot replace them", async () => {
+test("plan settings survive uploads and older clients, and invalid entries cannot replace them", async () => {
   const { post, session } = setup();
   await session("a");
   const raw = village(), tag = raw.tag;
@@ -122,19 +122,23 @@ test("events and boosts survive uploads and older clients, and invalid entries c
   assert.deepEqual(before.boosts, []);
   const events = [{name:"War", start:1700000000, end:1700086400, ids:[28000000,73000003], builder:false}];
   const boosts = [{type:"tower", start:1700000000, count:1, repeat:"daily", zone:"America/Los_Angeles"}];
+  const goldPass = [{pct:10, start:1700000000, repeat:"monthly", zone:"America/Los_Angeles"}];
   const body = {tag, exports:[raw], plan:[], rev:before.rev};
-  const {rev} = await post("sync", {...body, events, boosts});
+  const {rev} = await post("sync", {...body, events, boosts, goldPass});
   await post("sync", {...body, rev, events:[{...events[0],end:1}]}, "a", 400);
   await post("sync", {...body, rev, boosts:[{...boosts[0],count:2}]}, "a", 400);
+  await post("sync", {...body, rev, goldPass:[{...goldPass[0],pct:30}]}, "a", 400);
   await post("sync", {...body, rev});
   await post("v1/exports",raw,key);
   const after = await post("pull", {tag});
   assert.deepEqual(after.events, events);
   assert.deepEqual(after.boosts, boosts);
-  await post("sync", {...body, rev:after.rev, events:[], boosts:[]});
+  assert.deepEqual(after.goldPass, goldPass);
+  await post("sync", {...body, rev:after.rev, events:[], boosts:[], goldPass:[]});
   const cleared = await post("pull", {tag});
   assert.deepEqual(cleared.events, []);
   assert.deepEqual(cleared.boosts, []);
+  assert.deepEqual(cleared.goldPass, []);
 });
 test("account isolation, scope and quota", async () => {
   const { post, session } = setup();
