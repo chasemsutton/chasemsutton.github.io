@@ -36,9 +36,15 @@ try:
         raw["buildings"] = [{"data": 1000001, "lvl": 17},
                             {"data": 1000015, "lvl": 1, "cnt": 5},
                             {"data": 1000008, "lvl": 21},
-                            {"data": 1000008, "lvl": 19, "cnt": 2}]
+                            {"data": 1000008, "lvl": 19, "cnt": 2},
+                            {"data": 1000020, "lvl": 8},
+                            {"data": 1000026, "lvl": 13},
+                            {"data": 1000029, "lvl": 8},
+                            {"data": 1000059, "lvl": 6}]
+        raw['heroes'].append({'data':28000000,'lvl':100})
         raw["equipment"] = [{"data": int(k), "lvl": 11} for k, u in CATALOG.items()
                             if u.get("category") == "equip"]
+        next(x for x in raw['equipment'] if x['data'] == 90000063)['lvl'] = 27
         page.goto("http://127.0.0.1:8795/#/village/import")
         page.fill("#vp-json", json.dumps(raw))
         page.click('[data-v="paste"]')
@@ -51,6 +57,31 @@ try:
         expect(cannon.locator('.resource-icon')).to_have_attribute("alt", "Gold")
         queen = page.locator('[data-owned="28000001-69"]')
         expect(queen.locator('.vp-level-blue')).to_have_count(1)
+        capped = page.locator('[data-owned="1000008-21"]')
+        expect(capped.locator('.vp-level')).to_have_count(1)
+        expect(capped.locator('.vp-level-gold')).to_have_text('21')
+        hall_cap = page.locator('[data-owned="28000000-100"]')
+        expect(hall_cap.locator('.vp-level')).to_have_count(1)
+        expect(hall_cap.locator('.vp-level-blue')).to_have_text('100')
+        expect(cannon.locator('.vp-copy-count')).to_have_text('×2')
+        expect(cannon.locator(':scope > small', has_text='Lv 19')).to_have_count(0)
+        # Capped cards reserve the same cost space as upgradeable neighbors.
+        page.select_option('#vp-group', CATALOG['1000020']['group'])
+        page.select_option('[data-card-columns="upgrade"]', '2')
+        assert page.locator('#vp-items .vp-card-grid').first.evaluate('''el=>{
+            const cards=[...el.children];
+            return cards.every((card,i)=>i%2 || !cards[i+1] ||
+              Math.abs(card.querySelector('.vp-art').getBoundingClientRect().top-cards[i+1].querySelector('.vp-art').getBoundingClientRect().top)<1);
+        }''')
+        page.screenshot(path=str(ROOT.parent / 'aligned-upgrades.png'), full_page=True)
+        for columns in ['1','2','3','4','5','6']:
+            page.select_option('[data-card-columns="upgrade"]', columns)
+            assert page.locator('#vp-items .vp-card-grid').first.evaluate('el=>getComputedStyle(el).gridTemplateColumns.split(" ").length') == int(columns)
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.select_option('[data-card-columns="upgrade"]', '2')
+        page.reload()
+        expect(page.locator('[data-card-columns="upgrade"]')).to_have_value('2')
+        page.select_option('#vp-group', '')
         page.fill("#vp-search", "cannons")
         expect(cannon).to_be_visible()
         page.fill("#vp-search", "")
@@ -65,6 +96,14 @@ try:
         page.screenshot(path=str(ROOT.parent / "upgrade-cards.png"))
         page.goto("http://127.0.0.1:8795/#/village/plan")
         page.click('#vp-pick')
+        page.select_option('[data-card-columns="picker"]', '3')
+        assert page.locator('.vp-options .vp-card-grid').first.evaluate('el=>getComputedStyle(el).gridTemplateColumns.split(" ").length') == 3
+        page.fill('#vp-find', 'cannon')
+        cap_pick = page.locator('[data-option="1000008-21"]')
+        expect(cap_pick.locator('.vp-level')).to_have_count(1)
+        expect(cap_pick.locator('.vp-level-gold')).to_have_text('21')
+        expect(page.locator('[data-option="1000008-19"] .vp-copy-count')).to_have_text('×2')
+        page.fill('#vp-find', '')
         page.click('[data-group-filter="Hero Equipment"]')
         expect(page.locator('.vp-options .vp-card-section')).to_have_count(6)
         expect(page.locator('.vp-options h3')).to_contain_text(['Barbarian King', 'Archer Queen', 'Minion Prince', 'Grand Warden', 'Royal Champion', 'Dragon Duke'])
@@ -96,7 +135,27 @@ try:
         rail.evaluate("el=>el.scrollLeft=0")
         page.screenshot(path=str(ROOT.parent / "hero-picker.png"))
         page.fill('#vp-find', 'axe')
-        page.click('[data-option="90000063-11"]')
+        page.click('[data-option="90000063-27"]')
+        page.select_option('#vp-through', '29')
+        page.click('[data-v="queue"]')
+        gear = page.locator('.vp-job').filter(has_text='Blizzard Axe')
+        expect(gear).to_contain_text('27 → 29')
+        prior_cost = gear.locator('.vp-ores').inner_text()
+        page.click('[data-v="gear-plus"]')
+        expect(gear).to_contain_text('27 → 30')
+        expect(gear.locator('[data-v="gear-plus"]')).to_be_disabled()
+        for total in ['11,400', '760', '135']:
+            expect(gear).to_contain_text(total)
+        page.click('[data-v="gear-minus"]')
+        expect(gear).to_contain_text('27 → 29')
+        expect(gear.locator('.vp-ores')).to_have_text(prior_cost)
+        expect(gear.locator('[data-v="gear-plus"]')).to_be_enabled()
+        page.reload()
+        expect(gear).to_contain_text('27 → 29')
+        page.click('[data-v="gear-minus"]')
+        expect(gear).to_contain_text('27 → 28')
+        page.click('[data-v="gear-minus"]')
+        expect(gear).to_have_count(0)
         # Both Cannon copies can be chained to 21, then remain visible as fully queued.
         for _ in range(2):
             page.click('#vp-pick')
@@ -124,6 +183,46 @@ try:
                 const now=Date.now()/1000;
                 return Math.abs(parseFloat(e.style.left)-(+e.dataset.time-now)/86400*day)<.02;
             })''')
+        page.click('[data-zoom="day"]')
+        # Real two-finger touch gestures change scale continuously, keep their
+        # focal time fixed and never start a held upgrade drag or page zoom.
+        scroll = page.locator('.vp-scroll')
+        scroll.scroll_into_view_if_needed()
+        scroll.evaluate('el=>el.scrollLeft=400')
+        bounds = scroll.bounding_box()
+        midpoint = bounds['x'] + bounds['width'] - 120
+        y = bounds['y'] + 90
+        cdp = context.new_cdp_session(page)
+        def touch(kind, gap):
+            points = [{'id':1, 'x':midpoint-gap/2, 'y':y}, {'id':2, 'x':midpoint+gap/2, 'y':y}] if gap else []
+            cdp.send('Input.dispatchTouchEvent', {'type':kind, 'touchPoints':points})
+        def position():
+            return scroll.evaluate('''(el,mid)=>{
+                const day=parseFloat(getComputedStyle(el.firstElementChild).getPropertyValue('--day'));
+                const x=mid-el.getBoundingClientRect().left-el.querySelector('.vp-label').offsetWidth-30;
+                return [day,(el.scrollLeft+x)/day];
+            }''', midpoint)
+        before = position()
+        touch('touchStart', 70)
+        for gap in [85, 105, 125, 140]:
+            touch('touchMove', gap)
+        touch('touchEnd', 0)
+        after = position()
+        assert abs(after[0]/before[0]-2)<.03, (before,after)
+        assert abs(after[1]-before[1])*after[0]<2, (before,after)
+        touch('touchStart', 140)
+        for gap in [120, 100, 85, 70]:
+            touch('touchMove', gap)
+        touch('touchEnd', 0)
+        restored = position()
+        assert abs(restored[0]-before[0])<1, (before,restored)
+        assert abs(restored[1]-before[1])*restored[0]<2, (before,restored)
+        expect(page.locator('.vp-lifted,.vp-drag-chip')).to_have_count(0)
+        assert page.evaluate('visualViewport.scale') == 1
+        assert '12:00 AM' not in page.locator('.vp-axis').inner_text()
+        assert page.locator('.vp-axis [data-time]:not(:first-child) small').first.inner_text() in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
+        page.click('[data-chart-scale="1.25"]')
+        assert abs(position()[0]/before[0]-1.25)<.03
         page.click('[data-zoom="day"]')
         assert page.locator('.vp-block').first.evaluate("el=>el.querySelector('.vp-bar-content').scrollWidth<=el.clientWidth")
         block = page.locator('.vp-block[data-drag="0"]')

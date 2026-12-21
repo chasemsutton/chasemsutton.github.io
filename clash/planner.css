@@ -136,13 +136,13 @@
 .vp-zoom{margin-left:auto;display:flex;background:#15171c;border-radius:10px;padding:3px}
 .vp-zoom button{padding:5px 13px;background:none;border:0;font-size:13px;color:var(--quiet);border-radius:8px}
 .vp-zoom button[aria-pressed=true]{background:#383c46;color:white}
-.vp-scroll{overflow-x:auto;scrollbar-color:#575c67 #191c21;--rail:88px}
+.vp-scroll{overflow-x:auto;scrollbar-color:#575c67 #191c21;--rail:88px;touch-action:pan-x pan-y}
 .vp-scroll>div{width:calc(var(--rail) + 60px + var(--chart));overflow:clip}
 .vp-track{display:grid;grid-template-columns:var(--rail) 1fr;border-top:1px solid #343843;background:#1d2026}
 .vp-track:nth-child(odd){background:#20232a}
 .vp-label{position:sticky;left:0;z-index:2;background:#252931;border-right:1px solid #414650;padding:5px 3px;display:grid;align-content:center;text-align:center;font-size:13px;line-height:1.25}
 .vp-label small{font-size:12px;margin-top:3px;font-variant-numeric:tabular-nums}
-.vp-axis .vp-label{padding-block:10px}
+.vp-axis .vp-label{padding-block:10px;min-height:64px}
 .vp-axis,.vp-axis .vp-label{background:#191b20;font-size:12px;color:var(--quiet);font-weight:600}
 .vp-gantt{position:relative;min-height:61px;background:linear-gradient(90deg,#373b44 1px,transparent 1px) 0 0/var(--tick) 100%}
 .vp-idle{color:#95c9b8;font-size:13px;position:absolute;top:50%;left:14px;transform:translateY(-50%)}
@@ -343,7 +343,8 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-options .vp-hero-rail{grid-auto-columns:115px}
 .vp-options button.vp-pick-card{display:flex;flex-direction:column;align-items:stretch;justify-content:start;gap:7px;padding:5px;text-align:center;background:#191c22;border:1px solid #444b57;min-width:0}
 .vp-options button.vp-pick-card:hover,.vp-options button.vp-pick-card[aria-pressed=true]{border-color:var(--gold);background:#423822}
-.vp-options button.vp-pick-card:disabled{opacity:.68;filter:saturate(.65);border-color:#444b57;background:#191c22}
+.vp-options button.vp-pick-card:disabled{border-color:#444b57;background:#191c22}
+.vp-options button.vp-pick-card:disabled .vp-pick-name{opacity:.65}
 .vp-pick-name{font-size:13px;font-weight:700;overflow-wrap:anywhere}
 .vp-pick-name small{font-size:11px;font-weight:400;margin-top:3px}
 .vp-dialog>.vp-level-legend{padding:0 0 10px}
@@ -356,13 +357,13 @@ body:has(.vp-dialog[open]){overflow:hidden}
 #vp-items{padding:0 var(--space) 8px}
 .vp-upgrade-card{display:flex;flex-direction:column;align-items:stretch;gap:5px;background:#191c22;border:1px solid #454d59;border-radius:12px;padding:7px;min-width:0;text-align:center}
 .vp-upgrade-card>strong{font-size:14px;line-height:1.2;overflow-wrap:anywhere}
-.vp-hero-rail .vp-upgrade-card>strong{min-height:2.4em}
+.vp-upgrade-card>strong{min-height:2.4em}
 .vp-upgrade-card>strong a{color:var(--text)}
 .vp-upgrade-card>small{font-size:12px}
 .vp-upgrade-card .vp-plus{margin-top:auto;background:#323d2a;border-color:#647949}
 .vp-card-state{margin-top:auto;padding:9px 0}
-.vp-game-costs{display:flex;flex-direction:column;align-items:flex-end;gap:4px;padding:3px 0 5px;min-width:0}
-.vp-hero-rail .vp-game-costs{min-height:85px}
+.vp-game-costs{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;padding:3px 0 5px;min-width:0;height:34px;flex:none}
+.vp-hero-rail .vp-game-costs{height:85px}
 .vp-game-cost{display:flex;align-items:center;justify-content:flex-end;gap:4px;max-width:100%;white-space:nowrap}
 .vp-game-cost b{font:1000 clamp(13px,3.8vw,20px)/1.25 "Arial Black","Segoe UI",sans-serif;color:#fff;letter-spacing:.2px;-webkit-text-stroke:.4px #fff;paint-order:stroke fill;text-shadow:1.5px 1.5px 0 #111,-1.5px -1.5px 0 #111,1.5px -1.5px 0 #111,-1.5px 1.5px 0 #111,0 3px 1px #000}
 .vp-game-cost .resource-icon{width:21px;height:23px;flex:none}
@@ -393,3 +394,23 @@ body:has(.vp-dialog[open]){overflow:hidden}
   .vp-hero-rail{grid-auto-columns:125px}
   .vp-options .vp-hero-rail{grid-auto-columns:108px}
 }
+
+/* Explicit column choices only affect ordinary grids, never hero equipment rails. */
+.vp [data-columns] .vp-card-grid{grid-template-columns:repeat(var(--vp-columns),minmax(0,1fr))}
+.vp-card-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:10px var(--space)}
+.vp-card-tools .vp-level-legend{padding:0;flex:1}
+.vp-column-control{display:flex;align-items:center;gap:6px;flex:none;font-size:12px;color:var(--quiet)}
+.vp-column-control select{width:auto;padding:5px 7px;font-size:14px}
+.vp-dialog>.vp-card-tools{flex:none;padding:0 0 10px}
+.vp-copy-count{position:absolute;top:4px;right:5px;z-index:1;color:white;font-size:clamp(8px,10cqi,11px);font-weight:700;line-height:1.2;text-shadow:0 1px 2px #000,0 0 2px #000;white-space:nowrap}
+.vp-options .vp-pick-state{font-size:11px;color:var(--quiet);margin-top:auto}
+.vp-pick-card,.vp-upgrade-card{container-type:inline-size}
+.vp-pick-card .vp-levels,.vp-upgrade-card .vp-levels{left:clamp(1px,4cqi,5px);right:clamp(1px,4cqi,5px);gap:2px}
+.vp-pick-card .vp-level,.vp-upgrade-card .vp-level{min-width:clamp(9px,18cqi,25px);height:clamp(11px,20cqi,27px);font-size:clamp(6px,14cqi,19px);border-width:clamp(1px,1.5cqi,2px);padding:0 1px}
+.vp-upgrade-card .vp-game-cost b{font-size:clamp(8px,10cqi,20px)}
+.vp-upgrade-card .vp-game-cost .resource-icon{width:clamp(10px,14cqi,21px);height:clamp(12px,16cqi,23px)}
+.vp-upgrade-card .vp-game-cost{gap:2px}
+.vp-equipment-controls{display:flex;gap:5px;flex:none;margin-left:auto}
+.vp-equipment-controls button{min-width:32px;min-height:36px;padding:4px 8px}
+.vp-job{flex-wrap:wrap}
+.vp-job .vp-gear{min-width:0;flex:1 1 180px}

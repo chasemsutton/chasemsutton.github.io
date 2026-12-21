@@ -3,7 +3,7 @@ const Planner = (() => {
   const M = VillageModel,
     B = BuilderSchedule,
     previewSite = location.hostname === "chasemsutton.github.io";
-  let board, zoom = "fit", choice = "";
+  let board, zoom = "fit", zoomDay, choice = "";
   let db,
     catalog,
     active,
@@ -229,18 +229,33 @@ const Planner = (() => {
   }
   const levelSquare = (level, cls = "", label = "Current level") =>
     `<span class="vp-level ${cls}" title="${esc(label)}" aria-label="${esc(label)} ${level}">${level}</span>`;
-  function artwork(r, level = r.level, cap = true) {
+  function artwork(r, level = r.level, cap = true, count = 0) {
     const rarity = r.rarity ? ` vp-rarity-${r.rarity.toLowerCase()}` : "";
     const image = catalog[r.id]?.images?.[level] || r.image;
+    const capped = cap && r.cap && level >= r.cap;
+    const maxColor = r.cap === r.gameCap ? "vp-level-gold" : "vp-level-blue";
     return `<span class="vp-art${rarity}" ${r.rarity ? `title="${esc(r.rarity)} equipment"` : ""}>
-      ${image ? img(image, "", "vp-art-image") : `<b>${esc(r.name[0])}</b>`}<span class="vp-levels">${levelSquare(level)}${cap && r.cap ? levelSquare(r.cap,
-        r.cap === r.gameCap ? "vp-level-gold" : "vp-level-blue",
+      ${image ? img(image, "", "vp-art-image") : `<b>${esc(r.name[0])}</b>`}${count > 1 ? `<span class="vp-copy-count" aria-label="${count} copies">×${count}</span>` : ""}<span class="vp-levels">${levelSquare(level, capped ? maxColor : "")}${cap && r.cap && !capped ? levelSquare(r.cap,
+        maxColor,
         r.cap === r.gameCap ? "Maximum level in game" : `Maximum at your ${r.builder ? "Builder Hall" : "Town Hall"}`) : ""}</span></span>`;
+  }
+  function columnControl(view) {
+    const selected = Number(localStorage.getItem("cr." + view + "Columns")) || 0;
+    return `<label class="vp-column-control">Columns <select data-card-columns="${view}" aria-label="${view === "picker" ? "Upgrade picker" : "Upgrades"} columns">${[0,1,2,3,4,5,6].map(n => `<option value="${n}" ${n === selected ? "selected" : ""}>${n || "Auto"}</option>`).join("")}</select></label>`;
+  }
+  function applyColumns(el, view) {
+    const count = Number(localStorage.getItem("cr." + view + "Columns"));
+    if (count >= 1 && count <= 6) {
+      el.dataset.columns = count;
+      el.style.setProperty("--vp-columns", count);
+    } else {
+      delete el.dataset.columns;
+      el.style.removeProperty("--vp-columns");
+    }
   }
   const levelLegend = () => `<div class="vp-level-legend">${levelSquare("#")} Current ${levelSquare("#", "vp-level-blue")} Hall max ${levelSquare("#", "vp-level-gold")} Game max</div>`;
   function gameCost(cost) {
-    if (!cost) return "";
-    return `<span class="vp-game-costs">${cost.costs.map(([resource, amount]) => {
+    return `<span class="vp-game-costs">${(cost?.costs || []).map(([resource, amount]) => {
       const keys = resource.split(" or ");
       return `<span class="vp-game-cost" aria-label="${esc(fmt(amount) + " " + resource)}" title="${esc(resource)}"><b>${fmt(amount).replaceAll(",", " ")}</b>${keys.map(k => {
         const key = k.replace(/^Builder /, "");
@@ -285,8 +300,8 @@ const Planner = (() => {
   function upgradeCard(r, placement = "") {
     const g = M.candidate(rows, active.plan, r), cost = !r.end && price(r.next, r.category);
     const state = r.end ? "Upgrading" : r.cap && r.level >= r.cap ? "At cap" : r.next ? "Queued" : catalog[r.id]?.note || (catalog[r.id]?.helper ? "Helper" : "No level data");
-    return `<article class="vp-upgrade-card" data-owned="${r.id}-${r.level}" ${placement}>${gameCost(cost)}${artwork(r)}
-      <strong>${name(r)}</strong><small>Lv ${r.level}${r.count > 1 ? " × " + r.count : ""}</small>
+    return `<article class="vp-upgrade-card" data-owned="${r.id}-${r.level}" ${placement}>${gameCost(cost)}${artwork(r, r.level, true, r.count)}
+      <strong>${name(r)}</strong>
       ${cost ? `<small>${cost.seconds === null ? "Time unknown" : cost.seconds ? fmtDuration(cost.seconds) : "Instant"} → ${r.level + 1}</small>` : ""}
       ${g ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : `<small class="vp-card-state">${esc(state)}</small>`}</article>`;
   }
@@ -418,7 +433,7 @@ const Planner = (() => {
         ],
         filter,
       )}</select></div>
-      <section class="vp-panel">${levelLegend()}<div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan">My plan</a>. Active discounts apply.')}</section>`;
+      <section class="vp-panel"><div class="vp-card-tools">${levelLegend()}${columnControl("upgrade")}</div><div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan">My plan</a>. Active discounts apply.')}</section>`;
   }
   function refreshList() {
     const list = visible().filter(
@@ -431,6 +446,7 @@ const Planner = (() => {
           (filter === "max" && r.cap && r.level >= r.cap)),
     );
     $("#vp-items").innerHTML = cardGroups(list, upgradeCard, r => r.group, !search.trim()) || note("No matching upgrades.");
+    applyColumns($("#vp-items"), "upgrade");
   }
   function goals(plan = active.plan) {
     return plan
@@ -450,6 +466,7 @@ const Planner = (() => {
   }
   const shortDate = (time) => finishDate.format(time * 1000);
   const railDate = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"});
+  const railWeekday = new Intl.DateTimeFormat(undefined, {weekday: "short"});
   const railTime = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"});
   const compactTime = (seconds) => fmtDuration(seconds).split(" ").slice(0, 2).join(" ");
   const laneOptions = (value) => '<option value="0">Auto</option>' +
@@ -470,11 +487,16 @@ const Planner = (() => {
     return `<section class="vp-panel">${heading("Equipment", counter(cards))}
       ${cards.map((c,i) => {
         const label = `${c.r.name} · Lv ${c.from} → ${c.to}`;
+        const later = active.plan.some(g => g.id === c.r.id && g.builder === c.r.builder && g.target > c.to);
+        const extend = !later && c.to < c.r.cap && catalog[c.r.id]?.levels[c.to+1];
         return `<div class="vp-row vp-job" data-card="${i}">
           <button class="vp-gear" data-drag="${c.indices[0]}" aria-label="${esc(label)}" title="Hold to move or use the up and down keys">
             ${icon(c.r)}<span><strong>${esc(c.r.name)}</strong> <span class="vp-range">Lv ${c.from} → ${c.to}</span>
             <span class="vp-ores">${[...c.costs].map(([k,n]) => `<span class="ore-${searchKey(k)}">${fmt(n)} ${esc(k)}</span>`).join("")}</span></span>
-          </button>${button("remove", '<span aria-label="Remove equipment">×</span>', c.indices[0])}</div>`;
+          </button><div class="vp-equipment-controls">
+          <button data-v="gear-minus" data-i="${i}" aria-label="Subtract one ${esc(c.r.name)} level" title="${later ? "Adjust the later levels of this equipment first" : "Subtract one level"}" ${later ? "disabled" : ""}>−</button>
+          <button data-v="gear-plus" data-i="${i}" aria-label="Add one ${esc(c.r.name)} level" title="${later ? "Later levels are already queued" : c.to >= c.r.cap ? "At hall maximum" : "Add one level"}" ${extend ? "" : "disabled"}>+</button>
+          ${button("remove", '<span aria-label="Remove equipment">×</span>', c.indices[0])}</div></div>`;
       }).join("")}
       ${cards.length > 1 ? note("Hold for 0.5 s to reorder equipment, or use ↑ and ↓ when focused.") : ""}</section>`;
   }
@@ -485,7 +507,7 @@ const Planner = (() => {
   }
   const optionKey = (p) => p.r.id + "-" + p.level;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
-  const pickLabel = p => `${artwork(p.r)}<span class="vp-pick-name">${esc(p.r.name)}<small>Lv ${p.r.level}${p.count > 1 ? " × " + p.count : ""}${p.unavailable ? " · " + esc(p.unavailable) : p.after ? " · queued to " + p.level : p.ready ? " · after timer" : ""}</small></span>`;
+  const pickLabel = p => `${artwork(p.r, p.r.level, true, p.count)}<span class="vp-pick-name">${esc(p.r.name)}</span>${p.unavailable ? `<span class="vp-pick-state">${esc(p.unavailable)}</span>` : p.after || p.ready ? `<span class="vp-pick-state">${p.after ? "Queued to " + p.level : "After timer"}</span>` : ""}`;
   function composer() {
     const choices = new Map();
     for (const p of board.options) {
@@ -537,9 +559,10 @@ const Planner = (() => {
     const groups = ["All", ...new Set(board.displayChoices.map(p => p.group))];
     const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
       <div class="vp-groups">${groups.map(k => `<button data-group-filter="${esc(k)}">${esc(k)}</button>`).join("")}</div>
-      ${levelLegend()}<div class="vp-options"></div>`);
+      <div class="vp-card-tools">${levelLegend()}${columnControl("picker")}</div><div class="vp-options"></div>`);
     const field = $("#vp-find",box), results = $(".vp-options",box);
     let current = "All";
+    applyColumns(results, "picker");
     function filterOptions() {
       const tokens = searchTokens(field.value);
       let matches = board.displayChoices.filter(p => current === "All" || p.group === current);
@@ -654,8 +677,8 @@ const Planner = (() => {
     return `<section class="vp-panel vp-chart">
       <div class="vp-title"><h2>Builder timeline</h2>
         <button class="vp-plus" data-event="-1">+ Event</button>
-        <div class="vp-zoom">${[["fit","Fit"],["week","Week"],["day","Day"]].map(([v,t]) =>
-          `<button data-zoom="${v}" aria-pressed="${v === zoom}">${t}</button>`).join("")}</div>
+        <div class="vp-zoom"><button data-chart-scale="0.8" aria-label="Zoom out">−</button>${[["fit","Fit"],["week","Week"],["day","Day"]].map(([v,t]) =>
+          `<button data-zoom="${v}" aria-pressed="${v === zoom}">${t}</button>`).join("")}<button data-chart-scale="1.25" aria-label="Zoom in">+</button></div>
       </div>
       <div class="vp-scroll" tabindex="0" aria-label="Upgrade schedule"><div>
         ${names ? `<div class="vp-track vp-names"><div class="vp-label">Events</div><div>${names}</div></div>` : ""}
@@ -664,19 +687,22 @@ const Planner = (() => {
       </div></div>
       <div id="vp-inspect" aria-live="polite"><span class="vp-key">In progress</span><span class="vp-key">Planned</span>
         ${conflicts ? `<span class="vp-warning">⚠ ${conflicts} conflict${conflicts === 1 ? "" : "s"}</span>` : ""}
-        <small>Tap for details · Hold 0.5 s to move · Scroll sideways for later dates</small></div>
+        <small>Tap for details · Hold 0.5 s to move · Pinch to zoom · Scroll sideways for later dates</small></div>
       ${eventList()}
     </section>`;
   }
   // Share one time scale across ticks, jobs and shaded windows. Only render
   // nearby dates, extending the scroll area as the user approaches its end.
-  let chartObserver;
+  let chartObserver, chartEvents, scaleChart;
   function layoutChart(restore = 0) {
     chartObserver?.disconnect();
+    chartEvents?.abort();
+    scaleChart = null;
     const scroll = $(".vp-scroll");
     if (!scroll) return;
+    chartEvents = new AbortController();
     for (const source of document.querySelectorAll(".vp [data-drag]"))
-      source.addEventListener("touchmove", preventHeldScroll, { passive:false });
+      source.addEventListener("touchmove", preventHeldScroll, { passive:false, signal:chartEvents.signal });
     const canvas = scroll.firstElementChild, axis = $(".vp-axis>div+div",scroll);
     const labels = [...scroll.querySelectorAll(".vp-names button")];
     let width, day, step, px, extent, first, origin;
@@ -699,7 +725,10 @@ const Planner = (() => {
         const time = stamp(start+n), left = (time-board.now)/86400*day;
         return { time, left };
       }).filter(t => t.left >= 0);
-      const label = ({time,left}, now = false) => `<span style="left:${left}px" data-time="${time}" title="${shortDate(time)}">${now ? "Now" : step >= 86400 ? railDate.format(time*1000) : railTime.format(time*1000)}<small>${now || step >= 86400 ? railTime.format(time*1000) : railDate.format(time*1000)}</small></span>`;
+      const label = ({time,left}, now = false) => {
+        const date = new Date(time*1000), midnight = date.getHours() === 0 && date.getMinutes() === 0;
+        return `<span style="left:${left}px" data-time="${time}" title="${shortDate(time)}">${now ? `Now<small>${railTime.format(date)}</small>` : `<small>${railWeekday.format(date)}</small>${railDate.format(date)}${step < 86400 && !midnight ? `<small>${railTime.format(date)}</small>` : ""}`}</span>`;
+      };
       axis.innerHTML = (x < width && !ticks.some(t => t.left < 60) ? label({time:board.now,left:0},true) : "") + ticks.map(t => label(t)).join("");
       for (const grid of scroll.querySelectorAll(".vp-grid")) grid.innerHTML = ticks.map(t => `<span style="left:${t.left}px"></span>`).join("");
     }
@@ -711,8 +740,9 @@ const Planner = (() => {
       const fit = Math.max(board.end - board.now, 86400);
       const ticks = Math.max(1, Math.min(8, Math.floor(width / 80)));
       const desired = fit / ticks;
-      step = zoom === "fit" ? [3600,10800,21600,43200,86400,172800,604800,1209600,2592000].find(s => s >= desired) || Math.ceil(desired/2592000)*2592000 : zoom === "day" ? 86400 : 604800;
-      day = zoom === "fit" ? width * 86400 / fit : 155 * 86400 / step;
+      const tickSize = seconds => [3600,10800,21600,43200,86400,172800,604800,1209600,2592000].find(s => s >= seconds) || Math.ceil(seconds/2592000)*2592000;
+      step = zoom === "custom" ? tickSize(80*86400/zoomDay) : zoom === "fit" ? tickSize(desired) : zoom === "day" ? 86400 : 604800;
+      day = zoom === "custom" ? zoomDay : zoom === "fit" ? width * 86400 / fit : 155 * 86400 / step;
       px = day * step / 86400;
       const anchor = new Date(board.now*1000);
       if (step >= 86400) anchor.setHours(0,0,0,0);
@@ -738,6 +768,54 @@ const Planner = (() => {
       draw();
     }
     scroll.onscroll = draw;
+    // Keep the time under the fingers fixed while changing pixels per day.
+    // Reuse the canvas so a pinch never replaces the active touch targets.
+    scaleChart = (nextDay, clientX, focalTime) => {
+      if (!scroll.isConnected) return;
+      const x = Math.max(0, (clientX ?? scroll.getBoundingClientRect().left + scroll.clientWidth/2) - scroll.getBoundingClientRect().left - $(".vp-label",scroll).offsetWidth - 30);
+      const time = focalTime ?? (scroll.scrollLeft + x) / day;
+      zoomDay = Math.max(.05, Math.min(6000, nextDay));
+      restore = Math.max(0, time*zoomDay - x);
+      zoom = "custom";
+      width = undefined;
+      for (const button of document.querySelectorAll("[data-zoom]")) button.setAttribute("aria-pressed", "false");
+      resize();
+    };
+    let pinch, suppressTapUntil = 0;
+    const gap = touches => Math.hypot(touches[1].clientX-touches[0].clientX, touches[1].clientY-touches[0].clientY);
+    const middle = touches => (touches[0].clientX+touches[1].clientX)/2;
+    scroll.addEventListener("touchstart", e => {
+      if (e.touches.length < 2) return;
+      stopDrag();
+      pinch = { gap: Math.max(1,gap(e.touches)), day, x: middle(e.touches), left: scroll.scrollLeft };
+      if (e.cancelable) e.preventDefault();
+    }, {passive:false, signal:chartEvents.signal});
+    scroll.addEventListener("touchmove", e => {
+      if (!pinch) return;
+      if (e.cancelable) e.preventDefault();
+      if (e.touches.length !== 2) return;
+      const x = Math.max(0, pinch.x-scroll.getBoundingClientRect().left-$(".vp-label",scroll).offsetWidth-30);
+      const next = Math.max(.05, Math.min(6000,pinch.day*gap(e.touches)/pinch.gap));
+      // Use the original focal time, including any movement of the midpoint.
+      scaleChart(next, middle(e.touches), (pinch.left+x)/pinch.day);
+    }, {passive:false, signal:chartEvents.signal});
+    const endPinch = e => {
+      if (!pinch) return;
+      suppressTapUntil = performance.now()+400;
+      if (e.cancelable) e.preventDefault();
+      if (!e.touches.length) pinch = null;
+    };
+    scroll.addEventListener("touchend", endPinch, {passive:false, signal:chartEvents.signal});
+    scroll.addEventListener("touchcancel", endPinch, {passive:false, signal:chartEvents.signal});
+    scroll.addEventListener("click", e => {
+      if (performance.now() < suppressTapUntil) { e.preventDefault(); e.stopPropagation(); }
+    }, {capture:true, signal:chartEvents.signal});
+    scroll.addEventListener("wheel", e => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      stopDrag();
+      scaleChart(day*Math.exp(-e.deltaY*.01),e.clientX);
+    }, {passive:false, signal:chartEvents.signal});
     chartObserver = new ResizeObserver(resize);
     chartObserver.observe(scroll);
     resize();
@@ -948,7 +1026,17 @@ const Planner = (() => {
     }
     if (act.startsWith("cloud-")) return VillageCloud.action(act, { active, villages, save, toast });
     const plan = structuredClone(active.plan);
-    if (act === "add") {
+    if (act === "gear-plus" || act === "gear-minus") {
+      const card = board.cards[i];
+      if (!card || plan.some(g => g.id === card.r.id && g.builder === card.r.builder && g.target > card.to)) return;
+      const last = card.indices.at(-1);
+      if (act === "gear-minus") M.remove(plan, last);
+      else {
+        if (card.to >= card.r.cap || !catalog[card.r.id]?.levels[card.to+1]) return;
+        const steps = B.chain(rows, plan, {r:card.r, level:card.to, after:plan[last]}, card.to+1);
+        plan.splice(last+1, 0, ...steps);
+      }
+    } else if (act === "add") {
       const g = M.candidate(rows, plan, rows[i]);
       if (!g) return;
       plan.push(g);
@@ -1174,6 +1262,12 @@ const Planner = (() => {
       layoutChart();
       return;
     }
+    const scaleBy = e.target.closest("[data-chart-scale]");
+    if (scaleBy && scaleChart) {
+      const day = parseFloat(getComputedStyle($(".vp-scroll").firstElementChild).getPropertyValue("--day"));
+      scaleChart(day * +scaleBy.dataset.chartScale);
+      return;
+    }
     const block = e.target.closest("[data-block]");
     if (block) return inspect(block);
     const meter = e.target.closest(".vp-meter");
@@ -1198,6 +1292,11 @@ const Planner = (() => {
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
+    if (t.matches("[data-card-columns]")) {
+      const view = t.dataset.cardColumns;
+      localStorage.setItem("cr." + view + "Columns", t.value);
+      applyColumns(view === "picker" ? $(".vp-options",t.closest("dialog")) : $("#vp-items"), view);
+    }
     if (t.matches("[data-lane]")) run(() => handle("assign", +t.dataset.lane, +t.value));
     if (t.id === "vp-switch") {
       select(t.value, true);
