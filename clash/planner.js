@@ -425,10 +425,12 @@ const Planner = (() => {
     const duration = r.startedAt ? 0 : price(catalog[r.id]?.levels[r.level + 1], r.category, 0)?.seconds;
     const next = nextJob(r), ready = r.end <= now, i = overviewBoard.timers.indexOf(r);
     const waiting = ready && next && next.start > now;
+    // The price sits under the next upgrade, then moves onto Start once it can begin.
+    const startable = ready && next && !waiting, cost = next?.cost?.costs?.length ? gameCost(next.cost) : "";
     const plan = (label, cls) => `<button type="button" class="${cls}" data-plan-next="${i}" aria-label="Plan the next upgrade for ${esc(r.worker || "this builder")}">${label}</button>`;
     const foot = !ready ? `<div class="vp-job-foot" title="${dates(r.end)}">${esc(cardDate(r.end))}</div>`
       : waiting ? `<div class="vp-job-foot" title="Waiting for an earlier level">Next ${esc(cardDate(next.start))}</div>`
-      : next ? `<button type="button" class="vp-job-foot vp-job-go" data-v="start" data-i="${i}"><span>Start ${esc(next.r.name)}</span></button>`
+      : next ? `<button type="button" class="vp-job-foot vp-job-go" data-v="start" data-i="${i}" aria-label="Start ${esc([next.r.name, ...(next.cost?.costs || []).map(([k, n]) => `${fmt(n)} ${k}`)].join(", "))}"><span>Start${cost ? "" : ` ${esc(next.r.name)}`}</span>${cost}</button>`
       : plan("<span>Plan next upgrade</span>", "vp-job-foot vp-job-go");
     return `<article class="vp-timer vp-job-card" data-timer-end="${r.end}" data-duration="${Math.max(duration || 0, r.workEnd - start, 1)}"
         data-work-start="${start}" data-work-end="${r.workEnd}" data-category="${esc(r.category || "")}" ${ready ? "data-free" : ""} ${waiting ? `data-wait="${next.start}"` : ""}>
@@ -436,7 +438,7 @@ const Planner = (() => {
       <div class="vp-job-flow">
         <div class="vp-job-now" title="${esc(r.name)} → ${r.level + 1}">${artwork(r, ready ? r.level + 1 : r.level, false)}<small>${name(r)}</small></div>
         ${chevron}
-        ${next ? `<div class="vp-job-next" title="Next: ${esc(next.r.name)} → ${next.target}">${artwork(next.r, next.target - 1, false)}<small>${name(next.r)}</small></div>`
+        ${next ? `<div class="vp-job-next" title="Next: ${esc(next.r.name)} → ${next.target}">${artwork(next.r, next.target - 1, false)}<small>${name(next.r)}</small>${startable ? "" : cost}</div>`
           : `<div class="vp-job-next">${plan('<b aria-hidden="true">+</b><small>Plan next</small>', "vp-job-plan")}</div>`}
       </div>
       ${foot}

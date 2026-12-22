@@ -1,4 +1,5 @@
 """Overview layout, calendar-day timer colors, helper readiness and picker scrolling."""
+import re
 import json
 import os
 import threading
@@ -144,8 +145,11 @@ try:
         page.goto("http://127.0.0.1:8794/#/village")
         first = page.locator(".vp-builders .vp-job-card").filter(has_text="Builder 1")
         expect(first.locator(".vp-job-next")).to_contain_text("Barbarian King")
+        expect(first.locator(".vp-job-next .vp-game-cost")).to_have_count(1)
         page.evaluate("testNow+=40000")  # The shortest timer ends; the card offers Start without a reload.
-        expect(first.locator('[data-v="start"]')).to_have_text("Start Barbarian King")
+        expect(first.locator('[data-v="start"]')).to_have_attribute("aria-label", re.compile(r"^Start Barbarian King, [\d,]+ Dark Elixir$"))
+        expect(first.locator('[data-v="start"] .vp-game-cost')).to_have_count(1)  # The price moves onto Start.
+        expect(first.locator(".vp-job-next .vp-game-cost")).to_have_count(0)
         second = page.locator(".vp-builders .vp-job-card").filter(has_text="Builder 6")
         expect(second.locator('[data-v="start"]')).to_have_count(0)
         expect(second.locator("[data-plan-next]")).to_have_count(1)
@@ -159,7 +163,7 @@ try:
         page.click('[data-v="undo-start"]')
         page.goto("http://127.0.0.1:8794/#/village")
         page.evaluate("testNow+=40000")  # The shortest timer ends; the card offers Start without a reload.
-        expect(first.locator('[data-v="start"]')).to_have_text("Start Barbarian King")
+        expect(first.locator('[data-v="start"]')).to_have_attribute("aria-label", re.compile(r"^Start Barbarian King, [\d,]+ Dark Elixir$"))
         second.locator("[data-plan-next]").click()
         expect(page.locator("dialog[open]")).to_have_count(1)
         assert not errors, errors
