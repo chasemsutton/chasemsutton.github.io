@@ -116,6 +116,7 @@ const VillageCloud = (() => {
         events: active.events || [],
         boosts: active.boosts || [],
         goldPass: active.goldPass || [],
+        journey: VillageJourney.forSync(active.journey),
         rev,
       });
       await save({ ...active, cloudRev: result.rev, owner: auth.owner });
@@ -134,6 +135,7 @@ const VillageCloud = (() => {
           events: data.events || [],
           boosts: data.boosts ?? prior?.boosts ?? [],
           goldPass: data.goldPass ?? prior?.goldPass ?? [],
+          journey: VillageJourney.join(prior?.journey, data.journey),
           exports: VillageModel.merge(prior?.exports || [], data.exports),
           cloudRev: data.rev,
           owner: auth.owner,

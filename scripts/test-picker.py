@@ -100,7 +100,7 @@ try:
         page.click('[data-list-sub="equip"]')
         page.wait_for_function("[...document.querySelectorAll('.vp-hero-rail:first-of-type .vp-art-image')].slice(0,2).every(x=>x.complete&&x.naturalWidth>0)")
         page.screenshot(path=str(ROOT.parent / "upgrade-cards.png"))
-        page.goto("http://127.0.0.1:8795/#/village/plan")
+        page.goto("http://127.0.0.1:8795/#/village/plan/edit")
         expect(page.locator('.vp-zoom [data-zoom]')).to_have_text(['Day', 'Week', 'Fit'])
         expect(page.locator('.vp-zoom [aria-pressed="true"]')).to_have_text('Day')
         expect(page.locator('.vp-live[aria-label^="Archer Queen"] .vp-level-target.vp-level-blue')).to_be_visible()
@@ -199,7 +199,7 @@ try:
         boost_edit.click()
         page.locator('.vp-boost-form .vp-danger').click()
         expect(lab).to_have_attribute("data-timer-end", str(original_end))
-        page.goto("http://127.0.0.1:8795/#/village/plan")
+        page.goto("http://127.0.0.1:8795/#/village/plan/edit")
         # Both Cannon copies can be chained to 21, then remain visible as fully queued.
         for _ in range(2):
             page.click('#vp-pick')
@@ -287,7 +287,7 @@ try:
         page.fill('#vp-json', json.dumps(raw))
         page.click('[data-v="paste"]')
         expect(page.locator('.vp-hero')).to_contain_text('Town Hall 17')
-        page.goto('http://127.0.0.1:8795/#/village/plan')
+        page.goto('http://127.0.0.1:8795/#/village/plan/edit')
         page.click('[data-zoom="day"]')
         live = page.locator('.vp-live').filter(has_text='Archer Tower')
         expect(live).to_have_count(1)
@@ -318,7 +318,7 @@ try:
             "data-timer-end", str(original_end + 1))  # The second export is one second newer.
         page.reload()
         expect(page.locator(".vp-gold-pass")).to_contain_text("Day 8 at 7:00 AM each month")
-        page.goto('http://127.0.0.1:8795/#/village/plan')
+        page.goto('http://127.0.0.1:8795/#/village/plan/edit')
         page.click('[data-v="builder"]')
         expect(page.locator(".vp-gold-pass")).to_contain_text("20% off new upgrades now")
         page.click('[data-boost="-1"]')

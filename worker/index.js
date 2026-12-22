@@ -6,6 +6,7 @@ import {
 } from "@simplewebauthn/server";
 import { dispatch, pending, protect, validHook } from "./notifications.js";
 import "../clash/village-model.js";
+import "../clash/journey.js";
 
 const now = () => Math.floor(Date.now() / 1000);
 const random = () => crypto.randomUUID() + crypto.randomUUID();
@@ -212,6 +213,7 @@ async function handle(req, env) {
       events: body.events === undefined ? savedPlan.events : VillageModel.checkEvents(body.events),
       boosts: body.boosts === undefined ? savedPlan.boosts : VillageModel.checkBoosts(body.boosts),
       goldPass: body.goldPass === undefined ? savedPlan.goldPass : VillageModel.checkGoldPass(body.goldPass),
+      journey: body.journey === undefined ? savedPlan.journey : VillageJourney.check(body.journey),
     })));
   if (new TextEncoder().encode(data).length > 900000) fail(413, "Cloud history exceeds 900 KB.");
   const changed = snapshots[0].timestamp !== previous[0]?.timestamp;

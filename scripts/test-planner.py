@@ -26,7 +26,9 @@ try:
     cdp.send("WebAuthn.enable")
     cdp.send("WebAuthn.addVirtualAuthenticator",{"options":{"protocol":"ctap2","transport":"internal","hasResidentKey":True,"hasUserVerification":True,"isUserVerified":True,"automaticPresenceSimulation":True}})
     def click(action): page.locator('[data-v="'+action+'"]').first.click()
-    def tab(name):page.locator('a[href="#/village/'+name+'"]:visible').first.click()
+    def tab(name):
+        page.locator('a[href="#/village/'+name+'"]:visible').first.click()
+        if name=="plan":page.locator('a[href="#/village/plan/edit"]').first.click()
     def fits():assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),page.url
     def snap(name):page.screenshot(path=str(ROOT.parent/(name+'.png')),timeout=8000)
     try:
@@ -123,7 +125,7 @@ try:
         click("builder")
         expect(page.locator(".vp-all")).to_contain_text("Double Cannon")
         tab("history")
-        expect(page.locator(".vp-row")).to_contain_text("Double Cannon")
+        expect(page.locator(".vp-row:not(.vp-finished *)")).to_contain_text("Double Cannon")
         tab("import")
         with page.expect_download() as download:click("backup")
         backup=json.loads(Path(download.value.path()).read_text())
@@ -244,11 +246,11 @@ try:
         expect(page.locator('[data-v="cloud-register"]')).to_be_visible()
         print("Passkey registration, upload isolation, conflicts, revocation, sign-in and deletion passed")
         tab("history")
-        expect(page.locator(".vp-row")).to_contain_text("Cannon")
+        expect(page.locator(".vp-row:not(.vp-finished *)")).to_contain_text("Cannon")
         page.evaluate('navigator.serviceWorker.ready.then(()=>true)')
         context.set_offline(True)
         page.reload(wait_until="domcontentloaded")
-        expect(page.locator(".vp-row")).to_contain_text("Cannon")
+        expect(page.locator(".vp-row:not(.vp-finished *)")).to_contain_text("Cannon")
         tab("overview")
         expect(page.locator(".vp-hero")).to_be_visible()
         assert page.evaluate("Promise.all(['crest.svg','ridge.svg'].map(async u=>(await fetch(u)).ok)).then(a=>a.every(Boolean))")

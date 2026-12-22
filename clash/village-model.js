@@ -301,7 +301,7 @@ globalThis.VillageModel = (() => {
       heroes2: [{ data: 28000003, lvl: 19 }],
     };
   }
-  return { check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
+  return { groups, check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
     checkGoldPass, goldPassTiers, checkStarted, begin, checkSeats, carrySeats,
     inventory, purchases, item, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();

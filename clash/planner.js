@@ -2,10 +2,11 @@
 const Planner = (() => {
   const M = VillageModel,
     B = BuilderSchedule,
+    J = VillageJourney,
     previewSite = location.hostname === "chasemsutton.github.io";
   let board, zoom = "day", zoomDay, choice = "";
   const openSchedules = new Set();
-  let overviewBoard;
+  let overviewBoard, runs = [], road, wholePlan = true;
   let db,
     catalog,
     active,
@@ -59,6 +60,9 @@ const Planner = (() => {
   function select(key, apply = false) {
     active = villages.find((v) => v.tag === key) || villages[0];
     rows = active ? villageRows(active) : [];
+    // Finished upgrades come from the saved exports, so older villages have a past too.
+    runs = [];
+    if (active) ({ runs, journey: active.journey } = J.record(active.exports, active.plan, catalog, active.journey));
     compare = 1;
     if (active) {
       localStorage.setItem("cr.current", active.tag);
@@ -109,6 +113,7 @@ const Planner = (() => {
       next.seats = M.checkSeats(next.seats);
       // A newer export already includes these.
       next.started = M.checkStarted(next.started).filter((s) => s.start >= next.exports[0].timestamp);
+      next.journey = J.record(next.exports, next.plan, catalog, next.journey).journey;
     }
     await new Promise((ok, fail) => {
       const tx = db.transaction("villages", "readwrite"),
@@ -129,6 +134,38 @@ const Planner = (() => {
     villages = await readAll();
     select(next.tag, apply);
   }
+  // What the export can't say about upgrades it replaces: builder numbers, starts and
+  // finishes sped up by boosts.
+  function finishHints(village) {
+    const raw = village.exports[0], stamp = raw.timestamp, seated = villageRows({ ...village, started: [] });
+    const ready = M.cooldowns(raw.boosts, stamp).find(([key]) => key === "clocktower_cooldown")?.[1] || 0;
+    const timers = [false, true].flatMap(base => B.schedule(seated.filter(r => r.builder === base), [], base, stamp,
+      { boosts: village.boosts, stamp, towerReady: ready }).timers);
+    const lane = r => +r.worker?.match(/^Builder (\d+)$/)?.[1] || undefined;
+    return [
+      ...timers.map(r => ({ id: r.id, builder: r.builder, target: r.level + 1, end: r.end, lane: lane(r) })),
+      ...(village.started || []).map(s => ({ id: s.id, builder: s.builder, target: s.target,
+        start: s.start, end: s.start + s.seconds, lane: s.lane })),
+    ];
+  }
+  // A plan with everything finished moves to the finished plans.
+  function finishPlans(next) {
+    const list = villageRows(next), finished = [];
+    for (const base of [false, true]) {
+      const goals = next.plan.filter(g => g.builder === base), hall = list.find(r => r.id === (base ? 1000034 : 1000001));
+      if (!goals.length || !hall || goals.some(g => M.progress(list, g).status !== "Complete")) continue;
+      const start = planStart(next, base), log = next.journey.log.filter(e => e.builder === base && e.end > start);
+      const end = Math.max(start, log.filter(e => e.planned).at(-1)?.end || next.exports[0].timestamp);
+      const chapter = { builder: base, name: `${hall.name} ${hall.level} plan`, hall: hall.level, start, end,
+        done: entryCount(log.filter(e => e.end <= end)), planned: goals.length };
+      next.plan = next.plan.filter(g => g.builder !== base);
+      next.journey = { ...next.journey, chapters: [...next.journey.chapters, chapter].slice(-J.chapterLimit),
+        starts: next.journey.starts.map((t, i) => i === Number(base) ? 0 : t) };
+      finished.push(chapter);
+    }
+    return finished;
+  }
+  const finishedToast = c => `${c.name} finished: ${fmt(c.done)} upgrade${c.done === 1 ? "" : "s"} in ${dayCount(c.start, c.end)}`;
   async function ingest(input) {
     const backup = input?.format === "clashref-1";
     const snapshots = backup ? input.exports : [input];
@@ -147,12 +184,17 @@ const Planner = (() => {
       goldPass: backup && input.goldPass !== undefined ? M.checkGoldPass(input.goldPass) : prior?.goldPass || [],
       started: backup && input.started !== undefined ? M.checkStarted(input.started) : prior?.started || [],
       exports: M.merge(snapshots, prior?.exports || []),
+      journey: J.join(prior?.journey, backup ? input.journey : undefined),
     };
+    let hints = [];
     if (prior && next.exports[0].timestamp > prior.exports[0].timestamp) {
       const before = villageRows(prior);
       next.seats = M.carrySeats([false, true].flatMap((base) =>
         [...B.seats(before.filter((r) => r.builder === base), base)]), M.inventory(next.exports[0], catalog));
+      hints = finishHints(prior);
     }
+    next.journey = J.record(next.exports, next.plan, catalog, next.journey, hints).journey;
+    const finished = finishPlans(next);
     const duplicate = prior && prior.exports.length === next.exports.length;
     await save(next, false, true);
     builder = false;
@@ -161,7 +203,9 @@ const Planner = (() => {
     filter = "all";
     location.hash = "#/village";
     toast(
-      key === "#DEMO"
+      finished.length
+        ? finished.map(finishedToast).join(" · ")
+        : key === "#DEMO"
         ? "Sample village ready"
         : backup
           ? "Backup restored"
@@ -494,7 +538,7 @@ const Planner = (() => {
       pairs
         .map(([k, t]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(t)}</option>`)
         .join("");
-    return `<div class="vp-plan-title"><h1>Upgrades</h1><a href="#/village/plan">Plan multiple levels →</a></div>
+    return `<div class="vp-plan-title"><h1>Upgrades</h1><a href="#/village/plan/edit">Plan multiple levels →</a></div>
       <div class="vp-list-filters"><input type="search" aria-label="Search village" placeholder="Search your village" id="vp-search" value="${esc(search)}">
       <div id="vp-list-chips"></div></div>
       <section class="vp-panel"><div class="vp-card-tools">${levelLegend()}<label class="vp-column-control">Show <select id="vp-filter" aria-label="Status">${options(
@@ -505,7 +549,7 @@ const Planner = (() => {
           ["max", "At cap"],
         ],
         filter,
-      )}</select></label>${columnControl("upgrade")}</div><div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan">My plan</a>. Active discounts apply.')}</section>`;
+      )}</select></label>${columnControl("upgrade")}</div><div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan/edit">My plan</a>. Active discounts apply.')}</section>`;
   }
   // Same main groups, sub-categories and order as the upgrade picker.
   function refreshList() {
@@ -978,7 +1022,8 @@ const Planner = (() => {
   function timeline() {
     const { now, lanes } = board;
     const events = eventsForBase().filter(e => e.end > now);
-    const position = (start,end) => `left:calc(var(--day) * ${(Math.max(start,now)-now)/86400});width:calc(var(--day) * ${(end-Math.max(start,now))/86400})`;
+    const { from, past } = board;
+    const position = (start,end) => `left:calc(var(--day) * ${(Math.max(start,from)-from)/86400});width:calc(var(--day) * ${(end-Math.max(start,from))/86400})`;
     const bands = events.map(e => `<span class="vp-band" style="${position(e.start,e.end)}"></span>`).join("");
     const names = events.map(e => `<button data-event="${e.i}" title="${esc(e.name)} · ${shortDate(e.start)} – ${shortDate(e.end)}" style="${position(e.start,e.end)}">${esc(e.name)}</button>`).join("");
     let conflicts = 0;
@@ -991,11 +1036,17 @@ const Planner = (() => {
         if (conflict) conflicts++;
         const label = [`${isMerge(g) ? "Merge " : ""}${g.r.name} → ${g.target}`, `${shortDate(g.start)} – ${shortDate(g.end)}`,
           g.conflicts.length && "Conflict with " + g.conflicts.join(", "), warning].filter(Boolean).join(" · ");
-        return `<button class="vp-block ${g.live ? "vp-live" : ""} ${conflict ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
+        const begun = g.live && from < now ? startOf(g.r) : now;
+        return `${begun < now ? `<span class="vp-elapsed" aria-hidden="true" style="${position(begun,now)}"></span>` : ""}<button class="vp-block ${g.live ? "vp-live" : ""} ${conflict ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
           style="${position(g.start,g.end)}"><div class="vp-bar-content">${artwork(g.r, g.target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, `vp-level-target ${capColor(g.r, g.target)}`, "After upgrade")}<span class="vp-bar-copy"><b>${conflict ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>`;
       }).join("");
+      const done = (past.get(lane.name) || []).map((j, k) => {
+        const r = entryItem(j.e), label = `${r.name} → ${j.target} · ${finishedWhen(j.e)}`;
+        return `<button class="vp-block vp-past" data-past="${i}-${k}" aria-label="${esc(label)}" title="${esc(label)}"
+          style="${position(j.start,j.end)}"><div class="vp-bar-content">${artwork(r, j.target, false)}<span class="vp-bar-copy"><b>✓ ${esc(r.name)}</b><small>Lv ${j.target}</small></span></div><i>${j.target}</i></button>`;
+      }).join("");
       return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name === "Laboratory" ? "Lab" : lane.name}</b><small>${availability}</small></div>
-        <div class="vp-gantt"><div class="vp-grid" aria-hidden="true"></div>${bands}${bars || '<span class="vp-idle">Available</span>'}</div></div>`;
+        <div class="vp-gantt"><div class="vp-grid" aria-hidden="true"></div>${bands}${done}${bars || `<span class="vp-idle" style="margin-left:calc(var(--day) * ${(now-from)/86400})">Available</span>`}${from < now ? `<span class="vp-nowline" aria-hidden="true" style="${position(now,now)}"></span>` : ""}</div></div>`;
     });
     return `<section class="vp-panel vp-chart">
       <div class="vp-title"><h2>Builder timeline</h2>
@@ -1008,16 +1059,16 @@ const Planner = (() => {
         <div class="vp-track vp-axis"><div class="vp-label">Free after</div><div></div></div>
         ${lines.join("")}
       </div></div>
-      <div id="vp-inspect" aria-live="polite"><span class="vp-key">In progress</span><span class="vp-key">Planned</span>
+      <div id="vp-inspect" aria-live="polite">${from < now ? '<span class="vp-key vp-key-done">Done</span>' : ""}<span class="vp-key vp-key-live">In progress</span><span class="vp-key">Planned</span>
         ${conflicts ? `<span class="vp-warning">⚠ ${conflicts} conflict${conflicts === 1 ? "" : "s"}</span>` : ""}
-        <small>Tap for details · Hold 0.5 s to move · Pinch to zoom · Scroll sideways for later dates</small></div>
+        <small>Tap for details · Hold 0.5 s to move · Pinch to zoom · Scroll sideways for ${from < now ? "finished upgrades and " : ""}later dates</small></div>
       ${eventList()}
     </section>`;
   }
   // Share one time scale across ticks, jobs and shaded windows. Only render
   // nearby dates, extending the scroll area as the user approaches its end.
   let chartObserver, chartEvents, scaleChart;
-  function layoutChart(restore = 0) {
+  function layoutChart(restore = null) {
     chartObserver?.disconnect();
     chartEvents?.abort();
     scaleChart = null;
@@ -1045,14 +1096,17 @@ const Planner = (() => {
       if (start === first) return;
       first = start;
       const ticks = Array.from({ length: Math.ceil(width/px)+6 }, (_,n) => {
-        const time = stamp(start+n), left = (time-board.now)/86400*day;
+        const time = stamp(start+n), left = (time-board.from)/86400*day;
         return { time, left };
       }).filter(t => t.left >= 0);
       const label = ({time,left}, now = false) => {
         const date = new Date(time*1000), midnight = date.getHours() === 0 && date.getMinutes() === 0;
         return `<span style="left:${left}px" data-time="${time}" title="${shortDate(time)}">${now ? `Now<small>${railTime.format(date)}</small>` : `<small>${railWeekday.format(date)}</small>${railDate.format(date)}${step < 86400 && !midnight ? `<small>${railTime.format(date)}</small>` : ""}`}</span>`;
       };
-      axis.innerHTML = (x < width && !ticks.some(t => t.left < 60) ? label({time:board.now,left:0},true) : "") + ticks.map(t => label(t)).join("");
+      const nowAt = (board.now-board.from)/86400*day;
+      axis.innerHTML = board.from < board.now
+        ? label({time:board.now,left:nowAt},true).replace("<span ", '<span class="vp-now" ') + ticks.filter(t => Math.abs(t.left-nowAt) >= 60).map(t => label(t)).join("")
+        : (x < width && !ticks.some(t => t.left < 60) ? label({time:board.now,left:0},true) : "") + ticks.map(t => label(t)).join("");
       for (const grid of scroll.querySelectorAll(".vp-grid")) grid.innerHTML = ticks.map(t => `<span style="left:${t.left}px"></span>`).join("");
     }
     function resize() {
@@ -1067,11 +1121,13 @@ const Planner = (() => {
       step = zoom === "custom" ? tickSize(80*86400/zoomDay) : zoom === "fit" ? tickSize(desired) : zoom === "day" ? 86400 : 604800;
       day = zoom === "custom" ? zoomDay : zoom === "fit" ? width * 86400 / fit : 155 * 86400 / step;
       px = day * step / 86400;
-      const anchor = new Date(board.now*1000);
+      // Open at the present, with a glimpse of what came before.
+      const target = restore ?? (board.from < board.now ? Math.max(0, (board.now-board.from)/86400*day - 30) : 0);
+      const anchor = new Date(board.from*1000);
       if (step >= 86400) anchor.setHours(0,0,0,0);
       else anchor.setHours(Math.floor(anchor.getHours()/(step/3600))*(step/3600),0,0,0);
       origin = anchor.getTime();
-      extent = Math.max(restore + width*4, (Math.max(board.end,...eventsForBase().map(e => e.end))-board.now)/86400*day + width);
+      extent = Math.max(target + width*4, (Math.max(board.end,...eventsForBase().map(e => e.end))-board.from)/86400*day + width);
       canvas.style.setProperty("--chart",extent+"px");
       canvas.style.setProperty("--day",day+"px");
       canvas.style.setProperty("--tick",px+"px");
@@ -1086,8 +1142,8 @@ const Planner = (() => {
       }
       if (labels.length) labels[0].parentElement.style.height = (8 + 28*ends.length)+"px";
       first = null;
-      scroll.scrollLeft = restore;
-      restore = 0;
+      scroll.scrollLeft = target;
+      restore = null;
       draw();
     }
     scroll.onscroll = draw;
@@ -1143,6 +1199,14 @@ const Planner = (() => {
     chartObserver.observe(scroll);
     resize();
   }
+  function inspectPast(block) {
+    const [i, k] = block.dataset.past.split("-");
+    const j = board.past.get(board.lanes[i].name)[k], r = entryItem(j.e);
+    $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
+    block.setAttribute("aria-pressed", "true");
+    $("#vp-inspect").innerHTML = `<strong>✓ ${esc(r.name)} → ${j.target}</strong><span>${esc(finishedWhen(j.e))}</span>
+      <small>${j.e.planned ? "From your plan" : "Not in your plan"}</small>`;
+  }
   function inspect(block) {
     const [i,j] = block.dataset.block.split("-");
     const g = board.lanes[i].jobs[j];
@@ -1165,6 +1229,11 @@ const Planner = (() => {
     const list = goals(), totals = new Map();
     board = forecast(visible(), list);
     if (!board.count) return note("No Builder Base in this export.");
+    const { list: finished } = finishedSoFar(board.timers), since = board.now - 90*86400;
+    board.past = laneHistory(finished.filter(e => e.end > since), board);
+    for (const name of board.past.keys())
+      if (board.past.get(name).length && !board.lanes.some(l => l.name === name)) board.lanes.push({ name, jobs: [] });
+    board.from = Math.max(since, Math.min(board.now, ...[...board.past.values()].flat().map(j => j.start)));
     let time = 0, unknown = 0;
     for (const g of list.filter((g) => g.status === "Planned")) {
       if (g.blocked) { unknown++; continue; }
@@ -1174,7 +1243,7 @@ const Planner = (() => {
     board.cards = B.equipment(list);
     const others = list.filter(g => g.r.category !== "equip" || g.blocked || g.status !== "Planned");
     const elapsed = board.end - board.now;
-    return `<div class="vp-plan-title"><h1>My plan</h1>
+    return `${planTabs("edit")}<div class="vp-plan-title"><h1>Edit plan</h1>
       <div>${elapsed ? `Estimated finish <b>${shortDate(board.end)}</b> · ${compactTime(elapsed)}` : "All builders free"}</div></div>
       ${composer()}${timeline()}${boostPanel(board)}${goldPassPanel()}
       ${gearQueue()}
@@ -1186,6 +1255,279 @@ const Planner = (() => {
         ${note("Gold Pass savings use each upgrade’s scheduled start." + (unknown ? " Unscheduled items excluded." : ""))}</section>` : ""}
       ${note("Forecast from now using the latest export. Red merge bars show missing ingredients at the planned start. Builder numbers are planning slots. Import again to confirm progress.")}`;
   }
+  /* My plan → Progress: what the plan has done, what it is doing and what is left. */
+  const planView = () => ["progress", "edit"].find(v => v === location.hash.split("/")[3]);
+  const hasProgress = () => active.plan.some(g => g.builder === builder) || active.journey.chapters.some(c => c.builder === builder);
+  const planTabs = view => `<nav class="vp-base vp-plan-tabs" aria-label="My plan">${[["progress", "Progress"], ["edit", "Edit plan"]].map(([key, label]) =>
+    `<a href="#/village/plan/${key}" ${view === key ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
+  // Plans made before start dates were saved count from the first export.
+  const planStart = (village, base) => village.journey.starts[Number(base)] || village.exports.at(-1).timestamp;
+  const categoryId = id => catalog[id]?.category || "";
+  const entryCount = list => list.reduce((n, e) => n + J.weight(e, categoryId(e.id)), 0);
+  const entrySeconds = e => catalog[e.id]?.levels[e.target]?.seconds || 0;
+  const entryItem = e => M.item(catalog, e.id, e.builder, e.target, rows.find(r => r.id === (e.builder ? 1000034 : 1000001))?.level || 0);
+  const dayCount = (start, end) => { const n = Math.max(1, Math.round((end - start) / 86400)); return `${fmt(n)} day${n === 1 ? "" : "s"}`; };
+  const finishedWhen = e => e.after ? `Finished between ${shortDate(e.after)} and ${shortDate(e.end)}` : `Finished ${shortDate(e.end)}`;
+  // When a running upgrade began: marked here, or worked out from its first export.
+  const startOf = r => r.startedAt || runs.find(x => x.id === r.id && x.builder === r.builder && x.level === r.level && x.end === r.workEnd)?.start || current().timestamp;
+  // Confirmed finishes, plus timers that have run out since the latest export.
+  function finishedSoFar(timers) {
+    const now = Date.now() / 1000, lane = r => +r.worker?.match(/^Builder (\d+)$/)?.[1] || undefined;
+    const stamp = current().timestamp, started = (active.started || []).filter(s => s.builder === builder && s.start >= stamp);
+    const replaced = started.filter(s => s.done).map(s => {
+      const before = started.find(x => x.id === s.done.id && x.start + x.seconds === s.done.end);
+      const run = runs.find(x => x.id === s.done.id && x.builder === builder && x.end === s.done.end);
+      const target = before?.target || run?.level + 1;
+      return target && { id: s.done.id, builder, target, start: before?.start || run?.start, end: Math.max(stamp, Math.min(s.done.end, s.start)), lane: s.lane };
+    }).filter(Boolean);
+    const ready = timers.filter(r => r.end <= now).map(r => ({ id: r.id, builder, target: r.level + 1, start: Math.min(startOf(r), r.end), end: r.end, lane: lane(r) }));
+    for (const e of [...replaced, ...ready])
+      if (active.plan.some(g => g.id === e.id && g.builder === builder && g.target === e.target)) e.planned = 1;
+    // `rows` already includes everything except timers that ran out.
+    return { applied: [...active.journey.log.filter(e => e.builder === builder), ...replaced], ready,
+      get list() { return [...this.applied, ...ready].sort((a, b) => a.end - b.end); } };
+  }
+  function laneHistory(list, schedule) {
+    const busy = schedule.lanes.flatMap(l => l.jobs.filter(j => j.live).map(j => ({ name: l.name, start: startOf(j.r), end: j.end })));
+    return J.tracks(list, busy, Array.from({ length: schedule.count }, (_, i) => "Builder " + (i + 1)),
+      e => B.track(entryItem(e)), entrySeconds);
+  }
+  function buildRoad() {
+    const list = goals(), schedule = board = forecast(visible(), list), now = schedule.now;
+    const start = planStart(active, builder), finished = finishedSoFar(schedule.timers);
+    const done = finished.list.filter(e => e.end > start);
+    const running = schedule.timers.filter(r => r.end > now), planned = list.filter(g => g.status === "Planned");
+    const end = Math.max(now, schedule.end);
+    // Walls, gear and helpers wait on loot instead of a timer, so spread them over the plan.
+    const loot = planned.filter(g => !g.blocked && !g.cost?.seconds && ["walls", "bbwalls", "equip", "helpers"].includes(g.r.category));
+    const paced = new Map(loot.map((g, i) => [g, end > now ? Math.max(g.end, Math.round(now + (end - now) * (i + 1) / loot.length)) : Infinity]));
+    const units = [
+      ...done.map(e => ({ id: e.id, target: e.target, end: e.end, n: J.weight(e, categoryId(e.id)), state: "done", planned: !!e.planned })),
+      ...running.map(r => ({ id: r.id, target: r.level + 1, end: r.end, n: 1, state: "live" })),
+      ...planned.map(g => ({ id: g.id, target: g.target, n: 1, state: "plan", planned: true, loot: paced.has(g), blocked: g.blocked,
+        end: g.blocked ? Infinity : paced.get(g) ?? Math.max(now + 1, g.end) })),
+    ];
+    const step = end - Math.min(start, now) > 60 * 86400 ? 86400 : 21600;
+    road = { now, start, end, units, step, schedule, goalCount: list.length,
+      from: now - Math.ceil(Math.max(now - start, step) / step) * step,
+      to: now + Math.ceil(Math.max(end - now, step) / step) * step,
+      total: units.reduce((n, u) => n + u.n, 0), applied: finished.applied,
+      pending: units.filter(u => u.state !== "done").concat(finished.ready.map(e => ({ id: e.id, target: e.target, end: e.end }))) };
+    const past = laneHistory(done, schedule);
+    const names = [...new Set([...schedule.lanes.map(l => l.name), ...[...past].filter(([, jobs]) => jobs.length).map(([name]) => name)])];
+    road.lanes = names.map(name => ({ name, jobs: [
+      ...(past.get(name) || []).map(j => ({ r: entryItem(j.e), target: j.target, start: j.start, end: j.end, e: j.e })),
+      ...(schedule.lanes.find(l => l.name === name)?.jobs || []).map(g => ({ r: g.r, target: g.target, start: g.live ? startOf(g.r) : g.start, end: g.end })),
+    ] }));
+    return road;
+  }
+  const unitsDone = (units, at) => units.reduce((n, u) => n + (u.end <= at ? u.n : 0), 0);
+  // Levels or copies of one item in a row on the same builder share a bar.
+  function roadGroups(jobs) {
+    const groups = [];
+    for (const j of jobs.filter(j => j.end > road.from)) {
+      const last = groups.at(-1);
+      if (last && last.r.id === j.r.id && j.start - last.end < 86400) {
+        last.jobs.push(j);
+        last.end = Math.max(last.end, j.end);
+      } else groups.push({ r: j.r, jobs: [j], start: Math.max(road.from, j.start), end: j.end });
+    }
+    for (const g of groups) {
+      const targets = g.jobs.map(j => j.target), climbing = targets.every((t, i) => !i || t === targets[i-1] + 1);
+      g.label = climbing ? `${g.r.name} → ${targets.at(-1)}` : `${g.r.name} ×${targets.length}`;
+    }
+    return groups;
+  }
+  function roadPanel() {
+    const span = road.to - road.from, percent = t => (t - road.from) / span * 100;
+    const long = span > 45 * 86400, width = long && !wholePlan ? span / (30 * 86400) * 100 : 100;
+    const count = Math.round(width / 100 * (innerWidth > 700 ? 7 : 3)), labels = [];
+    for (let i = 0; i < count; i++) {
+      const t = road.from + span * (i + .5) / count;
+      if (Math.abs(t - road.now) / span * width > (innerWidth > 700 ? 6 : 13)) labels.push(`<span style="left:${percent(t)}%">${railDate.format(t * 1000)}</span>`);
+    }
+    road.bars = [];
+    const lines = road.lanes.map(lane => `<div class="vp-road-lane">${roadGroups(lane.jobs).map(g => {
+      const length = Math.max(1, g.end - g.start), i = road.bars.push({ ...g, lane: lane.name }) - 1;
+      return `<button class="vp-road-bar" data-road="${i}" aria-label="${esc(`${g.label} · ${shortDate(g.start)} – ${shortDate(g.end)}`)}" title="${esc(g.label)}"
+        style="left:${percent(g.start)}%;width:${(g.end - g.start) / span * 100}%">${g.jobs.map(j => {
+          const a = Math.max(g.start, j.start), b = Math.max(a, j.end);
+          return `<i data-a="${a}" data-b="${b}" style="left:${(a - g.start) / length * 100}%;width:${(b - a) / length * 100}%"><u></u></i>`;
+        }).join("")}<span>${artwork(g.r, g.jobs.at(-1).target, false)}<b>${esc(g.label)}</b></span></button>`;
+    }).join("")}</div>`).join("");
+    return `<section class="vp-panel vp-road"><div class="vp-title"><h2>Timeline</h2>
+        ${long ? `<div class="vp-zoom">${[["all", "Whole plan"], ["month", "Month"]].map(([key, label]) =>
+          `<button data-road-range="${key}" aria-pressed="${wholePlan === (key === "all")}">${label}</button>`).join("")}</div>` : ""}</div>
+      <div class="vp-road-body"><div class="vp-road-names" aria-hidden="true"><b></b>${road.lanes.map(l =>
+        `<b title="${esc(l.name)}">${esc(l.name.replace("Builder ", "B").replace("Laboratory", "Lab").replace("Pet House", "Pets"))}</b>`).join("")}</div>
+        <div class="vp-road-scroll" tabindex="0" role="region" aria-label="Plan timeline"><div class="vp-road-canvas" style="width:${width}%">
+          <div class="vp-road-axis">${labels.join("")}<span class="vp-now" style="left:${percent(road.now)}%;transform:translateX(${percent(road.now) < 5 ? 0 : percent(road.now) > 95 ? -100 : -50}%)">Now</span></div>
+          ${lines}<span class="vp-road-now" style="left:${percent(road.now)}%"></span><span class="vp-road-head"></span></div></div></div>
+      <div class="vp-road-slider"><input type="range" id="vp-date" aria-label="Date to view" min="${road.from}" max="${road.to}" step="${road.step}" value="${road.now}"></div>
+      <div class="vp-road-key"><span class="vp-key vp-key-done">Done</span><span class="vp-key vp-key-live">Upgrading</span><span class="vp-key">Planned</span><small>Drag the slider to see any day. Tap a bar for details.</small></div>
+      <div id="vp-road-info" aria-live="polite" hidden></div>
+      <div id="vp-day"></div></section>`;
+  }
+  function showRoadBar(el) {
+    const g = road.bars[+el.dataset.road], info = $("#vp-road-info");
+    document.querySelector(".vp-road-bar[aria-pressed=true]")?.removeAttribute("aria-pressed");
+    el.setAttribute("aria-pressed", "true");
+    info.hidden = false;
+    info.innerHTML = `<strong>${esc(g.label)}</strong><small>${esc(g.lane)}</small>${g.jobs.map(j => `<div><b>Lv ${j.target}</b><span>${esc(
+      j.e ? finishedWhen(j.e) + (j.e.planned ? "" : " · not in your plan") : `${shortDate(j.start)} – ${shortDate(j.end)}`)}</span></div>`).join("")}`;
+  }
+  // Move the whole page to a moment: bars, goals, the headline and the village itself.
+  function scrub(at = road.now) {
+    const field = $("#vp-date");
+    field.value = at;
+    at = +field.value;
+    const today = at === road.now, span = road.to - road.from, x = (at - road.from) / span * 100;
+    field.setAttribute("aria-valuetext", today ? "Today" : railDate.format(at * 1000));
+    for (const seg of document.querySelectorAll(".vp-road-bar i")) {
+      const a = +seg.dataset.a, b = +seg.dataset.b;
+      seg.className = b <= at ? "vp-on" : a < at ? "vp-mid" : "";
+      seg.firstElementChild.style.width = b <= at ? "100%" : a < at ? (at - a) / (b - a) * 100 + "%" : "0";
+    }
+    const head = $(".vp-road-head"), scroller = $(".vp-road-scroll");
+    head.style.left = x + "%";
+    head.hidden = today;
+    if (scroller.scrollWidth > scroller.clientWidth)
+      scroller.scrollLeft = scroller.scrollWidth * x / 100 - scroller.clientWidth / 2;
+    const done = unitsDone(road.units, at), live = road.units.filter(u => u.state === "live").length;
+    const pct = road.total ? Math.floor(done / road.total * 100) : 0;
+    $("#vp-pct").textContent = pct + "%";
+    $("#vp-pct-label").textContent = today ? "of your plan done" : `${at < road.now ? "done on" : "done by"} ${railDate.format(at * 1000)}`;
+    $("#vp-pct-count").textContent = `${fmt(done)} of ${fmt(road.total)} upgrades${today && live ? ` · ${live} upgrading now` : ""}`;
+    $("#vp-pct-bar").style.width = (road.total ? done / road.total * 100 : 0) + "%";
+    $("#vp-live-bar").style.width = (today && road.total ? live / road.total * 100 : 0) + "%";
+    for (const el of document.querySelectorAll("[data-goal]")) {
+      const g = road.goals[+el.dataset.goal], n = unitsDone(g.units, at);
+      el.classList.toggle("vp-goal-done", n === g.total);
+      el.querySelector(".vp-goal-count").textContent = n === g.total ? `✓ ${g.finished ? "Finished " + g.when : "Done"}` : `${fmt(n)} of ${fmt(g.total)}${g.when ? " · " + g.when : ""}`;
+      const pips = el.querySelectorAll(".vp-pips i");
+      if (g.total > 40) pips[0].style.setProperty("--fill", n / g.total * 100 + "%");
+      else pips.forEach((pip, i) => pip.className = i < n ? "vp-on" : today && i < n + g.live ? "vp-mid" : "");
+    }
+    $("#vp-day").innerHTML = villageOn(at, today);
+  }
+  function villageOn(at, today) {
+    const hallId = builder ? 1000034 : 1000001, own = visible();
+    const levels = t => J.levelsAt(own, road.applied, road.pending, t, catalog);
+    const top = l => Math.max(0, ...[...(l || [])].filter(([, n]) => n > 0).map(([level]) => level));
+    const state = levels(at), present = today ? state : levels(road.now), hall = top(state.get(hallId));
+    let have = 0, cap = 0;
+    for (const [id, counts] of state) {
+      const max = ["walls", "bbwalls"].includes(categoryId(id)) ? 0 : M.item(catalog, id, builder, 1, hall).cap;
+      for (const [level, n] of counts) { have += Math.min(level, max) * n; cap += max * n; }
+    }
+    const heroes = own.filter((r, i) => ["heroes", "bbheroes"].includes(r.category) && own.findIndex(x => x.id === r.id) === i);
+    const change = (a, b) => a === b ? "" : `<em>${a > b ? "+" : "−"}${Math.abs(a - b)}</em>`;
+    const busy = road.lanes.flatMap(l => l.jobs.filter(j => j.start < at && j.end > at).map(j => ({ ...j, lane: l.name })));
+    const days = Math.round(Math.abs(at - road.now) / 86400);
+    return `<div class="vp-day-head"><div><h3>${today ? "Your village today" : "Your village on " + new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</h3>
+        <small>${today ? "Drag the slider to look back or ahead" : at > road.now ? days ? `In ${dayCount(0, days * 86400)}` : "Later today" : days ? `${dayCount(0, days * 86400)} ago` : "Earlier today"}</small></div>
+        ${today ? "" : '<button type="button" data-today>Back to today</button>'}</div>
+      <div class="vp-day-stats"><div><b>${hall}</b><small>${builder ? "Builder Hall" : "Town Hall"}</small></div>
+        <div><b>${cap ? Math.floor(have / cap * 100) : 0}%</b><small>of ${builder ? "BH" : "TH"}${hall} max levels</small></div>
+        <div><b>${busy.length}</b><small>upgrading</small></div></div>
+      ${heroes.length ? `<div class="vp-day-heroes">${heroes.map(r => {
+        const level = top(state.get(r.id));
+        return `<span title="${esc(r.name)}">${icon(r)}<b>${level || "–"}</b>${change(level, top(present.get(r.id)))}</span>`;
+      }).join("")}</div>` : ""}
+      ${busy.length ? `<div class="vp-day-busy">${busy.map(j => `<span title="${esc(j.lane)}">${icon(j.r)}${esc(j.r.name)} → ${j.target}</span>`).join("")}</div>` : ""}`;
+  }
+  function roadGoals() {
+    const groups = new Map(), final = J.levelsAt(visible(), road.applied, road.pending.filter(u => !u.blocked), Infinity, catalog);
+    for (const u of road.units) {
+      if (!groups.has(u.id)) groups.set(u.id, []);
+      groups.get(u.id).push(u);
+    }
+    const all = [...groups].map(([id, units]) => {
+      const target = Math.max(...units.map(u => u.target)), copies = units.filter(u => u.target === target).length;
+      const r = entryItem({ id, builder, target }), owned = [...(final.get(id) || [])].filter(([, n]) => n > 0);
+      const many = owned.reduce((n, [, count]) => n + count, 0) > 1;
+      const maxed = r.cap && target === r.cap && owned.every(([level]) => level >= r.cap);
+      const last = Math.max(...units.map(u => u.end)), left = units.filter(u => u.state !== "done");
+      return { id, r, units, total: units.reduce((n, u) => n + u.n, 0), live: units.filter(u => u.state === "live").length,
+        planned: units.some(u => u.planned) || active.plan.some(g => g.id === id && g.builder === builder),
+        title: maxed ? `Max ${many ? "every " : ""}${r.name}` : `${r.name}${copies > 1 ? ` ×${copies}` : ""} to ${target}`,
+        last, finished: !left.length, blocked: left.some(u => u.blocked),
+        when: left.some(u => u.blocked) ? "needs an earlier step" : left.length && left.every(u => u.loot || u.end === Infinity) ? "no timer" : Number.isFinite(last) ? railDate.format(last * 1000) : "" };
+    }).sort((a, b) => Number(a.finished) - Number(b.finished) || (a.finished ? b.last - a.last : a.last - b.last));
+    road.goals = [...all.filter(g => g.planned), ...all.filter(g => !g.planned)];
+    const row = g => `<div class="vp-goal" data-goal="${road.goals.indexOf(g)}">${artwork(g.r, g.r.level, false)}<strong title="Level ${g.r.level}">${esc(g.title)}</strong><small class="vp-goal-count"></small>
+      <div class="vp-pips ${g.total > 40 ? "vp-pips-long" : ""}" aria-hidden="true">${"<i></i>".repeat(g.total > 40 ? 1 : g.total)}</div></div>`;
+    const planned = road.goals.filter(g => g.planned), extra = road.goals.filter(g => !g.planned), shown = 8;
+    return `<section class="vp-panel vp-goals">${heading("Goals", counter(planned))}
+        ${planned.slice(0, shown).map(row).join("") || note("Nothing planned yet.")}
+        ${planned.length > shown ? `<details><summary>Show ${planned.length - shown} more</summary>${planned.slice(shown).map(row).join("")}</details>` : ""}</section>
+      ${extra.length ? `<section class="vp-panel vp-goals"><details><summary><strong>Not in your plan (${extra.length})</strong><small>Counted in your progress</small></summary>${extra.map(row).join("")}</details></section>` : ""}`;
+  }
+  function chapterList() {
+    const chapters = active.journey.chapters.map((c, i) => ({ ...c, i })).filter(c => c.builder === builder).reverse();
+    if (!chapters.length) return "";
+    return `<section class="vp-panel vp-chapters">${heading("Finished plans", counter(chapters))}${chapters.map(c => {
+      const items = new Map();
+      for (const e of active.journey.log.filter(e => e.builder === builder && e.end > c.start && e.end <= c.end)) {
+        const item = items.get(e.id) || { n: 0, target: 0, e };
+        item.n += e.n || 1;
+        item.target = Math.max(item.target, e.target);
+        items.set(e.id, item);
+      }
+      const hall = M.item(catalog, builder ? 1000034 : 1000001, builder, c.hall, c.hall);
+      return `<details><summary>${artwork(hall, c.hall, false)}<span><strong>${esc(c.name)}</strong>
+          <small>✓ ${fmt(c.done)} upgrade${c.done === 1 ? "" : "s"} · ${dayCount(c.start, c.end)}</small><small>${railDate.format(c.start * 1000)} – ${new Date(c.end * 1000).toLocaleDateString(undefined, { dateStyle: "medium" })}</small></span></summary>
+        <div class="vp-chapter-items">${[...items.values()].sort((a, b) => b.n - a.n).map(x => {
+          const r = entryItem({ ...x.e, target: x.target });
+          return `<span>${artwork(r, x.target, false)}<b>${esc(r.name)}</b><small>${fmt(x.n)} upgrade${x.n === 1 ? "" : "s"}</small></span>`;
+        }).join("")}</div><button type="button" data-chapter="${c.i}">Rename or delete</button></details>`;
+    }).join("")}</section>`;
+  }
+  function editChapter(i) {
+    const { journey } = active, c = journey.chapters[i];
+    const box = dialog("Finished plan", `<form class="vp-event-form"><label>Name<input name="title" required maxlength="60" value="${esc(c.name)}"></label>
+      <div class="vp-buttons"><button type="button" class="vp-danger">Delete</button><button class="vp-primary">Save name</button></div></form>`);
+    const commit = chapters => { box.close(); run(() => save({ ...active, journey: { ...journey, chapters } })); };
+    $(".vp-danger", box).onclick = () => {
+      if (confirm(`Delete ${c.name}? Its upgrades stay in History.`)) commit(journey.chapters.filter((_, n) => n !== i));
+    };
+    $("form", box).onsubmit = e => {
+      e.preventDefault();
+      const name = new FormData(e.target).get("title").trim();
+      if (name) commit(journey.chapters.map((x, n) => n === i ? { ...x, name } : x));
+    };
+  }
+  function progress() {
+    if (!visible().some(r => r.id === (builder ? 1000034 : 1000001))) return note("No Builder Base in this export.");
+    const chapters = chapterList();
+    if (!active.plan.some(g => g.builder === builder))
+      return `${planTabs("progress")}<div class="vp-plan-title"><h1>My plan</h1></div>
+        <section class="vp-panel"><div class="vp-empty">${chapters ? "Plan finished. Ready for the next one?" : "No upgrades planned yet."}<a href="#/village/plan/edit">Plan upgrades →</a></div></section>${chapters}`;
+    buildRoad();
+    const left = road.end - road.now, blocked = road.units.some(u => u.blocked), goals = roadGoals();
+    return `${planTabs("progress")}<div class="vp-plan-title"><h1>My plan</h1><div>Started <b>${railDate.format(road.start * 1000)}</b></div></div>
+      <section class="vp-panel vp-summary"><div><div><strong id="vp-pct"></strong> <span id="vp-pct-label"></span></div><small id="vp-pct-count"></small></div>
+        <div><b>${left ? "Done by " + railDate.format(road.end * 1000) : "No timers left"}</b><small>${left ? compactTime(left) + " left" : "Import to confirm"}${blocked ? " · some steps can’t start yet" : ""}</small></div>
+        <div class="vp-summary-bar" aria-hidden="true"><i id="vp-pct-bar"></i><i id="vp-live-bar"></i></div></section>
+      ${roadPanel()}${goals}${chapters}
+      ${note(`Counts everything finished since the plan started, planned or not. A batch of unplanned walls counts once. ${
+        road.units.some(u => u.loot) ? "Walls, equipment and helpers have no timer, so they’re spread evenly up to the finish date. " : ""}Builder rows are estimates, since exports don’t say who did what.`)}`;
+  }
+  function finishedPanel() {
+    const { timers } = forecast(visible(), []);
+    const same = new Map();
+    for (const e of finishedSoFar(timers).list.reverse()) {
+      const key = [e.id, e.target, e.after, e.end, !!e.planned].join(), first = same.get(key);
+      if (first) first.n += e.n || 1;
+      else same.set(key, { ...e, n: e.n || 1 });
+    }
+    const list = [...same.values()];
+    const line = e => { const r = entryItem(e); return `<div class="vp-row">${icon(r)}<div><strong>${name(r)} → ${e.target}${e.n > 1 ? ` ×${fmt(e.n)}` : ""}</strong>
+      <small>${esc(finishedWhen(e))}</small></div>${e.planned ? '<small class="vp-planned-tag">Planned</small>' : ""}</div>`; };
+    return `<section class="vp-panel vp-finished">${heading("Finished upgrades", counter(list))}
+      ${list.slice(0, 8).map(line).join("") || note("Finished upgrades appear here after your next import.")}
+      ${list.length > 8 ? `<details><summary>Show ${fmt(Math.min(list.length, 300) - 8)} more</summary>${list.slice(8, 300).map(line).join("")}</details>` : ""}</section>`;
+  }
   function history() {
     const all = active.exports;
     const saved = `<section class="vp-panel">${heading("Saved exports", counter(all))}
@@ -1193,7 +1535,7 @@ const Planner = (() => {
       ${all.slice(1).map((x, i) => `<button data-compare="${i+1}" class="vp-line" aria-pressed="${compare === i+1}">${dates(x.timestamp)}<small>${compare === i+1 ? "Selected" : "Compare"}</small></button>`).join("")}
       </section>`;
     if (all.length < 2)
-      return `<h1>History</h1>${saved}${note("Import a second export for this player to compare levels.")}`;
+      return `<h1>History</h1>${finishedPanel()}${saved}${note("Import a second export for this player to compare levels.")}`;
     const before = M.inventory(all[compare], catalog).filter((r) => r.builder === builder),
       after = M.inventory(current(), catalog).filter((r) => r.builder === builder);
     const levels = (list, id) => {
@@ -1210,7 +1552,7 @@ const Planner = (() => {
     const changed = [...new Map([...before, ...after].map((r) => [r.id, r])).values()].filter(
       (r) => levels(before, r.id) !== levels(after, r.id),
     );
-    return `<h1>History</h1><div class="vp-columns"><div class="vp-panel">${heading("Village changes")}
+    return `<h1>History</h1><div class="vp-columns"><div>${finishedPanel()}<div class="vp-panel">${heading("Village changes")}
       <label class="vp-compare">Compare the latest export with<select id="vp-compare">${all
         .slice(1)
         .map(
@@ -1218,7 +1560,7 @@ const Planner = (() => {
             `<option value="${i + 1}" ${compare === i + 1 ? "selected" : ""}>${dates(x.timestamp)}</option>`,
         )
         .join("")}</select></label>
-      ${changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("") || note("No level or quantity changes between these exports.")}</div>${saved}</div>`;
+      ${changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("") || note("No level or quantity changes between these exports.")}</div></div><div>${saved}</div></div>`;
   }
   function importer() {
     return `${active ? "" : "<h1>Import</h1>"}<div class="${active ? "vp-columns" : "vp-single"}"><div class="vp-panel vp-box">${heading("Import village")}
@@ -1311,12 +1653,16 @@ const Planner = (() => {
     await ready();
     if (!location.hash.startsWith("#/village")) return;
     const tab = page();
+    // Open My plan on its progress once there is one. A fixed address keeps the view
+    // from switching while you add the first upgrades.
+    if (tab === "plan" && active && !planView())
+      window.history.replaceState(window.history.state, "", "#/village/plan/" + (hasProgress() ? "progress" : "edit"));
     header(tab);
     if (error) {
       app.innerHTML = note(esc(error) + " Reload to retry.");
       return;
     }
-    const views = new Map([["upgrades", upgrades], ["plan", plan], ["history", history]]);
+    const views = new Map([["upgrades", upgrades], ["plan", planView() === "progress" ? progress : plan], ["history", history]]);
     const display = tab === "cloud" ? () => VillageCloud.panel(active)
       : tab === "import" ? importer
       : active ? views.get(tab) || overview
@@ -1326,6 +1672,7 @@ const Planner = (() => {
     layoutChart();
     if ($("#vp-items")) refreshList();
     if ($("#vp-pick")) updatePicker();
+    if ($("#vp-date")) scrub();
     // Coming from an overview card, pick straight away for that builder.
     if (planNext && $("#vp-pick")) {
       selectedLane = +planNext.match(/^Builder (\d+)$/)?.[1] || null;
@@ -1352,10 +1699,10 @@ const Planner = (() => {
     }
     if (act === "paste") return ingest(JSON.parse($("#vp-json").value.trim()));
     if (act === "backup") {
-      const { exports, plan, events = [], boosts = [], goldPass = [], started = [] } = active;
+      const { exports, plan, events = [], boosts = [], goldPass = [], started = [], journey } = active;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts, goldPass, started })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts, goldPass, started, journey })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -1442,7 +1789,13 @@ const Planner = (() => {
         else plan.splice(index, 1);
       }
     } else return;
-    await save({ ...active, plan });
+    const next = { ...active, plan };
+    // The plan starts when its first upgrade is added.
+    if (plan.some(g => g.builder === builder) && !active.plan.some(g => g.builder === builder))
+      next.journey = { ...active.journey, starts: active.journey.starts.map((t, n) => n === Number(builder) ? Math.floor(Date.now() / 1000) : t) };
+    const finished = act === "remove" ? finishPlans(next) : [];
+    await save(next);
+    if (finished.length) toast(finished.map(finishedToast).join(" · "));
     if (act === "add") toast("Added to " + (plan.at(-1).builder ? "Builder Base" : "Home Village") + " plan");
   }
   async function run(fn) {
@@ -1494,7 +1847,7 @@ const Planner = (() => {
     const el = track.querySelector(".vp-gantt");
     const day = parseFloat(getComputedStyle(el).getPropertyValue("--day"));
     const origin = el.getBoundingClientRect().left;
-    const timeAt = (x) => board.now + (x - origin) / day * 86400;
+    const timeAt = (x) => board.from + (x - origin) / day * 86400;
     const bars = [...el.querySelectorAll("[data-drag]")].sort((a,b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
     const index = bars.findIndex((bar) => {
       const box = bar.getBoundingClientRect();
@@ -1531,7 +1884,7 @@ const Planner = (() => {
     }
     if (!best) return;
     return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins,
-      mark: (best.job.start - board.now) / 86400 * day, label: best.job.worker + " · " + shortDate(best.job.start) };
+      mark: (best.job.start - board.from) / 86400 * day, label: best.job.worker + " · " + shortDate(best.job.start) };
   }
   let drag;
   function paintDrag() {
@@ -1660,7 +2013,7 @@ const Planner = (() => {
     const upNext = e.target.closest("[data-plan-next]");
     if (upNext) {
       planNext = overviewBoard.timers[+upNext.dataset.planNext].worker || "Builder";
-      location.hash = "#/village/plan";
+      location.hash = "#/village/plan/edit";
       return;
     }
     const boost = e.target.closest("[data-boost]");
@@ -1672,7 +2025,7 @@ const Planner = (() => {
       const scroll = $(".vp-scroll");
       const start = active.events[+jump.dataset.showEvent].start;
       const day = parseFloat(getComputedStyle(scroll.firstElementChild).getPropertyValue("--day"));
-      scroll.scrollLeft = Math.max(0, (start - board.now) / 86400 * day - scroll.clientWidth * .12);
+      scroll.scrollLeft = Math.max(0, (start - board.from) / 86400 * day - scroll.clientWidth * .12);
       scroll.scrollIntoView({block:"center"});
       return;
     }
@@ -1693,6 +2046,21 @@ const Planner = (() => {
     }
     const block = e.target.closest("[data-block]");
     if (block) return inspect(block);
+    const past = e.target.closest("[data-past]");
+    if (past) return inspectPast(past);
+    const bar = e.target.closest("[data-road]");
+    if (bar) return showRoadBar(bar);
+    const range = e.target.closest("[data-road-range]");
+    if (range) {
+      wholePlan = range.dataset.roadRange === "all";
+      const at = +$("#vp-date").value;
+      $(".vp-road").outerHTML = roadPanel();
+      scrub(at);
+      return;
+    }
+    if (e.target.closest("[data-today]")) return scrub(road.now);
+    const chapter = e.target.closest("[data-chapter]");
+    if (chapter) return editChapter(+chapter.dataset.chapter);
     const chip = e.target.closest("[data-list-group],[data-list-sub],[data-list-capped]");
     if (chip) {
       if (chip.hasAttribute("data-list-capped")) showCapped = !showCapped;
@@ -1755,6 +2123,11 @@ const Planner = (() => {
     }
   });
   document.addEventListener("input", (e) => {
+    if (e.target.id === "vp-date") {
+      const at = +e.target.value;
+      cancelAnimationFrame(road.frame);
+      road.frame = requestAnimationFrame(() => { if ($("#vp-date")) scrub(at); });
+    }
     if (e.target.id === "vp-search") {
       search = e.target.value;
       refreshList();
