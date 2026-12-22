@@ -28,7 +28,7 @@ Progress counts every upgrade finished since the plan's first upgrade was added,
 
 When an import completes every planned upgrade, the plan moves to Finished plans, where it can be renamed or deleted. History lists all finished upgrades.
 
-Sync sends the newest 1,000 finished upgrades. A Worker deployed before this feature ignores them, so other devices rebuild history from the synced exports until the Worker is redeployed.
+Sync sends the newest 1,000 finished upgrades, along with finished plans and plan start times. Loading keeps older entries already on the device.
 
 ## Builder schedule
 
