@@ -45,7 +45,7 @@ const Planner = (() => {
     `<button type="button" class="${cls}" data-v="${act}" data-i="${esc(id)}">${label}</button>`;
   const heading = (name, side = "") => `<div class="vp-title"><h2>${name}</h2>${side}</div>`;
   const note = (msg) => `<p class="vp-muted">${msg}</p>`;
-  const tag = () => (active?.tag === "#DEMO" ? "Sample village" : active?.tag);
+  const title = () => M.villageName(active);
   function toast(msg, undo) {
     let el = $("#vtoast");
     if (!el) {
@@ -114,6 +114,7 @@ const Planner = (() => {
   async function write(next, remove = false, meta) {
     if (!remove) {
       next.plan = M.checkPlan(next.plan);
+      next.name = M.checkName(next.name);
       next.events = M.checkEvents(next.events);
       next.boosts = M.checkBoosts(next.boosts);
       next.goldPass = M.checkGoldPass(next.goldPass);
@@ -226,10 +227,11 @@ const Planner = (() => {
     const key = snapshots[0].tag;
     if (snapshots.some((x) => x.tag !== key)) throw Error("Backups must contain one village.");
     const prior = villages.find((v) => v.tag === key);
-    if (backup && prior && !confirm("Merge this history and replace the local plan for " + key + "?")) return;
+    if (backup && prior && !confirm("Merge this history and replace the local plan for " + M.villageName(prior) + "?")) return;
     const next = {
       ...prior,
       tag: key,
+      name: (backup && M.checkName(input.name)) || prior?.name,
       plan: backup ? M.checkPlan(input.plan) : prior?.plan || [],
       events: backup && input.events !== undefined ? M.checkEvents(input.events) : prior?.events || [],
       boosts: backup && input.boosts !== undefined ? M.checkBoosts(input.boosts) : prior?.boosts || [],
@@ -272,7 +274,7 @@ const Planner = (() => {
     ready().then(() => {
       if (active && $("#vp-summary"))
         $("#vp-summary").textContent =
-          tag() + " · " + active.plan.length + " in plan · " + active.exports.length + " exports";
+          title() + " · " + active.plan.length + " in plan · " + active.exports.length + " exports";
     });
   }
   async function category() {
@@ -296,7 +298,7 @@ const Planner = (() => {
       const badge = document.createElement("span");
       badge.className = "vp-owned";
       badge.textContent = "Yours · " + (low === high ? low : low + "–" + high);
-      badge.title = tag() + " · " + sum(own) + " owned";
+      badge.title = title() + " · " + sum(own) + " owned";
       if (own.every((r) => r.cap && r.level >= r.cap)) badge.classList.add("vp-max");
       label.append(badge);
     }
@@ -340,7 +342,7 @@ const Planner = (() => {
     $("#vp-detail")?.remove();
     app.insertAdjacentHTML(
       "afterbegin",
-      `<div id="vp-detail" class="vp vp-panel">${heading(`<a href="#/village">${esc(tag())}</a>`, "Your levels")}${own.map((r) => row(r, true)).join("")}${remaining(own)}</div>`,
+      `<div id="vp-detail" class="vp vp-panel">${heading(`<a href="#/village">${esc(title())}</a>`, "Your levels")}${own.map((r) => row(r, true)).join("")}${remaining(own)}</div>`,
     );
   }
   function icon(r) {
@@ -386,6 +388,7 @@ const Planner = (() => {
   }
   // Line icons for controls that have no room for words.
   const glyph = (path, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  const pencil = glyph('<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', 13);
   const eventIcon = glyph('<path d="M5 6h14v14H5zM5 10h14M9 3v4m6-4v4m-3 5.5v5M9.5 15h5"/>', 20);
   const binIcon = glyph('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>');
   const plusIcon = glyph('<path d="M12 5v14M5 12h14"/>');
@@ -559,7 +562,7 @@ const Planner = (() => {
     const queue = `<section class="vp-panel vp-up-next">${heading("Up next", counter(planned) + '<a href="#/village/plan">My plan →</a>')}
       ${planned.slice(0, 3).map(g => g.indices ? equipmentRow(g) : goalRow(g)).join("") || emptyPlan()}</section>`;
     return `<section class="vp-hero">
-      <div><small>${esc(tag())} &nbsp; / &nbsp; ${builder ? "Builder Base" : "Home Village"}</small>
+      <div><small>${active.tag === "#DEMO" ? title() : `<button type="button" data-rename title="${active.name ? `${esc(active.tag)} · Change nickname` : "Add a nickname"}">${esc(title())}${pencil}</button>`} &nbsp; / &nbsp; ${builder ? "Builder Base" : "Home Village"}</small>
         <h1>${esc(hall.name)} ${hall.level}</h1>
         <p id="vp-next">${nextUpgrade(timers)}</p>
         <a href="#/village/upgrades">Browse upgrades →</a>
@@ -784,6 +787,18 @@ const Planner = (() => {
     box.onclose = () => box.remove();
     box.showModal();
     return box;
+  }
+  function rename() {
+    const box = dialog("Village nickname", `<form class="vp-event-form"><label>Nickname<input name="name" maxlength="${M.nameLimit}" autocomplete="off" value="${esc(active.name || "")}" placeholder="${esc(active.tag)}" autofocus></label>
+      ${note("The game’s export only has your player tag, so you can type your village’s name here. Leave it empty to show the tag.")}
+      <div class="vp-buttons"><button class="vp-primary">Save</button></div></form>`);
+    const field = $("input", box);
+    field.select();
+    $("form", box).onsubmit = e => {
+      e.preventDefault();
+      box.close();
+      if (M.checkName(field.value) !== (active.name || "")) run(() => save({ ...active, name: field.value }));
+    };
   }
   function chooseUpgrade(top = "All", category = "", reveal = false) {
     const all = board.displayChoices;
@@ -1697,8 +1712,8 @@ const Planner = (() => {
       ${active ? "" : button("demo", "Try a sample village →", "", "vp-sample")}</div>
       ${
         active
-          ? `<div class="vp-panel vp-box">${heading(esc(tag()), `<small>${active.exports.length} saved</small>`)}
-      <div class="vp-buttons">${button("backup", "Download backup")}${button("delete", "Remove from device", "", "vp-danger")}</div></div>`
+          ? `<div class="vp-panel vp-box">${heading(esc(title()), `<small>${active.name ? esc(active.tag) + " · " : ""}${active.exports.length} export${active.exports.length === 1 ? "" : "s"} saved</small>`)}
+      <div class="vp-buttons">${active.tag === "#DEMO" ? "" : `<button type="button" data-rename>${active.name ? "Change nickname" : "Add a nickname"}</button>`}${button("backup", "Download backup")}${button("delete", "Remove from device", "", "vp-danger")}</div></div>`
           : ""
       }</div>`;
   }
@@ -1761,7 +1776,7 @@ const Planner = (() => {
       `<button data-v="${key}" aria-pressed="${builder === Boolean(i)}">${i ? 'Builder<span class="vp-long"> Base</span>' : 'Home<span class="vp-long"> Village</span>'}</button>`
     ).join("");
     const options = villages.map((v) =>
-      `<option ${v === active ? "selected" : ""} value="${esc(v.tag)}">${v.tag === "#DEMO" ? "Sample village" : esc(v.tag)}</option>`
+      `<option ${v === active ? "selected" : ""} value="${esc(v.tag)}">${esc(M.villageName(v))}${v.name && villages.some((x) => x !== v && x.name === v.name) ? ` (${esc(v.tag)})` : ""}</option>`
     ).join("");
     const importLink = `<a class="vp-primary" href="#/village/import">Import</a>`;
     if (tab === "plan") return `<div class="vp-toolbar vp-plan-bar"><div class="vp-base">${bases}</div>${planTabs(planView())}
@@ -1828,10 +1843,10 @@ const Planner = (() => {
     }
     if (act === "paste") return ingest(JSON.parse($("#vp-json").value.trim()));
     if (act === "backup") {
-      const { exports, plan, events = [], boosts = [], goldPass = [], started = [], journey } = active;
+      const { name, exports, plan, events = [], boosts = [], goldPass = [], started = [], journey } = active;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-2", exports: H.pack(exports), plan, events, boosts, goldPass, started, journey })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-2", name, exports: H.pack(exports), plan, events, boosts, goldPass, started, journey })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -1839,7 +1854,7 @@ const Planner = (() => {
       return;
     }
     if (act === "delete") {
-      if (confirm(`Remove ${tag()} and all its exports and plans from this browser?${active.cloud ? " Its cloud copy stays in your account." : ""}`)) {
+      if (confirm(`Remove ${title()} and all its exports and plans from this browser?${active.cloud ? " Its cloud copy stays in your account." : ""}`)) {
         VillageCloud.forget(active.tag);
         await save(active, true, true);
       }
@@ -2250,6 +2265,7 @@ const Planner = (() => {
       show().then(() => window.scrollTo(0, 0));
       return;
     }
+    if (e.target.closest("[data-rename]")) return rename();
     const b = e.target.closest("button[data-v]");
     if (!b) return;
     if (b.dataset.v === "file") return $("#vp-file").click();

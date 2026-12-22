@@ -147,6 +147,29 @@ test("plan settings survive uploads and older clients, and invalid entries canno
   assert.deepEqual(cleared.boosts, []);
   assert.deepEqual(cleared.goldPass, []);
 });
+test("a nickname is saved, survives uploads and older clients, and names the messages", async () => {
+  const { post, session, env } = setup();
+  await session("a");
+  const raw = village(), body = { tag: raw.tag, exports: [raw], plan: [] }, named = async () => (await post("account")).villages[0].name;
+  let { rev } = await post("sync", { ...body, rev: 0 });
+  assert.equal(await named(), "");
+  await post("sync", { ...body, rev, name: "x".repeat(31) }, "a", 400);
+  await post("sync", { ...body, rev, name: 5 }, "a", 400);
+  ({ rev } = await post("sync", { ...body, rev, name: "  Main\n *base* " }));
+  ({ rev } = await post("sync", { ...body, rev }));
+  await post("v1/exports", raw, (await post("token")).key);
+  assert.equal((await post("pull", { tag: raw.tag })).name, "Main *base*");
+  assert.equal(await named(), "Main *base*");
+  await post("hooks/save", { url: hook, name: "Discord", settings: settings() });
+  await post("hooks/save", { url: "https://automation.somewhere.net/hook", settings: settings() });
+  const { sent, send } = receiver();
+  await dispatch(env, raw.timestamp + 100, send);
+  const text = sent.find((m) => m.json.content).json.content, data = sent.find((m) => m.json.data).json.data;
+  assert(text.includes("\n-# Main \\*base\\* · From your export"));
+  assert.deepEqual([data.village, data.name], ["#TEST", "Main *base*"]);
+  ({ rev } = await post("sync", { ...body, rev: rev + 1, name: "" }));
+  assert.equal(await named(), "");
+});
 test("account isolation, scope and quota", async () => {
   const { post, session } = setup();
   await session("a");

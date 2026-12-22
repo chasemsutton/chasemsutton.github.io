@@ -35,6 +35,20 @@ test("different changes on both sides need a choice", () => {
   assert.deepEqual(times(reconcile(here, there, "device")), [200, 100]);
   assert(reconcile(here, village([200, 100], [goal(6)]))); // The same change isn't a conflict.
 });
+test("a nickname combines by itself, even while the plan needs a choice", () => {
+  const start = village([100], [goal(5)], { name: "Main" }), name = (r) => r.next.name;
+  const renamed = reconcile(synced(village([100], [goal(5)], { name: "Farm" }), start), village([100], [goal(6)], { name: "Main" }));
+  assert.deepEqual([name(renamed), renamed.next.plan, renamed.clean], ["Farm", [goal(6)], false]);
+  const elsewhere = reconcile(synced(village([100], [goal(7)], { name: "Main" }), start), village([100], [goal(5)], { name: "War" }));
+  assert.deepEqual([name(elsewhere), elsewhere.next.plan], ["War", [goal(7)]]);
+  assert.deepEqual([name(reconcile(synced(start, start), village([100], [goal(5)]))), reconcile(synced(start, start), start).clean], ["", true]); // Taken off elsewhere.
+  const here = synced(village([100], [goal(6)], { name: "Farm" }), start), there = village([100], [goal(7)], { name: "Main" });
+  assert.equal(reconcile(here, there), null);
+  assert.deepEqual([name(reconcile(here, there, "cloud")), reconcile(here, there, "cloud").clean], ["Farm", false]);
+  // Villages saved before nicknames existed.
+  assert.equal(name(reconcile(village([100]), start)), "Main");
+  assert.equal(name(reconcile({ ...village([100]), cloud: { base: {} } }, start)), "Main");
+});
 test("a started upgrade the newer export includes isn't a change", () => {
   const begun = { id: 1, builder: false, target: 2, start: 150, seconds: 9 }, start = village([100], [goal(5)], { started: [begun] });
   const result = reconcile(synced(start, start), village([200, 100], [goal(6)], { started: [] }));

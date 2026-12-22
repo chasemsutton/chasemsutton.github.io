@@ -8,7 +8,7 @@ const VillageCloud = (() => {
       : location.origin === "https://chasemsutton.github.io"
         ? PREVIEW_API
         : "";
-  const S = VillageSync, demoTag = "#DEMO";
+  const M = VillageModel, S = VillageSync, demoTag = "#DEMO";
   // Stay signed in on this device until you sign out or a month passes without a visit.
   const remembered = "cr.cloud", unwanted = "cr.cloudSkip";
   const recall = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
@@ -51,7 +51,7 @@ const VillageCloud = (() => {
   async function fetchVillage(tag) {
     const data = await call("/pull", { tag });
     const exports = VillageHistory.unpack(data.exports);
-    exports.forEach(VillageModel.check);
+    exports.forEach(M.check);
     return { ...data, exports };
   }
   async function pull(v, tag, now, keep) {
@@ -78,7 +78,8 @@ const VillageCloud = (() => {
       pass: loadGoldPass(),
     });
     if (there) there.rev = result.rev;
-    else account.villages.push({ tag: v.tag, rev: result.rev });
+    else account.villages.push(there = { tag: v.tag, rev: result.rev });
+    there.name = base.name;
     await host.mark(v.tag, { localOnly: false, cloud: { owner: auth.owner, rev: result.rev, base, times, version: v.version } });
   }
   // One pass over every village. `now` means the person asked, so nothing is being edited.
@@ -95,8 +96,8 @@ const VillageCloud = (() => {
       if (!there && v.cloud) {
         // Taken out of the cloud from another device. Don't put it back.
         await host.mark(v.tag, { localOnly: true, cloud: undefined });
-        host.toast(v.tag + " is now only on this device");
-      } else if (there && there.rev !== v.cloud?.rev) {
+        host.toast(M.villageName(v) + " is now only on this device");
+      } else if (there && (there.rev !== v.cloud?.rev || (there.name || "") !== (v.cloud.base?.name || ""))) {
         if (conflicts.has(v.tag)) continue;
         if (now || host.idle()) await pull(v, v.tag, now);
         if (!conflicts.has(v.tag)) later = true;
@@ -197,17 +198,18 @@ const VillageCloud = (() => {
     return v.cloud ? line("<b>Cloud saves are paused.</b> Sign in to keep this village up to date everywhere.", open("Sign in") + btn("local", "Keep on this device", "", i))
       : line("<b>Only saved in this browser.</b> Turn on cloud saves to back it up and use it on your other devices.", open("Turn on") + btn("local", "Keep on this device", "", i));
   }
+  const named = (v, about) => `<span>${esc(M.villageName(v))}<small>${v.name ? esc(v.tag) + " · " : ""}${about}</small></span>`;
   function saves() {
     const list = host.villages().map((v, i) => ({ v, i })).filter(({ v }) => v.tag !== demoTag), tags = new Set(list.map(({ v }) => v.tag));
     const away = account.villages.map((v, i) => ({ ...v, i })).filter((v) => !tags.has(v.tag));
     const rows = list.map(({ v, i }) => {
       const other = v.cloud && v.cloud.owner !== auth.owner && !v.localOnly;
-      return `<li><label><input type="checkbox" role="switch" data-cloud-keep="${i}" ${stays(v) ? "" : "checked"}><span>${esc(v.tag)}<small>${other ? "Saved to another account" : state(v)}</small></span></label>
+      return `<li><label><input type="checkbox" role="switch" data-cloud-keep="${i}" ${stays(v) ? "" : "checked"}>${named(v, other ? "Saved to another account" : state(v))}</label>
         ${conflicts.has(v.tag) && !stays(v) ? `<div class="vp-buttons">${btn("keep-device", "Keep this device’s plan", "", i)}${btn("keep-cloud", "Keep the other plan", "", i)}</div>` : ""}</li>`;
     });
     return box("Cloud saves", `<p>On for every village. Changes save by themselves and show up on your other devices. Turn one off to keep it on this device only.</p>
       ${trouble ? `<p class="vp-hook-problem">${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p>` : ""}
-      <ul class="vp-cloud-list">${rows.join("")}${away.map((v) => `<li><span>${esc(v.tag)}<small>In the cloud, not on this device</small></span>${btn("load", "Load", "", v.i)}</li>`).join("")}</ul>
+      <ul class="vp-cloud-list">${rows.join("")}${away.map((v) => `<li>${named(v, "In the cloud, not on this device")}${btn("load", "Load", "", v.i)}</li>`).join("")}</ul>
       ${list.length ? "" : '<a href="#/village/import">Import a village →</a>'}
       <p class="vp-muted">${account.villages.length} of 5 villages · Latest ${S.exportLimit} exports each · You stay signed in on this device</p>
       <div class="vp-buttons">${btn("refresh", "Sync now")}${btn("logout", "Sign out")}</div>`);
@@ -219,7 +221,7 @@ const VillageCloud = (() => {
       return sync({ now: true });
     }
     const there = v.cloud?.owner === auth.owner && account.villages.some((x) => x.tag === v.tag);
-    if (there && !confirm(`Keep ${v.tag} on this device only? Its cloud copy and notifications will be removed. Other devices keep their own copy.`)) return;
+    if (there && !confirm(`Keep ${M.villageName(v)} on this device only? Its cloud copy and notifications will be removed. Other devices keep their own copy.`)) return;
     const { cloud } = v;
     await host.mark(v.tag, { localOnly: true, cloud: undefined });
     conflicts.delete(v.tag);
@@ -249,7 +251,7 @@ const VillageCloud = (() => {
   const moment = (t) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   function hookRow(h, i) {
     const { events, tag, quiet } = h.settings;
-    const about = [h.kind === "discord" ? "Discord" : "Webhook", ...(tag ? [tag] : []), ...(quiet ? [`Quiet ${clock(quiet.from)} to ${clock(quiet.to)}`] : [])];
+    const about = [h.kind === "discord" ? "Discord" : "Webhook", ...(tag ? [M.villageName(account.villages.find((v) => v.tag === tag) || { tag })] : []), ...(quiet ? [`Quiet ${clock(quiet.from)} to ${clock(quiet.to)}`] : [])];
     const state = h.paused ? `Paused after failing. ${h.error}. Send a test to turn it back on.`
       : h.error ? `Last try failed. ${h.error}.` : h.sent ? "Last sent " + moment(h.sent) : "Nothing sent yet";
     return `<li><div class="vp-hook-top"><div><strong>${esc(h.name)}</strong><small>${esc(about.join(" · "))}</small></div>
@@ -263,7 +265,7 @@ const VillageCloud = (() => {
     timestamp: "2026-12-22T18:00:00.000Z",
     text: "Cannon level 15 should be done. Builder 3 is free. Next: Air Defense level 12 for 5,000,000 Gold.",
     data: {
-      village: "#TAG", base: "home", exported: "2026-12-22T09:30:00.000Z",
+      village: "#TAG", name: "Your nickname", base: "home", exported: "2026-12-22T09:30:00.000Z",
       upgrade: { id: 1000008, name: "Cannon", level: 15 }, worker: "Builder 3",
       next: { id: 1000012, name: "Air Defense", level: 12, starts: "2026-12-22T18:00:00.000Z", seconds: 604800, costs: [{ resource: "Gold", amount: 5000000 }] },
     },
@@ -285,13 +287,13 @@ const VillageCloud = (() => {
     const quiet = s.quiet || { from: 1320, to: 420 };
     const form = $("form", dialog(hook ? "Edit " + esc(hook.name) : "Add a destination", `<form class="vp-event-form vp-hook-form">
         <label>${hook ? "New address" : "Discord webhook or https:// address"}<input name="url" type="password" autocomplete="off" spellcheck="false" ${hook ? "" : "required"} placeholder="${hook ? "Leave empty to keep the current one" : "https://discord.com/api/webhooks/…"}"></label>
-        ${hook ? "" : '<p class="vp-muted">In Discord, open the channel’s settings, then Integrations, Webhooks, New Webhook, Copy Webhook URL. Messages show your player tag and upgrades, so pick a channel you control.</p>'}
+        ${hook ? "" : '<p class="vp-muted">In Discord, open the channel’s settings, then Integrations, Webhooks, New Webhook, Copy Webhook URL. Messages show your village’s tag or nickname and its upgrades, so pick a channel you control.</p>'}
         <label>Name<input name="name" maxlength="40" value="${esc(hook?.name || "")}" placeholder="Optional"></label>
         <fieldset class="vp-about"><legend>Tell me about</legend>
           ${Object.entries(choices).map(([key, [name, about, field, options]]) => `<div><label><input type="checkbox" name="events" value="${key}" ${s.events.includes(key) ? "checked" : ""}><span>${name}<small>${about}</small></span></label>
             ${field ? `<select name="${field}" aria-label="${name}: when">${options.map(([n, text]) => `<option value="${n}" ${s[field] === n ? "selected" : ""}>${text}</option>`).join("")}</select>` : ""}</div>`).join("")}
         </fieldset>
-        ${account.villages.length > 1 || s.tag ? `<label>Village<select name="tag"><option value="">All villages</option>${[...new Set([...account.villages.map((v) => v.tag), ...(s.tag ? [s.tag] : [])])].map((t) => `<option ${t === s.tag ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
+        ${account.villages.length > 1 || s.tag ? `<label>Village<select name="tag"><option value="">All villages</option>${[...account.villages, ...(!s.tag || account.villages.some((v) => v.tag === s.tag) ? [] : [{ tag: s.tag }])].map((v) => `<option value="${esc(v.tag)}" ${v.tag === s.tag ? "selected" : ""}>${esc(v.name ? `${v.name} (${v.tag})` : v.tag)}</option>`).join("")}</select></label>` : ""}
         <div class="vp-quiet"><label><input type="checkbox" name="quiet" ${s.quiet ? "checked" : ""}><span>Quiet hours<small>Messages wait until they end</small></span></label>
           <span><input type="time" name="from" aria-label="Quiet from" value="${timeValue(quiet.from)}"> to <input type="time" name="to" aria-label="Quiet until" value="${timeValue(quiet.to)}"></span></div>
         <p role="alert" class="vp-warning" hidden></p>

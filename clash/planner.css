@@ -55,6 +55,9 @@
 .vp-hero{position:relative;isolation:isolate;padding:30px 7% 30px 4%;min-height:224px;background:linear-gradient(90deg,#231f2a 2%,#272331ed 29%,#2f263544 62%,transparent 84%),url(ridge.svg) center 57%/cover;border-color:#56404a}
 .vp-hero>div{width:62%;overflow-wrap:anywhere}
 .vp-hero small{text-transform:uppercase;letter-spacing:1.5px;font-weight:650;color:#e0c8bb;font-size:12px}
+.vp .vp-hero [data-rename]{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin:-6px -8px;padding:6px 8px;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:none;text-align:left;overflow-wrap:anywhere;vertical-align:baseline}
+.vp .vp-hero [data-rename]:hover,.vp .vp-hero [data-rename]:focus-visible{background:#ffffff1c;color:white}
+.vp-hero [data-rename] svg{flex:none;opacity:.75}
 .vp-hero h1{font-weight:800;letter-spacing:-1.8px;font-size:clamp(32px,4.3vw,52px);margin:7px 0}
 .vp-hero p{margin-bottom:18px;color:#e4dfdf}
 .vp-hero b{color:white}

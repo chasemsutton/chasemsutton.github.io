@@ -160,6 +160,10 @@ try:
 
         # Backups carry it to another browser.
         page.goto(BASE + "#/village/import")
+        page.click("[data-rename]")
+        page.fill(".vp-dialog input", "Main village")
+        page.click(".vp-dialog .vp-primary")
+        expect(page.locator(".vp-box h2", has_text="Main village")).to_be_visible()
         with page.expect_download() as download:
             page.click('[data-v="backup"]')
         backup = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
@@ -169,7 +173,7 @@ try:
         other.goto(BASE + "#/village/import", wait_until="domcontentloaded")
         other.fill("#vp-json", json.dumps(backup))
         other.click('[data-v="paste"]')
-        expect(other.locator(".vp-hero")).to_be_visible()
+        expect(other.locator(".vp-hero")).to_contain_text("Main village")
         other.goto(BASE + "#/village/plan")
         expect(other.locator(".vp-chapters")).to_contain_text("Winter push")
 

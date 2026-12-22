@@ -8,7 +8,15 @@ globalThis.VillageModel = (() => {
   const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
   // The Builder Base tables number separate camp placements, not upgrade levels.
   const camp = (id) => id === 1000042 || id === 1000049;
+  const nameLimit = 30;
   const tagOK = (t) => typeof t === "string" && /^#[A-Z0-9]{2,23}$/.test(t);
+  // The game's export has a tag but no name, so a village can be given one.
+  function checkName(name = "") {
+    if (typeof name !== "string" || (name = name.replace(/[\s\p{Cc}]+/gu, " ").trim()).length > nameLimit)
+      throw Error(`Use up to ${nameLimit} characters for a nickname.`);
+    return name;
+  }
+  const villageName = (v) => (v.tag === "#DEMO" ? "Sample village" : v.name || v.tag);
   function check(raw) {
     if (
       !tagOK(raw?.tag) ||
@@ -374,5 +382,5 @@ globalThis.VillageModel = (() => {
   }
   return { groups, check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
     checkGoldPass, goldPassTiers, checkStarted, begin, checkSeats, carrySeats,
-    inventory, purchases, unlocks, needs, reach, hallNeeds, hallId, item, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
+    inventory, purchases, unlocks, needs, reach, hallNeeds, hallId, item, progress, candidate, remove, total, merge, demo, tagOK, nameLimit, checkName, villageName, cooldowns };
 })();

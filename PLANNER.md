@@ -6,6 +6,8 @@ The personal GitHub Pages site opens ClashPlan at `/clash/` or `/clash/#/village
 
 The planner stores exports and plans by tag in IndexedDB. Select Import to download or restore a single-village backup. Backups contain game data and plans, so keep them private. Import merges timestamps and restores the backed-up plan. Newer timestamps win and a duplicate cannot replace an existing snapshot. Timers are estimates. Costs apply Gold Pass and event discounts. Only owned items with a reference mapping count toward completion.
 
+The game's export has a player tag but no village name. Use the pencil beside the tag on Overview, or Import, to add a nickname of up to 30 characters. It replaces the tag in the planner and in Discord messages, syncs to other devices and is part of backups. An empty nickname shows the tag again.
+
 The accountless planner works without a Worker. Signing out of cloud sync leaves local history on the device. Use Import → Remove from device on a shared browser. The main site and preview have separate browser storage and passkeys.
 
 ## Overview
@@ -91,7 +93,7 @@ Keep real credentials out of this public Pages repository. The checked-in Worker
 
 Cloud saves are on by default. Once a device is signed in, every village except the sample uploads by itself two seconds after an edit, and changes from other devices load when the page opens, comes back into view or reconnects. Loading waits while a dialog, drag or text field is in use. A village can be kept on one device only, in Sync or from the overview while signed out. That removes its cloud copy, and other devices then keep theirs as device-only.
 
-`clash/sync.js` combines the two copies. Exports always merge. The edits both sides last agreed on are stored with the village, so a plan changed on one side wins by itself. If both changed, saving waits until one is chosen. An upload holds only the exports the cloud lacks. The Worker refuses a save made against an older revision, and the browser then loads and combines again. Edits made offline upload later.
+`clash/sync.js` combines the two copies. Exports always merge. The edits both sides last agreed on are stored with the village, so a plan changed on one side wins by itself. If both changed, saving waits until one is chosen. A nickname combines separately and never asks. If both sides renamed the village, the device that syncs last wins. An upload holds only the exports the cloud lacks. The Worker refuses a save made against an older revision, and the browser then loads and combines again. Edits made offline upload later.
 
 A session lasts 30 days from the last visit and its token is kept in this site's local storage, which every page on the same address can read. Signing out ends it. Limits are 25 accounts on the preview, 5 villages per account, 900 KB of packed exports per cloud village and 24 API uploads per village per UTC day. Accounts use a single discoverable passkey with user verification. Losing the passkey may lose cloud access. Use a synced passkey and keep backups.
 
@@ -99,7 +101,7 @@ POST raw game JSON to `/v1/exports` using `Content-Type: application/json` and `
 
 Notifications are opt-in and set up in Sync. An account can have five destinations, each a Discord webhook or another public https address, with its own choice of events, village and quiet hours. `worker/notifications.js` builds each destination's list of upcoming messages when a village or destination is saved, using the same scheduler as the timeline, so a message can name the free builder and the next planned upgrade with its cost. Hammer Jam style discounts switched on in the site menu are not sent to the Worker. A shared minute cron sends what is due.
 
-Discord gets one message for everything due. Other addresses get one JSON POST per alert with `type`, `timestamp`, `text` and `data`, signed as Standard Webhooks describes with a key shown once. A retried alert keeps its `webhook-id`. Private hosts, IP addresses, logins in the address and redirects are refused. Workers reject `redirect: "error"` without a compatibility flag, so requests use `manual` and count a redirect as a failure. Each alert is tried four times. Three lost alerts in a row, a 410, or a Discord webhook that no longer exists pauses the destination until a test succeeds or it is saved again. Addresses and signing keys are encrypted with HOOK_KEY. Alerts over an hour late are dropped. Delivery can be delayed, or repeated after an interruption.
+Discord gets one message for everything due. Other addresses get one JSON POST per alert with `type`, `timestamp`, `text` and `data` (`village` is the tag and `name` the nickname, if there is one), signed as Standard Webhooks describes with a key shown once. A retried alert keeps its `webhook-id`. Private hosts, IP addresses, logins in the address and redirects are refused. Workers reject `redirect: "error"` without a compatibility flag, so requests use `manual` and count a redirect as a failure. Each alert is tried four times. Three lost alerts in a row, a 410, or a Discord webhook that no longer exists pauses the destination until a test succeeds or it is saved again. Addresses and signing keys are encrypted with HOOK_KEY. Alerts over an hour late are dropped. Delivery can be delayed, or repeated after an interruption.
 
 ## Promotion after review
 

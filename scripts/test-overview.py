@@ -67,6 +67,19 @@ try:
         expect(tomorrow.locator(".vp-soon")).to_have_count(1)
         expect(tomorrow.locator(".vp-today")).to_have_count(0)  # Tomorrow despite <48h.
         expect(today.locator(".vp-today")).to_have_count(1)
+        # A nickname replaces the tag, survives a reload and can be taken off again.
+        def rename(name):
+            page.locator("[data-rename]").first.click()
+            page.fill(".vp-dialog input", name)
+            page.keyboard.press("Enter")
+            expect(page.locator("dialog[open]")).to_have_count(0)
+        hero = page.locator(".vp-hero [data-rename]")
+        expect(hero).to_have_text("#TEST123")
+        rename(" <b>Main</b>  & friends wide W")
+        expect(hero).to_have_text("<b>Main</b> & friends wide W")
+        page.reload(wait_until="domcontentloaded")
+        expect(hero).to_have_text("<b>Main</b> & friends wide W")
+        expect(page.locator("#vp-switch option:checked")).to_have_text("<b>Main</b> & friends wide W")
         for width in [320, 390, 402, 440, 768, 1280]:
             page.set_viewport_size({"width": width, "height": 900})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
@@ -76,6 +89,11 @@ try:
             assert research.first.bounding_box()["y"] > boxes[-1]["y"]
             assert page.locator(".vp-timers").first.evaluate("el=>[...el.querySelectorAll('*')].every(x=>getComputedStyle(x).textOverflow==='ellipsis'||x.scrollWidth<=x.clientWidth+1)")
         page.set_viewport_size({"width": 402, "height": 874})
+        rename("")
+        expect(hero).to_have_text("#TEST123")
+        page.select_option("#vp-switch", "#DEMO")
+        expect(hero).to_have_count(0)
+        page.select_option("#vp-switch", "#TEST123")
         before = long.locator("progress").evaluate("el=>el.value")
         page.evaluate("testNow+=110000")
         expect(page.locator('[data-cooldown].vp-ready')).to_have_count(4)

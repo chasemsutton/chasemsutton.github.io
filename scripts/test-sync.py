@@ -115,6 +115,23 @@ try:
         look(a)
         bars(a, 2)
 
+        # So does a nickname, both ways.
+        def rename(page, name):
+            tab(page, "")
+            page.click(".vp-hero [data-rename]")
+            page.fill(".vp-dialog input", name)
+            with page.expect_response(lambda r: r.url.endswith("/sync") and r.ok):
+                page.click(".vp-dialog .vp-primary")
+        rename(a, "Main village")
+        tab(b, "")
+        look(b)
+        expect(b.locator(".vp-hero")).to_contain_text("Main village")
+        rename(b, "War base")
+        look(a)
+        expect(a.locator(".vp-hero")).to_contain_text("War base")
+        tab(a, "plan/edit")
+        tab(b, "plan/edit")
+
         # It waits while something is open here.
         with b.expect_response(lambda r: r.url.endswith("/sync") and r.ok):
             add(b, "cannon")
@@ -168,6 +185,7 @@ try:
 
         # A village can leave the cloud. Other devices keep their copy.
         tab(b, "cloud")
+        expect(b.locator(".vp-cloud-list")).to_contain_text("War base")
         snap(b, "sync-page-wide")
         toggle = b.locator(".vp-cloud-list li", has_text="#SYNCTEST").locator("input")
         answers["accept"] = False
@@ -190,6 +208,8 @@ try:
         expect(a.locator("#vp-switch")).to_have_value("#HERE0NLY")
         tab(a, "cloud")
         expect(mine).to_contain_text("In the cloud, not on this device")
+        expect(mine).to_contain_text("War base")
+        snap(a, "sync-away")
         a.click('[data-v="cloud-load"]')
         expect(mine).to_contain_text("Saved to cloud")
 

@@ -216,16 +216,16 @@ const types = {
   event: "event.started",
   export: "export.old",
 };
-function discordBody(alerts, tag, test) {
+function discordBody(alerts, { tag, name }, test) {
   const lines = alerts.map((a) => (alerts.length > 1 ? "- " : "") + describe(a, (t) => `<t:${t}:f>`));
-  const foot = `\n-# ${tag} · From your export <t:${alerts[0].exported}:R>`;
+  const foot = `\n-# ${name ? name.replace(/[\\`*_~|<>[\]]/g, "\\$&") : tag} · From your export <t:${alerts[0].exported}:R>`;
   return {
     username: "ClashPlan",
     content: ((test ? "**Test** · " : "") + lines.join("\n")).slice(0, 1990 - foot.length) + foot,
     allowed_mentions: { parse: [] },
   };
 }
-function webhookBody(a, tag, zone, test) {
+function webhookBody(a, { tag, name }, zone, test) {
   const format = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const iso = (t) => new Date(t * 1000).toISOString();
   return {
@@ -235,6 +235,7 @@ function webhookBody(a, tag, zone, test) {
     text: (test ? "Test: " : "") + describe(a, (t) => format.format(t * 1000)),
     data: {
       village: tag,
+      ...(name && { name }),
       base: a.base,
       exported: iso(a.exported),
       ...(a.level && { upgrade: { id: a.id, name: a.name, level: a.level } }),
@@ -269,18 +270,18 @@ export async function sign(secret, id, stamp, body) {
 
 // ---- delivery ----
 // Sends one message. Returns "" or what went wrong; `gone` means it won't work again.
-async function deliver(env, hook, alerts, tag, now, send, test = false) {
+async function deliver(env, hook, alerts, village, now, send, test = false) {
   const url = await reveal(env.HOOK_KEY, hook.target, hook.owner);
   if (destination(url)?.url !== url) return { problem: "Address not allowed", gone: true };
   const { zone } = JSON.parse(hook.settings),
     headers = { "content-type": "application/json", "user-agent": "ClashPlan" };
   let body;
-  if (hook.kind === "discord") body = JSON.stringify(discordBody(alerts, tag, test));
+  if (hook.kind === "discord") body = JSON.stringify(discordBody(alerts, village, test));
   else {
     const [a] = alerts;
-    body = JSON.stringify(webhookBody(a, tag, zone, test));
+    body = JSON.stringify(webhookBody(a, village, zone, test));
     // The same alert keeps its ID when it is retried, so receivers can drop repeats.
-    const seed = encode([hook.id, tag, a.kind, a.at, a.id, a.level, a.name, a.worker, test && now].join("|"));
+    const seed = encode([hook.id, village.tag, a.kind, a.at, a.id, a.level, a.name, a.worker, test && now].join("|"));
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", seed))].slice(0, 16);
     const id = "msg_" + digest.map((b) => b.toString(16).padStart(2, "0")).join("");
     headers["webhook-id"] = id;
@@ -306,19 +307,20 @@ async function deliver(env, hook, alerts, tag, now, send, test = false) {
     return { problem: "No answer" };
   }
 }
+const nickname = "json_extract(v.plan,'$.name') nickname";
 export async function test(env, hook, now, send = fetch) {
-  const { results } = await env.DB.prepare("SELECT tag,jobs FROM queues WHERE hook=? ORDER BY due").bind(hook.id).all();
+  const { results } = await env.DB.prepare(`SELECT q.tag,q.jobs,${nickname} FROM queues q JOIN villages v USING(owner,tag) WHERE q.hook=? ORDER BY q.due`).bind(hook.id).all();
   // Show a real upgrade when there is one.
-  const queued = results.flatMap((q) => JSON.parse(q.jobs).map((job) => ({ tag: q.tag, job })))
+  const queued = results.flatMap((q) => JSON.parse(q.jobs).map((job) => ({ tag: q.tag, name: q.nickname, job })))
     .sort((a, b) => Number(b.job.kind === "finished") - Number(a.job.kind === "finished"))[0];
-  const { tag, job } = queued || {
+  const { tag, name, job } = queued || {
     tag: "#SAMPLE",
     job: {
       kind: "finished", at: now, exported: now, base: "home", id: 1000008, name: "Cannon", level: 15, worker: "Builder 3", planned: true,
       next: { id: 1000012, name: "Air Defense", level: 12, start: now, seconds: 604800, costs: [["Gold", 5000000]] },
     },
   };
-  const { problem } = await deliver(env, hook, [job], tag, now, send, true);
+  const { problem } = await deliver(env, hook, [job], { tag, name }, now, send, true);
   await env.DB.prepare(
     problem ? "UPDATE hooks SET error=? WHERE id=?" : "UPDATE hooks SET error=?,sent=?,fails=0,paused=0 WHERE id=?",
   ).bind(...(problem ? [problem, hook.id] : [null, now, hook.id])).run();
@@ -327,7 +329,7 @@ export async function test(env, hook, now, send = fetch) {
 export async function dispatch(env, now, send = fetch) {
   const sql = (s, ...args) => env.DB.prepare(s).bind(...args);
   const { results } = await sql(
-    `SELECT q.tag,q.rev,q.due,h.* FROM queues q JOIN hooks h ON h.id=q.hook
+    `SELECT q.tag,q.rev,q.due,${nickname},h.* FROM queues q JOIN hooks h ON h.id=q.hook JOIN villages v ON v.owner=q.owner AND v.tag=q.tag
     WHERE q.due<=? AND h.paused=0 ORDER BY q.due LIMIT 12`,
     now,
   ).all();
@@ -347,7 +349,7 @@ export async function dispatch(env, now, send = fetch) {
     const batches = !ready.length ? [] : hook.kind === "discord" ? [ready] : ready.slice(0, 3).map((j) => [j]);
     let result, wait = null;
     for (const batch of batches) {
-      result = await deliver(env, hook, batch, tag, now, send).catch(() => ({ problem: "Couldn't send" }));
+      result = await deliver(env, hook, batch, { tag, name: hook.nickname }, now, send).catch(() => ({ problem: "Couldn't send" }));
       if (result.problem) break;
       attempts = 0;
       jobs = jobs.filter((j) => !batch.includes(j));

@@ -194,7 +194,7 @@ async function handle(req, env) {
   }
   if (path === "/account") {
     await sql("UPDATE sessions SET expires=? WHERE hash=? AND expires<?", t + sessionLife, digest, t + sessionLife - 86400).run();
-    const { results } = await sql("SELECT tag,rev FROM villages WHERE owner=? ORDER BY tag", owner).all();
+    const { results } = await sql("SELECT tag,rev,coalesce(json_extract(plan,'$.name'),'') name FROM villages WHERE owner=? ORDER BY tag", owner).all();
     const hooks = await sql(
       "SELECT id,kind,name,settings,paused,sent,error FROM hooks WHERE owner=? ORDER BY created,id",
       owner,
@@ -306,6 +306,7 @@ async function handle(req, env) {
   if (new TextEncoder().encode(data).length > 900000) fail(413, "Cloud history exceeds 900 KB.");
   // Clients that don't know a setting leave the saved one alone.
   const checks = {
+    name: VillageModel.checkName,
     events: VillageModel.checkEvents,
     boosts: VillageModel.checkBoosts,
     goldPass: VillageModel.checkGoldPass,
