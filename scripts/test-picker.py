@@ -417,6 +417,13 @@ try:
         expect(hall).to_have_count(1)
         hall.click()
         expect(page.locator('#vp-inspect .vp-warning')).to_have_text(['Place first', 'Upgrade first'])
+        # The level sits in the picture's corner instead of covering it, and a short list says what it shows.
+        need = page.locator('#vp-inspect .vp-needed').last.locator('button').first
+        badge, art = (need.locator(x).bounding_box() for x in ('.vp-level', '.vp-art-image'))
+        assert badge['width'] < art['width'] * .6 and badge['height'] < art['height'] * .6, (badge, art)
+        expect(page.locator('#vp-inspect .vp-named button > span:last-child')).to_have_text(
+            page.locator('#vp-inspect .vp-named button').evaluate_all("e => e.map(x => x.title.replace(' level', '').replace(/ ×.*/, ''))"))
+        assert page.locator('#vp-inspect .vp-named button').count()
         missing = page.get_by_role('button', name='Firespitter ×2', exact=True)
         expect(missing).to_be_visible()
         # A missing building opens the picker with it chosen.

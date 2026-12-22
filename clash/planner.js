@@ -1318,10 +1318,11 @@ const Planner = (() => {
   // What a red bar is waiting for. Buildings show as pictures that open the picker.
   function alertStrip(g) {
     const halls = g.hallWarnings || [];
-    const tiles = (label, list) => list.length ? `<strong class="vp-warning">${label}</strong><div class="vp-needed">${list.map(n => {
+    // A few get their name beside the picture. A long list stays compact.
+    const tiles = (label, list) => list.length ? `<strong class="vp-warning">${label}</strong><div class="vp-needed ${list.length < 4 ? "vp-named" : ""}">${list.map(n => {
       const name = catalog[n.id].name.split("/")[0], label = name + (n.level ? ` level ${n.level}` : n.count > 1 ? ` ×${n.count}` : "");
       return `<button ${n.level ? "" : 'class="vp-place"'} data-need="${n.id}-${n.level || 1}" aria-label="${esc(label)}" title="${esc(label)}">${artwork(M.item(catalog, n.id, builder, 0, hallNow()), n.level || 1, false)}${
-        n.level ? "" : n.count > 1 ? `<b>×${n.count}</b>` : ""}</button>`;
+        n.level ? "" : n.count > 1 ? `<b>×${n.count}</b>` : ""}${list.length < 4 ? `<span>${esc(name)}${n.level ? " " + n.level : ""}</span>` : ""}</button>`;
     }).join("")}</div>` : "";
     const merges = planWarning({ mergeWarnings: g.mergeWarnings });
     return [g.conflicts.length && `<strong class="vp-warning">Conflict with ${esc(g.conflicts.join(", "))}</strong>`,
