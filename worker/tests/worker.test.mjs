@@ -124,7 +124,10 @@ test("plan settings survive uploads and older clients, and invalid entries canno
   const boosts = [{type:"tower", start:1700000000, count:1, repeat:"daily", zone:"America/Los_Angeles"}];
   const goldPass = [{pct:10, start:1700000000, repeat:"monthly", zone:"America/Los_Angeles"}];
   const body = {tag, exports:[raw], plan:[], rev:before.rev};
-  const {rev} = await post("sync", {...body, events, boosts, goldPass});
+  const journey = {log:[{id:28000000, builder:false, target:50, end:1700000000, start:1699000000, lane:2, planned:1}],
+    chapters:[{builder:false, name:"TH17 plan", hall:17, start:1690000000, end:1700000000, done:9, planned:4}], starts:[1700000500,0]};
+  const {rev} = await post("sync", {...body, events, boosts, goldPass, journey});
+  await post("sync", {...body, rev, journey:{log:[{id:1}]}}, "a", 400);
   await post("sync", {...body, rev, events:[{...events[0],end:1}]}, "a", 400);
   await post("sync", {...body, rev, boosts:[{...boosts[0],count:2}]}, "a", 400);
   await post("sync", {...body, rev, goldPass:[{...goldPass[0],pct:30}]}, "a", 400);
@@ -134,6 +137,7 @@ test("plan settings survive uploads and older clients, and invalid entries canno
   assert.deepEqual(after.events, events);
   assert.deepEqual(after.boosts, boosts);
   assert.deepEqual(after.goldPass, goldPass);
+  assert.deepEqual(after.journey, journey);
   await post("sync", {...body, rev:after.rev, events:[], boosts:[], goldPass:[]});
   const cleared = await post("pull", {tag});
   assert.deepEqual(cleared.events, []);
