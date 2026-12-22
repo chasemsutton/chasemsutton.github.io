@@ -25,6 +25,7 @@ try:
         context = browser.new_context(viewport={"width": 402, "height": 874},
                                       timezone_id="America/Los_Angeles", has_touch=True)
         page = context.new_page()
+        page.set_default_timeout(8000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("Date.now=()=>Date.parse('2026-12-20T23:30:00-08:00')")
@@ -101,8 +102,8 @@ try:
         page.wait_for_function("[...document.querySelectorAll('.vp-hero-rail:first-of-type .vp-art-image')].slice(0,2).every(x=>x.complete&&x.naturalWidth>0)")
         page.screenshot(path=str(ROOT.parent / "upgrade-cards.png"))
         page.goto("http://127.0.0.1:8795/#/village/plan/edit")
-        expect(page.locator('.vp-zoom [data-zoom]')).to_have_text(['Day', 'Week', 'Fit'])
-        expect(page.locator('.vp-zoom [aria-pressed="true"]')).to_have_text('Day')
+        expect(page.locator('.vp-chart [data-zoom]')).to_have_text(['Day', 'Week', 'Fit'])
+        expect(page.locator('.vp-chart .vp-zoom [aria-pressed="true"]')).to_have_text('Day')
         expect(page.locator('.vp-live[aria-label^="Archer Queen"] .vp-level-target.vp-level-blue')).to_be_visible()
         page.click('#vp-pick')
         page.select_option('[data-card-columns="picker"]', '3')
@@ -214,6 +215,28 @@ try:
         expect(queued).to_contain_text('Queued to 21')
         expect(queued.locator('.vp-level[title="Current level"]')).to_have_text('19')
         page.click('.vp-dialog [aria-label="Close"]')
+        # Resources: each range sums the upgrades that start in it; the plan total never changes.
+        cost = {n: CATALOG['1000008']['levels'][str(n)]['cost'] for n in (20, 21)}
+        for key in ['today', 'tomorrow', 'week']:
+            page.click(f'[data-need-range="{key}"]')
+            expect(page.locator(f'[data-need-range="{key}"]')).to_have_attribute('aria-pressed', 'true')
+            starts = page.evaluate('''key => {
+                const midnight = n => { const d = new Date(Date.now()); d.setHours(0,0,0,0); d.setDate(d.getDate()+n); return d.getTime(); };
+                const [from, to] = {today: [Date.now()-1000, midnight(1)], tomorrow: [midnight(1), midnight(2)], week: [Date.now()-1000, midnight(7)]}[key];
+                return [...document.querySelectorAll('.vp-block[data-drag]')].map(el => {
+                    const day = parseFloat(getComputedStyle(el).getPropertyValue('--day'));
+                    const start = Date.now() + el.offsetLeft / day * 86400000;
+                    return [el.getAttribute('aria-label').match(/Cannon → (\\d+)/)[1], start >= from && start < to];
+                });
+            }''', key)
+            assert len(starts) == 4, starts
+            need, total = sum(cost[int(n)] for n, inside in starts if inside), sum(cost[int(n)] for n, _ in starts)
+            row = page.locator('.vp-resource')
+            expect(row).to_have_count(1)
+            assert row.locator('b').inner_text() == f'{need:,}'.replace(',', ' '), (key, need, row.inner_text())
+            assert row.locator('strong').inner_text() == f'{total:,}'.replace(',', ' '), (key, total, row.inner_text())
+            expect(page.locator('.vp-resource-foot')).to_contain_text(f"{sum(i for _, i in starts)} start")
+            expect(page.locator('.vp-resource-foot')).to_contain_text('4 upgrades in plan')
         # Every date label and vertical line shares the same timestamp scale as jobs.
         for zoom in ['day', 'week', 'fit']:
             page.click(f'[data-zoom="{zoom}"]')
@@ -243,7 +266,7 @@ try:
         def position():
             return scroll.evaluate('''(el,mid)=>{
                 const day=parseFloat(getComputedStyle(el.firstElementChild).getPropertyValue('--day'));
-                const x=mid-el.getBoundingClientRect().left-el.querySelector('.vp-label').offsetWidth-30;
+                const x=mid-el.getBoundingClientRect().left-el.querySelector('.vp-label').offsetWidth-16;
                 return [day,(el.scrollLeft+x)/day];
             }''', midpoint)
         before = position()
@@ -265,8 +288,11 @@ try:
         assert page.evaluate('visualViewport.scale') == 1
         assert '12:00 AM' not in page.locator('.vp-axis').inner_text()
         assert page.locator('.vp-axis [data-time]:not(:first-child) small').first.inner_text() in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
+        expect(page.locator('[data-chart-scale="1.25"]')).to_be_hidden()  # Phones pinch instead.
+        page.set_viewport_size({"width": 700, "height": 874})
         page.click('[data-chart-scale="1.25"]')
         assert abs(position()[0]/before[0]-1.25)<.03
+        page.set_viewport_size({"width": 402, "height": 874})
         page.click('[data-zoom="day"]')
         assert page.locator('.vp-block').first.evaluate("el=>el.querySelector('.vp-bar-content').scrollWidth<=el.clientWidth")
         block = page.locator('.vp-block[data-drag="0"]')
@@ -390,8 +416,20 @@ try:
         hall = page.locator('.vp-block.vp-conflict[aria-label^="Town Hall → 18"]')
         expect(hall).to_have_count(1)
         hall.click()
-        expect(page.locator('#vp-inspect .vp-warning')).to_contain_text('Place first:')
-        expect(page.locator('#vp-inspect .vp-warning')).to_contain_text('Firespitter ×2')
+        expect(page.locator('#vp-inspect .vp-warning')).to_have_text(['Place first', 'Upgrade first'])
+        missing = page.get_by_role('button', name='Firespitter ×2', exact=True)
+        expect(missing).to_be_visible()
+        # A missing building opens the picker with it chosen.
+        missing.click()
+        expect(page.locator('#vp-pick-foot strong')).to_have_text('Firespitter')
+        page.keyboard.press('Escape')
+        # The details stand in for the Add button until they are closed.
+        expect(page.locator('#vp-pick')).to_be_hidden()
+        page.keyboard.press('Escape')
+        expect(page.locator('#vp-inspect')).to_be_hidden()
+        page.click('[data-show-conflict]')
+        expect(hall).to_have_attribute('aria-pressed', 'true')
+        page.click('[data-close-card]')
         page.click('#vp-pick')
         expect(page.locator('[data-option="1000086-0"]')).to_have_count(0)  # Kept out of the everyday groups.
         page.keyboard.press('Escape')
@@ -407,8 +445,52 @@ try:
         page.once('dialog', lambda d: d.accept())
         page.click('#vp-inspect [data-v="remove"]')
         expect(page.locator('.vp-block[aria-label^="Revenge Tower"]')).to_have_count(0)
+        # Steppers and the level menu agree, and three ore costs fit beside them.
+        page.click('#vp-pick')
+        page.fill('#vp-find', 'rage vial')
+        foot = page.locator('#vp-pick-foot')
+        expect(page.locator('[data-step="-1"]')).to_be_disabled()
+        page.click('[data-step="1"]')
+        expect(page.locator('#vp-through')).to_have_value('13')
+        expect(foot.locator('.vp-over .vp-level')).to_have_text('13')
+        page.click('[data-step="-1"]')
+        expect(page.locator('#vp-through')).to_have_value('12')
+        page.select_option('#vp-through', '18')
+        expect(foot.locator('.vp-over .vp-level')).to_have_text('18')
+        assert foot.locator('.vp-game-cost').count() >= 2
+        for width in [320, 360, 402, 1280]:
+            page.set_viewport_size({"width": width, "height": 874})
+            assert foot.evaluate('''el => {
+                const box = el.getBoundingClientRect(), parts = [...el.children].map(c => c.getBoundingClientRect()).filter(r => r.width);
+                const costs = [...el.querySelectorAll('.vp-game-cost')].map(c => c.getBoundingClientRect().right);
+                return parts.every((r, i) => r.right <= box.right && (!i || r.left >= parts[i-1].right - 1)) &&
+                    Math.max(...costs) <= el.querySelector('.vp-step').getBoundingClientRect().left;
+            }'''), width
+        page.set_viewport_size({"width": 402, "height": 874})
+        page.click('.vp-dialog [aria-label="Close"]')
+        # + on a bar offers its next level and sends it to the same builder.
+        page.click('[data-zoom="fit"]')
+        lane = page.locator('[data-track]').filter(has=page.locator('.vp-live[aria-label^="Archer Tower → 20"]'))
+        planned = lane.locator('[data-drag]').count()
+        lane.locator('.vp-live').click()
+        page.click('[data-add-after]')
+        expect(foot).to_contain_text('Archer Tower')
+        expect(foot).to_contain_text(lane.locator('.vp-label b').inner_text())
+        expect(page.locator('#vp-through')).to_have_value('21')
+        page.click('[data-v="queue"]')
+        expect(lane.locator('[data-drag][aria-label^="Archer Tower → 21"]')).to_have_count(1)
+        expect(lane.locator('[data-drag]')).to_have_count(planned + 1)
+        # Details and page fit at every width, with every control in reach.
+        for width in [320, 360, 402, 768, 1280]:
+            page.set_viewport_size({"width": width, "height": 874})
+            page.locator('.vp-block[data-drag]').first.click()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+            for control in page.locator('#vp-inspect button').all():
+                box = control.bounding_box()
+                assert box['x'] >= 0 and box['x'] + box['width'] <= width and box['height'] >= 30, (width, box)
+            page.click('[data-close-card]')
         assert not errors, errors
         browser.close()
-        print('Cards, timeline, scheduled boosts, Gold Pass, shop purchases, merge and Town Hall warnings and next-hall upgrades passed')
+        print('Cards, timeline, scheduled boosts, Gold Pass, shop purchases, merge and Town Hall warnings, next-hall upgrades, resources and bar details passed')
 finally:
     server.shutdown()

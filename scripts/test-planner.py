@@ -162,6 +162,7 @@ try:
         page.click('[data-zoom="day"]')
         job(0).click()
         expect(page.locator("#vp-inspect")).to_contain_text("Conflict with War")
+        page.click("[data-close-card]")
         page.click('[data-event="-1"]')
         page.fill('[name=title]',"Next season")
         for field,days in [("start",40),("end",44)]:

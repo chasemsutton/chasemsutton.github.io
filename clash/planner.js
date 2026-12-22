@@ -340,15 +340,23 @@ const Planner = (() => {
     }
   }
   const levelLegend = () => `<div class="vp-level-legend">${levelSquare("#")} Current ${levelSquare("#", "vp-level-blue")} Hall max ${levelSquare("#", "vp-level-gold")} Game max</div>`;
-  function gameCost(cost, format = amount => fmt(amount).replaceAll(",", " ")) {
-    return `<span class="vp-game-costs">${(cost?.costs || []).map(([resource, amount]) => {
-      const keys = resource.split(" or ");
-      return `<span class="vp-game-cost" aria-label="${esc(fmt(amount) + " " + resource)}" title="${esc(resource)}"><b>${format(amount)}</b>${keys.map(k => {
-        const key = k.replace(/^Builder /, "");
-        return RESOURCE_ICONS[key] ? img("https://static.wikia.nocookie.net/clashofclans/images/" + RESOURCE_ICONS[key], k, "resource-icon") : `<span>${esc(k)}</span>`;
-      }).join('<span class="vp-cost-or">or</span>')}</span>`;
-    }).join("")}</span>`;
+  const spaced = amount => fmt(amount).replaceAll(",", " ");
+  const resourceIcons = resource => resource.split(" or ").map(k => {
+    const key = k.replace(/^Builder /, "");
+    return RESOURCE_ICONS[key] ? img("https://static.wikia.nocookie.net/clashofclans/images/" + RESOURCE_ICONS[key], k, "resource-icon") : `<span>${esc(k)}</span>`;
+  });
+  function gameCost(cost, format = spaced) {
+    return `<span class="vp-game-costs">${(cost?.costs || []).map(([resource, amount]) =>
+      `<span class="vp-game-cost" aria-label="${esc(fmt(amount) + " " + resource)}" title="${esc(resource)}"><b>${format(amount)}</b>${
+        resourceIcons(resource).join('<span class="vp-cost-or">or</span>')}</span>`).join("")}</span>`;
   }
+  // Line icons for controls that have no room for words.
+  const glyph = (path, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  const importIcon = glyph('<path d="M12 3v12m0 0-5-5m5 5 5-5M4 14v6h16v-6"/>');
+  const eventIcon = glyph('<path d="M5 6h14v14H5zM5 10h14M9 3v4m6-4v4m-3 5.5v5M9.5 15h5"/>', 20);
+  const binIcon = glyph('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>');
+  const plusIcon = glyph('<path d="M12 5v14M5 12h14"/>');
+  const closeIcon = glyph('<path d="m7 7 10 10M17 7 7 17"/>');
   // Column-first order matches the two-row in-game equipment display.
   const equipmentLayout = {
     "Barbarian King": ["Barbarian Puppet", "Rage Vial", "Earthquake Boots", "Vampstache", "Giant Gauntlet", "Spiky Ball", "Blizzard Axe", "Snake Bracelet", "Stick Horse"],
@@ -415,7 +423,7 @@ const Planner = (() => {
     const seconds = Number.isFinite(u.seconds) ? Math.round(u.seconds * d.time) : null;
     const time = seconds === null ? "Time unknown" : seconds ? fmtDuration(seconds) : "Instant";
     const pass = GOLD_PASS_EXCLUDED.includes(category) ? 0 : goldPass;
-    return { costs, seconds, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time,
+    return { costs, seconds, pass, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time,
       ...(pass ? [`Gold Pass ${pass}%`] : [])].join(" · ") };
   }
   function row(r, compact = false) {
@@ -694,6 +702,7 @@ const Planner = (() => {
     a.r.group.localeCompare(b.r.group) || a.r.name.localeCompare(b.r.name) || a.level - b.level;
   let showUnavailable = false, listSub = "", showCapped = false, selectedLane = null, planNext = null;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
+  const isBuilderJob = p => B.track(p.r) === "Builder" && categoryOf(p.r) !== "equip";
   function pickLabel(p) {
     const state = p.unavailable || (p.gate ? `${p.r.unlock ? "Unlocks at" : "After"} ${hallTag(p.gate)}` : p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
       p.r.purchase ? p.r.merge ? "Merge" : "New purchase" : "");
@@ -702,7 +711,7 @@ const Planner = (() => {
     return `${at}<span class="vp-pick-name">${esc(p.r.name)}
       ${state ? `<small class="vp-pick-state">${esc(state)}</small>` : ""}</span>`;
   }
-  function composer() {
+  function gatherChoices() {
     const choices = new Map();
     for (const p of board.options) {
       const key = optionKey(p);
@@ -719,27 +728,46 @@ const Planner = (() => {
       unavailable: !r.cap ? "Level data pending" : r.level >= topLevel(r) ? "At cap" : `Queued to ${topLevel(r)}`,
       entry: entry(r),
     }))].sort(byPickerOrder);
-    return `<div class="vp-panel vp-compose">
-      <button id="vp-pick" aria-haspopup="dialog" aria-label="Choose upgrade"></button>
-      <label>Through<select id="vp-through"></select></label>
-      ${button("queue", "+ Add to plan", "", "vp-primary")}</div>`;
   }
-  function updatePicker() {
-    const p = board.choices.find(p => optionKey(p) === choice);
-    $("#vp-pick").innerHTML = p ? pickLabel(p) : "Browse your upgrades";
-    $("[data-v=queue]").disabled = !p;
-    $("[data-v=queue]").textContent = selectedLane && p && B.track(p.r) === "Builder" ? `+ Add to Builder ${selectedLane}` : "+ Add to plan";
-    $("#vp-through").disabled = !p;
+  // The foot of the picker holds the chosen upgrade and how far to take it.
+  function drawFoot() {
+    const foot = $("#vp-pick-foot"), p = board.choices.find(p => optionKey(p) === choice);
+    foot.hidden = !p;
+    foot.innerHTML = "";
+    if (!p) return;
     const levels = [];
-    for (let target = (p?.level || 0) + 1; p && target <= topLevel(p.r); target++) {
+    for (let target = p.level + 1; target <= topLevel(p.r); target++) {
       if (!catalog[p.r.id].levels[target]) break;
       const action = target === 1 && p.r.purchase ? p.r.merge ? "Merge · " : "Place · " : "";
       const hall = waitsFor(p.r, target);
       levels.push(`<option value="${target}">${action}Lv ${target}${hall ? ` · after ${hallTag(hall)}` : ""}</option>`);
     }
-    $("#vp-through").innerHTML = levels.join("");
-    if (p?.r.purchase && p.level === 0 && !p.r.merge && p.r.next.seconds === 0 && levels.length > 1)
-      $("#vp-through").value = "2";
+    foot.innerHTML = `${artwork(p.r, p.level, false)}
+      <div><strong>${esc(p.r.name)}</strong><span class="vp-cost-line"></span><small></small></div>
+      <span class="vp-step"><button data-step="-1" aria-label="One level less">−</button>
+        <span class="vp-over"><span aria-hidden="true"></span><select id="vp-through" aria-label="Last level to add">${levels.join("")}</select></span>
+        <button data-step="1" aria-label="One level more">+</button></span>
+      ${button("queue", "Add", "", "vp-primary")}`;
+    // A shop copy that is placed instantly starts at level 2, its first real upgrade.
+    setThrough(p.r.purchase && p.level === 0 && !p.r.merge && p.r.next.seconds === 0 && levels.length > 1 ? 2 : p.level + 1);
+  }
+  function setThrough(target) {
+    const foot = $("#vp-pick-foot"), p = board.choices.find(p => optionKey(p) === choice), select = $("#vp-through");
+    select.value = target;
+    const costs = new Map();
+    let seconds = 0;
+    for (let level = p.level + 1; level <= target; level++) {
+      const step = price(catalog[p.r.id].levels[level], p.r.category);
+      seconds += step.seconds || 0;
+      for (const [k, n] of step.costs) costs.set(k, (costs.get(k) || 0) + n);
+    }
+    const hall = waitsFor(p.r, target);
+    $(".vp-over>span", foot).innerHTML = levelSquare(target, capColor(p.r, target), "Last level to add");
+    $(".vp-cost-line", foot).innerHTML = gameCost({ costs: [...costs] });
+    $("small", foot).textContent = [p.level === 0 && p.r.merge && "Merge", seconds ? compactTime(seconds) : "Instant", hall && `after ${hallTag(hall)}`,
+      selectedLane && isBuilderJob(p) && `Builder ${selectedLane}`].filter(Boolean).join(" · ");
+    $('[data-step="-1"]', foot).disabled = target <= p.level + 1;
+    $('[data-step="1"]', foot).disabled = target >= +select.lastElementChild.value;
   }
   function dialog(title, body) {
     const box = document.createElement("dialog");
@@ -752,7 +780,7 @@ const Planner = (() => {
     box.showModal();
     return box;
   }
-  function chooseUpgrade(top = "All", category = "") {
+  function chooseUpgrade(top = "All", category = "", reveal = false) {
     const all = board.displayChoices;
     // What only a planned hall upgrade allows has its own group, so the others stay short.
     const hallGroup = all.some(p => p.gate) ? `After ${hallTag(hallNow() + 1)}` : "";
@@ -762,13 +790,16 @@ const Planner = (() => {
     const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
       <div class="vp-groups">${tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("")}</div>
       <div class="vp-groups vp-subgroups" hidden></div>
-      <div class="vp-card-tools">${levelLegend()}${columnControl("picker")}</div><div class="vp-options"></div>`);
+      <div class="vp-card-tools">${levelLegend()}${columnControl("picker")}</div><div class="vp-options"></div><div id="vp-pick-foot" hidden></div>`);
     const field = $("#vp-find",box), results = $(".vp-options",box), subs = $(".vp-subgroups",box);
     // Search shares the title row with the close button; the title stays for screen readers.
     $(".vp-title h2",box).classList.add("vp-sr");
     $(".vp-title",box).insertBefore(field, $(".vp-title button",box));
     let current = tops.includes(top) ? top : "All", sub = category;
     applyColumns(results, "picker");
+    // Lab and pet work can't go to the builder being added to.
+    const suits = p => !selectedLane || isBuilderJob(p);
+    if (picked() && !suits(picked())) choice = "";
     function showSubs() {
       const seen = new Map();
       if (hallGroup && current === hallGroup) for (const [name] of pickerGroups) if (all.some(p => p.gate && p.top === name)) seen.set(name, topLabel(name));
@@ -794,14 +825,19 @@ const Planner = (() => {
       // Maxed and fully queued copies stay out of the way until asked for; a search shows them.
       const hidden = tokens.length ? 0 : matches.filter(p => p.unavailable).length;
       if (hidden && !showUnavailable) matches = matches.filter(p => !p.unavailable);
+      // Keep the chosen upgrade among the ones on show.
+      const open = matches.filter(p => !p.unavailable);
+      if (!open.some(p => optionKey(p) === choice)) choice = open.length ? optionKey(open.find(suits) || open[0]) : "";
       const toggle = hidden ? `<button class="vp-show-unavailable" data-show-unavailable>${showUnavailable ? "Hide" : "Show"} ${hidden} maxed or queued</button>` : "";
       results.innerHTML = (cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
         p => showPurchases ? purchaseGroup : p.r.group,
         !tokens.length) || note(hidden ? "Everything here is maxed or queued." : "No matching upgrades at this hall level.")) + toggle;
       results.scrollTop = 0;
+      drawFoot();
     }
     field.oninput = () => { current = "All"; sub = ""; filterOptions(); };
-    field.onkeydown = e => { if (e.key === "Enter") $("button:not(:disabled)",results)?.click(); };
+    field.onkeydown = e => { if (e.key === "Enter") $("[data-v=queue]",box)?.focus(); };
+    box.onchange = e => { if (e.target.id === "vp-through") setThrough(+e.target.value); };
     box.onclick = e => {
       const b = e.target.closest("button");
       if (b?.dataset.groupFilter) {
@@ -819,11 +855,12 @@ const Planner = (() => {
         results.scrollTop = showUnavailable ? top : 0;
       } else if (b?.dataset.option && !b.disabled) {
         choice = b.dataset.option;
-        updatePicker();
-        box.close();
-      }
+        for (const card of results.querySelectorAll("[data-option]")) card.setAttribute("aria-pressed", card === b);
+        drawFoot();
+      } else if (b?.dataset.step) setThrough(+$("#vp-through").value + +b.dataset.step);
     };
     filterOptions();
+    if (reveal) $("[data-option][aria-pressed=true]",results)?.scrollIntoView({ block: "center" });
   }
   const repeatNames = { once: "Once", daily: "Daily", "23h": "Every 23 hours" };
   function schedulePanel(key, title, count, add, body, status = "") {
@@ -1052,7 +1089,7 @@ const Planner = (() => {
     }).join("")}</details>`;
   }
   function timeline() {
-    const { now, lanes } = board;
+    const { now, lanes } = board, left = board.end - now;
     const events = eventsForBase().filter(e => e.end > now);
     const { from, past } = board;
     const position = (start,end) => `left:calc(var(--day) * ${(Math.max(start,from)-from)/86400});width:calc(var(--day) * ${(end-Math.max(start,from))/86400})`;
@@ -1061,7 +1098,7 @@ const Planner = (() => {
     let conflicts = 0;
     const lines = lanes.map((lane, i) => {
       const free = lane.jobs.at(-1)?.end;
-      const availability = free ? `${railDate.format(free * 1000)}<br>${railTime.format(free * 1000)}` : "Free now";
+      const availability = free ? railDate.format(free * 1000) : "Free now";
       const bars = lane.jobs.map((g, j) => {
         g.conflicts = B.conflicts(g,events).map(e => e.name);
         const warning = planWarning(g), conflict = g.conflicts.length || warning;
@@ -1077,12 +1114,13 @@ const Planner = (() => {
         return `<button class="vp-block vp-past" data-past="${i}-${k}" aria-label="${esc(label)}" title="${esc(label)}"
           style="${position(j.start,j.end)}"><div class="vp-bar-content">${artwork(r, j.target, false)}<span class="vp-bar-copy"><b>✓ ${esc(r.name)}</b><small>Lv ${j.target}</small></span></div><i>${j.target}</i></button>`;
       }).join("");
-      return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name === "Laboratory" ? "Lab" : lane.name}</b><small>${availability}</small></div>
+      return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name.replace("Laboratory", "Lab").replace("Pet House", "Pets")}</b><small>${availability}</small></div>
         <div class="vp-gantt"><div class="vp-grid" aria-hidden="true"></div>${bands}${done}${bars || `<span class="vp-idle" style="margin-left:calc(var(--day) * ${(now-from)/86400})">Available</span>`}${from < now ? `<span class="vp-nowline" aria-hidden="true" style="${position(now,now)}"></span>` : ""}</div></div>`;
     });
     return `<section class="vp-panel vp-chart">
-      <div class="vp-title"><h2>Builder timeline</h2>
-        <button class="vp-plus" data-event="-1">+ Event</button>
+      <div class="vp-title"><h2 class="vp-finish">${left ? `<span class="vp-sr">Estimated finish</span><strong title="${shortDate(board.end)}">${railWeekday.format(board.end * 1000)}, ${railDate.format(board.end * 1000)}</strong>
+        <small>${left < 2 * 86400 ? compactTime(left) : dayCount(now, board.end)} left</small>` : "All builders free"}</h2>
+        ${conflicts ? `<button class="vp-warning" data-show-conflict aria-label="${conflicts} conflict${conflicts === 1 ? "" : "s"}. Show the first" title="Show the first conflict">⚠ ${conflicts}</button>` : ""}
         <div class="vp-zoom"><button data-chart-scale="0.8" aria-label="Zoom out">−</button>${[["day","Day"],["week","Week"],["fit","Fit"]].map(([v,t]) =>
           `<button data-zoom="${v}" aria-pressed="${v === zoom}">${t}</button>`).join("")}<button data-chart-scale="1.25" aria-label="Zoom in">+</button></div>
       </div>
@@ -1091,15 +1129,17 @@ const Planner = (() => {
         <div class="vp-track vp-axis"><div class="vp-label">Free after</div><div></div></div>
         ${lines.join("")}
       </div></div>
-      <div id="vp-inspect" aria-live="polite">${from < now ? '<span class="vp-key vp-key-done">Done</span>' : ""}<span class="vp-key vp-key-live">In progress</span><span class="vp-key">Planned</span>
-        ${conflicts ? `<span class="vp-warning">⚠ ${conflicts} conflict${conflicts === 1 ? "" : "s"}</span>` : ""}
-        <small>Tap for details · Hold 0.5 s to move · Pinch to zoom · Scroll sideways for ${from < now ? "finished upgrades and " : ""}later dates</small></div>
       ${eventList()}
     </section>`;
   }
+  // Follows the bottom of the screen while the timeline is in view. A selected bar's details take its place.
+  const dock = () => `<div class="vp-dock"><div id="vp-inspect" aria-live="polite" hidden></div>
+    <div class="vp-dock-add"><button id="vp-pick" class="vp-primary" aria-haspopup="dialog">+ Add upgrade</button>
+      <button data-event="-1" aria-label="Add event" title="Add event">${eventIcon}</button></div></div>`;
   // Share one time scale across ticks, jobs and shaded windows. Only render
   // nearby dates, extending the scroll area as the user approaches its end.
   let chartObserver, chartEvents, scaleChart;
+  const chartPad = 16;  // Matches --pad: room for half of the Now label beside the names.
   function layoutChart(restore = null) {
     chartObserver?.disconnect();
     chartEvents?.abort();
@@ -1133,17 +1173,16 @@ const Planner = (() => {
       }).filter(t => t.left >= 0);
       const label = ({time,left}, now = false) => {
         const date = new Date(time*1000), midnight = date.getHours() === 0 && date.getMinutes() === 0;
-        return `<span style="left:${left}px" data-time="${time}" title="${shortDate(time)}">${now ? `Now<small>${railTime.format(date)}</small>` : `<small>${railWeekday.format(date)}</small>${railDate.format(date)}${step < 86400 && !midnight ? `<small>${railTime.format(date)}</small>` : ""}`}</span>`;
+        return `<span ${now ? 'class="vp-now"' : ""} style="left:${left}px" data-time="${time}" title="${shortDate(time)}">${now ? "Now"
+          : step < 86400 && !midnight ? railTime.format(date) : `${px >= 100 ? `<small>${railWeekday.format(date)}</small> ` : ""}${railDate.format(date)}`}</span>`;
       };
       const nowAt = (board.now-board.from)/86400*day;
-      axis.innerHTML = board.from < board.now
-        ? label({time:board.now,left:nowAt},true).replace("<span ", '<span class="vp-now" ') + ticks.filter(t => Math.abs(t.left-nowAt) >= 60).map(t => label(t)).join("")
-        : (x < width && !ticks.some(t => t.left < 60) ? label({time:board.now,left:0},true) : "") + ticks.map(t => label(t)).join("");
+      axis.innerHTML = label({time:board.now,left:nowAt},true) + ticks.filter(t => Math.abs(t.left-nowAt) >= 60).map(t => label(t)).join("");
       for (const grid of scroll.querySelectorAll(".vp-grid")) grid.innerHTML = ticks.map(t => `<span style="left:${t.left}px"></span>`).join("");
     }
     function resize() {
       if (!scroll.isConnected) return;
-      const available = scroll.clientWidth - $(".vp-label",scroll).offsetWidth - 60;
+      const available = scroll.clientWidth - $(".vp-label",scroll).offsetWidth - 2*chartPad;
       if (available === width) return;
       width = Math.max(100,available);
       const fit = Math.max(board.end - board.now, 86400);
@@ -1183,7 +1222,7 @@ const Planner = (() => {
     // Reuse the canvas so a pinch never replaces the active touch targets.
     scaleChart = (nextDay, clientX, focalTime) => {
       if (!scroll.isConnected) return;
-      const x = Math.max(0, (clientX ?? scroll.getBoundingClientRect().left + scroll.clientWidth/2) - scroll.getBoundingClientRect().left - $(".vp-label",scroll).offsetWidth - 30);
+      const x = Math.max(0, (clientX ?? scroll.getBoundingClientRect().left + scroll.clientWidth/2) - scroll.getBoundingClientRect().left - $(".vp-label",scroll).offsetWidth - chartPad);
       const time = focalTime ?? (scroll.scrollLeft + x) / day;
       zoomDay = Math.max(.05, Math.min(6000, nextDay));
       restore = Math.max(0, time*zoomDay - x);
@@ -1205,7 +1244,7 @@ const Planner = (() => {
       if (!pinch) return;
       if (e.cancelable) e.preventDefault();
       if (e.touches.length !== 2) return;
-      const x = Math.max(0, pinch.x-scroll.getBoundingClientRect().left-$(".vp-label",scroll).offsetWidth-30);
+      const x = Math.max(0, pinch.x-scroll.getBoundingClientRect().left-$(".vp-label",scroll).offsetWidth-chartPad);
       const next = Math.max(.05, Math.min(6000,pinch.day*gap(e.touches)/pinch.gap));
       // Use the original focal time, including any movement of the midpoint.
       scaleChart(next, middle(e.touches), (pinch.left+x)/pinch.day);
@@ -1234,31 +1273,88 @@ const Planner = (() => {
   function inspectPast(block) {
     const [i, k] = block.dataset.past.split("-");
     const j = board.past.get(board.lanes[i].name)[k], r = entryItem(j.e);
+    showCard(block, `${artwork(r, j.target, false)}<div><strong>✓ ${esc(r.name)} <em>→</em> ${j.target}</strong>
+      <small>${esc(finishedWhen(j.e))}</small><small>${j.e.planned ? "From your plan" : "Not in your plan"}</small></div>`);
+  }
+  function closeCard() {
+    selectedLane = null;
     $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
+    $("#vp-inspect").hidden = true;
+    $("#vp-inspect").innerHTML = "";
+  }
+  function showCard(block, details, alerts = "") {
+    const open = block.getAttribute("aria-pressed") === "true", card = $("#vp-inspect");
+    closeCard();
+    if (open) return;
     block.setAttribute("aria-pressed", "true");
-    $("#vp-inspect").innerHTML = `<strong>✓ ${esc(r.name)} → ${j.target}</strong><span>${esc(finishedWhen(j.e))}</span>
-      <small>${j.e.planned ? "From your plan" : "Not in your plan"}</small>`;
+    card.hidden = false;
+    card.classList.toggle("vp-alert", Boolean(alerts));
+    card.innerHTML = `${alerts ? `<div class="vp-alerts">${alerts}</div>` : ""}<div class="vp-card-row">${details}
+      <button class="vp-tool" data-close-card aria-label="Close">${closeIcon}</button></div>`;
+    // Keep the bar in sight when its details would cover it.
+    const covered = block.getBoundingClientRect().bottom + 8 - card.getBoundingClientRect().top;
+    if (covered > 0) window.scrollBy(0, covered);
+  }
+  // What a red bar is waiting for. Buildings show as pictures that open the picker.
+  function alertStrip(g) {
+    const halls = g.hallWarnings || [];
+    const tiles = (label, list) => list.length ? `<strong class="vp-warning">${label}</strong><div class="vp-needed">${list.map(n => {
+      const name = catalog[n.id].name.split("/")[0], label = name + (n.level ? ` level ${n.level}` : n.count > 1 ? ` ×${n.count}` : "");
+      return `<button ${n.level ? "" : 'class="vp-place"'} data-need="${n.id}-${n.level || 1}" aria-label="${esc(label)}" title="${esc(label)}">${artwork(M.item(catalog, n.id, builder, 0, hallNow()), n.level || 1, false)}${
+        n.level ? "" : n.count > 1 ? `<b>×${n.count}</b>` : ""}</button>`;
+    }).join("")}</div>` : "";
+    const merges = planWarning({ mergeWarnings: g.mergeWarnings });
+    return [g.conflicts.length && `<strong class="vp-warning">Conflict with ${esc(g.conflicts.join(", "))}</strong>`,
+      merges && `<strong class="vp-warning">${esc(merges)}</strong>`, tiles("Place first", halls.filter(n => n.count)),
+      tiles("Upgrade first", [...halls.filter(n => n.level), ...(g.missing || [])])].filter(Boolean).join("");
   }
   function inspect(block) {
     const [i,j] = block.dataset.block.split("-");
     const g = board.lanes[i].jobs[j];
-    // New upgrades go to the builder of the selected bar.
-    selectedLane = +i < board.count ? +i + 1 : null;
-    updatePicker();
-    $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
-    block.setAttribute("aria-pressed", "true");
-    const warning = planWarning(g);
-    $("#vp-inspect").innerHTML = `<strong>${isMerge(g) ? "Merge " : ""}${esc(g.r.name)} → ${g.target}</strong>
-      <span>${g.live ? "In progress" : shortDate(g.start)} – ${shortDate(g.end)}</span>
-      ${g.conflicts.length ? `<strong class="vp-warning">Conflict with ${esc(g.conflicts.join(", "))}</strong>` : ""}
-      ${warning ? `<strong class="vp-warning">⚠ ${esc(warning)}</strong>` : ""}
-      ${g.live ? g.r.startedAt ? button("undo-start", "Undo start", g.r.started) : "" : `<small>${esc(g.cost.text)}</small>
-        ${B.track(g.r) === "Builder" ? `<select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select>` : ""}
-        ${button("remove","Remove",g.i)}`}`;
+    const lane = +i < board.count ? +i + 1 : null, length = g.end - g.start;
+    const [start, end] = [g.start, g.end].map(t => railDate.format(t * 1000));
+    const when = g.live ? `Done ${railWeekday.format(g.end * 1000)}, ${shortDate(g.end)}`
+      : `${length < 86400 ? `${shortDate(g.start)} – ${start === end ? railTime.format(g.end * 1000) : shortDate(g.end)}` : `${start} – ${end}`} · ${compactTime(length)}`;
+    showCard(block, `${artwork(g.r, g.target - 1, false)}
+      <div><strong>${isMerge(g) ? "Merge " : ""}${esc(g.r.name)} <em>→</em> ${g.target}</strong>
+        <small title="${shortDate(g.start)} – ${shortDate(g.end)}">${when}</small>
+        ${g.live ? "<small>In progress</small>" : `<span class="vp-cost-line">${gameCost(g.cost)}${g.cost.pass ? `<small>Gold Pass ${g.cost.pass}%</small>` : ""}</span>`}</div>
+      ${g.live ? g.r.startedAt ? button("undo-start", "Undo start", g.r.started) : ""
+        : lane ? `<span class="vp-over vp-assign"><span aria-hidden="true"><b>B<span class="vp-long">uilder </span>${lane}</b>${glyph('<path d="m7 10 5 5 5-5"/>', 14)}</span><select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select></span>` : ""}
+      <span class="vp-tools-row"><button class="vp-tool" data-add-after="${g.r.id}-${g.target}" aria-label="Add an upgrade${lane ? ` to Builder ${lane}` : ""}" title="Add an upgrade${lane ? ` to Builder ${lane}` : ""}">${plusIcon}</button>
+        ${g.live ? "" : `<button class="vp-tool" data-v="remove" data-i="${g.i}" aria-label="Remove from plan" title="Remove from plan">${binIcon}</button>`}</span>`, alertStrip(g));
+    // Anything added from here goes to this bar's builder.
+    selectedLane = $("#vp-inspect").hidden ? null : lane;
+  }
+  // What the plan needs in a chosen stretch of days, beside its full cost.
+  const needRanges = { today: ["Today", "today"], tomorrow: ["Tomorrow", "tomorrow"], week: ["1 week", "in 1 week"] };
+  const resourceOrder = ["Gold", "Elixir", "Dark Elixir", "Gold or Elixir", "Builder Gold", "Builder Elixir", "Shiny Ore", "Glowy Ore", "Starry Ore"];
+  let needRange = "today";
+  function resourcePanel() {
+    const planned = board.planned.filter(g => !g.blocked), blocked = board.planned.length - planned.length;
+    if (!planned.length) return "";
+    const midnight = n => { const d = new Date(board.now * 1000); d.setHours(0,0,0,0); d.setDate(d.getDate() + n); return d / 1000; };
+    const from = needRange === "tomorrow" ? midnight(1) : board.now, to = midnight({ today: 1, tomorrow: 2, week: 7 }[needRange]);
+    const starting = planned.filter(g => g.start >= from && g.start < to), when = needRanges[needRange][1];
+    const sum = list => {
+      const totals = new Map();
+      for (const g of list) for (const [k, n] of g.cost.costs) totals.set(k, (totals.get(k) || 0) + n);
+      return totals;
+    };
+    const need = sum(starting), all = sum(planned), rank = k => (resourceOrder.indexOf(k) + 1) || 99;
+    const notes = [starting.some(g => !g.cost.seconds) && "Upgrades without a timer count as soon as they can start.",
+      blocked && `${blocked} upgrade${blocked === 1 ? " that can’t start yet isn’t" : "s that can’t start yet aren’t"} counted.`].filter(Boolean);
+    return `<section class="vp-panel vp-resources"><div class="vp-title"><h2>Resources</h2><div class="vp-zoom">${Object.entries(needRanges).map(([key, [label]]) =>
+        `<button data-need-range="${key}" aria-pressed="${key === needRange}">${label}</button>`).join("")}</div></div>
+      <div class="vp-resource-head" aria-hidden="true"><b>Needed ${when}</b><span>Whole plan</span></div>
+      ${[...all].sort(([a], [b]) => rank(a) - rank(b)).map(([k, total]) => { const n = need.get(k) || 0; return `<div class="vp-resource${n ? "" : " vp-none"}" role="group" aria-label="${esc(`${k}: ${fmt(n)} needed ${when}, ${fmt(total)} for the whole plan`)}">
+        <span>${resourceIcons(k).join("")}</span><b>${spaced(n)}</b><strong>${spaced(total)}</strong><i><u style="width:${n / total * 100}%"></u></i></div>`; }).join("")}
+      ${notes.length ? `<small class="vp-resource-note">${notes.join(" ")}</small>` : ""}
+      <div class="vp-resource-foot"><span><b>${fmt(starting.length)}</b> start${starting.length === 1 ? "s" : ""} ${when}</span><span><b>${fmt(planned.length)}</b> upgrade${planned.length === 1 ? "" : "s"} in plan</span></div></section>`;
   }
   function plan() {
     selectedLane = null;
-    const list = goals(), totals = new Map();
+    const list = goals();
     board = forecast(visible(), list);
     if (!board.count) return note("No Builder Base in this export.");
     const { list: finished } = finishedSoFar(board.timers), since = board.now - 90*86400;
@@ -1266,27 +1362,19 @@ const Planner = (() => {
     for (const name of board.past.keys())
       if (board.past.get(name).length && !board.lanes.some(l => l.name === name)) board.lanes.push({ name, jobs: [] });
     board.from = Math.max(since, Math.min(board.now, ...[...board.past.values()].flat().map(j => j.start)));
-    let time = 0, unknown = 0;
-    for (const g of list.filter((g) => g.status === "Planned")) {
-      if (g.blocked) { unknown++; continue; }
-      time += g.cost.seconds;
-      for (const [k, n] of g.cost.costs) totals.set(k, (totals.get(k) || 0) + n);
-    }
+    board.planned = list.filter(g => g.status === "Planned");
     board.cards = B.equipment(list);
     for (const c of board.cards) c.warning = planWarning({ missing: list.find(g => g.i === c.indices.at(-1))?.missing });
     const others = list.filter(g => g.r.category !== "equip" || g.blocked || g.status !== "Planned");
-    const elapsed = board.end - board.now;
-    return `${planTabs("edit")}<div class="vp-plan-title"><h1>Edit plan</h1>
-      <div>${elapsed ? `Estimated finish <b>${shortDate(board.end)}</b> · ${compactTime(elapsed)}` : "All builders free"}</div></div>
-      ${composer()}${timeline()}${boostPanel(board)}${goldPassPanel()}
+    gatherChoices();
+    return `<h1 class="vp-sr">Edit plan</h1>
+      <div class="vp-planner">${timeline()}${dock()}</div>
+      <div class="vp-columns">${resourcePanel()}<div>${boostPanel(board)}${goldPassPanel()}</div></div>
       ${gearQueue()}
       ${others.length ? `<details class="vp-panel vp-all"><summary>Other upgrades (${others.length})</summary>
         ${others.map(g => goalRow(g,true)).join("")}</details>` : ""}
-      ${list.length ? `<section class="vp-panel">${heading("Estimated totals")}
-        ${[...totals].map(([k, n]) => `<div class="vp-line">${k.endsWith(" Ore") ? oreCost([[k,n]]) : `${esc(k)}<b>${fmt(n)}</b>`}</div>`).join("")}
-        <div class="vp-line">Combined upgrade time<b>${fmtDuration(time)}</b></div>
-        ${note("Gold Pass savings use each upgrade’s scheduled start." + (unknown ? " Unscheduled items excluded." : ""))}</section>` : ""}
-      ${note("Forecast from now using the latest export. Red bars need something that isn’t ready at the planned start. Builder numbers are planning slots. Import again to confirm progress.")}`;
+      ${note(`Tap a bar for details, or hold it for half a second to move it. Pinch to zoom, and scroll sideways for ${board.from < board.now ? "finished upgrades and " : ""}later dates. Red bars need something that isn’t ready at the planned start.`)}
+      ${note(`Dates and costs are a forecast from your ${dates(current().timestamp)} export. Costs use the Gold Pass savings at each upgrade’s start. Builder numbers are planning slots. Import again to confirm progress.`)}`;
   }
   /* My plan → Progress: what the plan has done, what it is doing and what is left. */
   const planView = () => ["progress", "edit"].find(v => v === location.hash.split("/")[3]);
@@ -1534,11 +1622,11 @@ const Planner = (() => {
     if (!visible().some(r => r.id === (builder ? 1000034 : 1000001))) return note("No Builder Base in this export.");
     const chapters = chapterList();
     if (!active.plan.some(g => g.builder === builder))
-      return `${planTabs("progress")}<div class="vp-plan-title"><h1>My plan</h1></div>
+      return `<div class="vp-plan-title"><h1>My plan</h1></div>
         <section class="vp-panel"><div class="vp-empty">${chapters ? "Plan finished. Ready for the next one?" : "No upgrades planned yet."}<a href="#/village/plan/edit">Plan upgrades →</a></div></section>${chapters}`;
     buildRoad();
     const left = road.end - road.now, blocked = road.units.some(u => u.blocked), goals = roadGoals();
-    return `${planTabs("progress")}<div class="vp-plan-title"><h1>My plan</h1><div>Started <b>${railDate.format(road.start * 1000)}</b></div></div>
+    return `<div class="vp-plan-title"><h1>My plan</h1><div>Started <b>${railDate.format(road.start * 1000)}</b></div></div>
       <section class="vp-panel vp-summary"><div><div><strong id="vp-pct"></strong> <span id="vp-pct-label"></span></div><small id="vp-pct-count"></small></div>
         <div><b>${left ? "Done by " + railDate.format(road.end * 1000) : "No timers left"}</b><small>${left ? compactTime(left) + " left" : "Import to confirm"}${blocked ? " · some steps can’t start yet" : ""}</small></div>
         <div class="vp-summary-bar" aria-hidden="true"><i id="vp-pct-bar"></i><i id="vp-live-bar"></i></div></section>
@@ -1665,11 +1753,15 @@ const Planner = (() => {
   function toolbar(tab) {
     if (!active) return "";
     const bases = ["home", "builder"].map((key, i) =>
-      `<button data-v="${key}" aria-pressed="${builder === Boolean(i)}">${i ? "Builder Base" : "Home Village"}</button>`
+      `<button data-v="${key}" aria-pressed="${builder === Boolean(i)}">${i ? 'Builder<span class="vp-long"> Base</span>' : 'Home<span class="vp-long"> Village</span>'}</button>`
     ).join("");
     const options = villages.map((v) =>
       `<option ${v === active ? "selected" : ""} value="${esc(v.tag)}">${v.tag === "#DEMO" ? "Sample village" : esc(v.tag)}</option>`
     ).join("");
+    const importLink = `<a class="vp-primary" href="#/village/import" title="Import">${importIcon}<span class="vp-long">Import</span></a>`;
+    if (tab === "plan") return `<div class="vp-toolbar vp-plan-bar"><div class="vp-base">${bases}</div>${planTabs(planView())}
+      <div class="vp-tools"><small class="vp-fresh">${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)}</small>
+        ${villages.length > 1 ? `<select aria-label="Village" id="vp-switch">${options}</select>` : ""}${importLink}</div></div>`;
     return `<div class="vp-toolbar">
       ${["import","cloud"].includes(tab) ? `<h1>${tab === "import" ? "Import" : "Sync"}</h1>` : `<div class="vp-base">${bases}</div>`}
       <div class="vp-tools">
@@ -1677,7 +1769,7 @@ const Planner = (() => {
         ${villages.length > 1 || tab === "cloud" || tab === "import"
           ? `<select aria-label="Village" id="vp-switch">${options}</select>`
           : `<small>${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)} · Saved locally</small>`}
-        ${tab === "import" ? "" : '<a class="vp-primary" href="#/village/import"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Import</a>'}
+        ${tab === "import" ? "" : importLink}
       </div>
     </div>`;
   }
@@ -1704,13 +1796,11 @@ const Planner = (() => {
       ${previewSite ? '<footer class="vp-preview">ClashPlan preview · <a href="https://clashref.github.io/">Main reference ↗</a></footer>' : ""}</div>`;
     layoutChart();
     if ($("#vp-items")) refreshList();
-    if ($("#vp-pick")) updatePicker();
     if ($("#vp-date")) scrub();
     // Coming from an overview card, pick straight away for that builder.
     if (planNext && $("#vp-pick")) {
       selectedLane = +planNext.match(/^Builder (\d+)$/)?.[1] || null;
       if (selectedLane > board.count) selectedLane = null;
-      updatePicker();
       if (board.choices.length) chooseUpgrade(...(planNext === "Pet House" ? ["Heroes", "pets"] : planNext.startsWith("Builder") ? ["Buildings"] : ["Lab"]));
     }
     planNext = null;
@@ -1791,7 +1881,7 @@ const Planner = (() => {
       plan.push(g);
     } else if (act === "queue") {
       const input = picked(), through = +$("#vp-through").value;
-      const lane = selectedLane && B.track(input.r) === "Builder" ? selectedLane : undefined;
+      const lane = selectedLane && isBuilderJob(input) ? selectedLane : undefined;
       const steps = B.chain(rows, plan, input, through, lane);
       plan.push(...steps);
       choice = optionKey({ r: input.r, level: input.count > 1 ? input.level : through });
@@ -2027,7 +2117,11 @@ const Planner = (() => {
   document.addEventListener("pointercancel", (e) => {
     if (e.pointerId === drag?.id) stopDrag();
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopDrag(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    stopDrag();
+    if ($("#vp-inspect") && !$(".vp-dialog")) closeCard();
+  });
   window.addEventListener("blur", stopDrag);
   document.addEventListener("toggle", ({ target }) => {
     const key = target.dataset?.schedule;
@@ -2045,7 +2139,33 @@ const Planner = (() => {
       .then(() => document.querySelectorAll(".vp-gear")[anchor]?.focus());
   });
   document.addEventListener("click", (e) => {
-    if (e.target.closest("#vp-pick")) return chooseUpgrade();
+    if (e.target.closest("#vp-pick")) {
+      selectedLane = null;
+      return chooseUpgrade();
+    }
+    if (e.target.closest("[data-close-card]")) return closeCard();
+    // From a bar, start with its next level. From a missing building, start with that building.
+    const next = e.target.closest("[data-add-after],[data-need]");
+    if (next) {
+      const [id, level] = (next.dataset.addAfter || next.dataset.need).split("-").map(Number);
+      const fits = board.choices.filter(p => p.r.id === id && !p.gate && (next.dataset.need ? p.level < level : p.level === level));
+      if (next.dataset.need && !fits.length) return toast(next.title + " isn’t something you can add to the plan now");
+      if (next.dataset.need) selectedLane = null;
+      choice = fits.length ? optionKey(fits.at(-1)) : "";
+      return chooseUpgrade("All", "", fits.length > 0);
+    }
+    const range = e.target.closest("[data-need-range]");
+    if (range) {
+      needRange = range.dataset.needRange;
+      $(".vp-resources").outerHTML = resourcePanel();
+      return $(`[data-need-range="${needRange}"]`).focus();
+    }
+    if (e.target.closest("[data-show-conflict]")) {
+      const bad = [...document.querySelectorAll(".vp-chart .vp-conflict")].sort((a,b) => a.offsetLeft - b.offsetLeft)[0];
+      $(".vp-scroll").scrollLeft = Math.max(0, bad.offsetLeft - 30);
+      if (bad.getAttribute("aria-pressed") !== "true") inspect(bad);
+      return;
+    }
     const upNext = e.target.closest("[data-plan-next]");
     if (upNext) {
       planNext = overviewBoard.timers[+upNext.dataset.planNext].worker || "Builder";
@@ -2070,7 +2190,7 @@ const Planner = (() => {
     const scale = e.target.closest("[data-zoom]");
     if (scale) {
       zoom = scale.dataset.zoom;
-      $(".vp-chart").outerHTML = timeline();
+      for (const b of document.querySelectorAll("[data-zoom]")) b.setAttribute("aria-pressed", b === scale);
       layoutChart();
       return;
     }
@@ -2086,9 +2206,9 @@ const Planner = (() => {
     if (past) return inspectPast(past);
     const bar = e.target.closest("[data-road]");
     if (bar) return showRoadBar(bar);
-    const range = e.target.closest("[data-road-range]");
-    if (range) {
-      wholePlan = range.dataset.roadRange === "all";
+    const roadRange = e.target.closest("[data-road-range]");
+    if (roadRange) {
+      wholePlan = roadRange.dataset.roadRange === "all";
       const at = +$("#vp-date").value;
       $(".vp-road").outerHTML = roadPanel();
       scrub(at);
