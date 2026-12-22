@@ -559,8 +559,8 @@ const Planner = (() => {
   const purchaseGroup = "New";
   // Picker filters: a few main groups, each split into its Reference categories.
   const pickerGroups = [
-    ["Buildings", ["townhall", "defenses", "traps", "walls", "army", "resource", "crafted", "supercharge", "helpers",
-      "bbbuildings", "bbdefenses", "bbtraps", "bbwalls"]],
+    ["Buildings", ["defenses", "traps", "army", "resource", "walls", "townhall", "crafted", "supercharge", "helpers",
+      "bbdefenses", "bbtraps", "bbbuildings", "bbwalls"]],
     ["Lab", ["elixir", "dark", "super", "espells", "dspells", "siege", "squads", "bbtroops"]],
     ["Heroes", ["heroes", "equip", "pets", "bbheroes"]],
   ];
@@ -635,7 +635,7 @@ const Planner = (() => {
   function chooseUpgrade() {
     const all = board.displayChoices;
     const hasPurchases = all.some(p => p.r.purchase);
-    const tops = ["All", ...(hasPurchases ? [purchaseGroup] : []), ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name))];
+    const tops = ["All", ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name)), ...(hasPurchases ? [purchaseGroup] : [])];
     const topLabel = name => name === "Lab" && builder ? "Star Lab" : name;
     const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
       <div class="vp-groups">${tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("")}</div>
@@ -1329,7 +1329,10 @@ const Planner = (() => {
     } else if (act === "move") {
       if (value.card != null) {
         if (!B.moveCard(plan,board.cards,value.card,value.anchor,value.after)) throw Error("Earlier levels must come first.");
-      } else B.move(plan, i, value);
+      } else {
+        for (const n of value.pins || []) plan[n] = { ...plan[n], lane: value.lane };
+        B.move(plan, i, value);
+      }
     } else if (act === "assign") {
       if (value) plan[i].lane = value;
       else delete plan[i].lane;
@@ -1385,36 +1388,60 @@ const Planner = (() => {
       if (!B.moveCard(active.plan.slice(), board.cards, card, anchor, after)) return;
       return { el: row, card, anchor, after, label: after ? "Move below" : "Move above" };
     }
-    const track = hit?.closest("[data-track]");
+    // Find the row under the finger, or the nearest one when it sits in a gap between rows.
+    let track = hit?.closest(".vp-chart [data-track]");
+    if (!track && d.block) {
+      const rows = [...document.querySelectorAll(".vp-chart [data-track]")].map((row) => {
+        const box = row.getBoundingClientRect();
+        return { row, gap: d.y < box.top ? box.top - d.y : d.y > box.bottom ? d.y - box.bottom : 0, box };
+      }).filter(({ gap, box }) => gap <= 16 && d.x >= box.left && d.x <= box.right).sort((a,b) => a.gap - b.gap);
+      track = rows[0]?.row;
+    }
     if (!track || !d.block) return;
     const from = +d.block.closest("[data-track]").dataset.track;
     const to = +track.dataset.track;
     if (from !== to && (from >= board.count || to >= board.count)) return;
     const el = track.querySelector(".vp-gantt");
-    const bars = [...el.querySelectorAll("[data-drag]")];
+    const day = parseFloat(getComputedStyle(el).getPropertyValue("--day"));
+    const origin = el.getBoundingClientRect().left;
+    const timeAt = (x) => board.now + (x - origin) / day * 86400;
+    const bars = [...el.querySelectorAll("[data-drag]")].sort((a,b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
     const index = bars.findIndex((bar) => {
       const box = bar.getBoundingClientRect();
       return d.x < box.left + box.width / 2;
     });
     const next = bars[index], prev = index < 0 ? bars.at(-1) : bars[index - 1];
     if (next === d.block || prev === d.block) return;
-    const anchor = (next || prev)?.dataset.drag;
-    const target = { el, anchor: anchor == null ? null : +anchor, after: !next,
-      lane: to < board.count ? to + 1 : null };
+    const lane = to < board.count ? to + 1 : null;
     // Recalculate only when crossing into a different insertion slot.
-    if (d.drop?.el === el && d.drop.anchor === target.anchor && d.drop.after === target.after)
-      return d.drop;
-    const plan = active.plan.slice();
-    const moved = plan[d.i] = { ...plan[d.i] };
-    B.move(plan, d.i, target);
-    const list = goals(plan);
-    forecast(visible(), list, board.now);
-    const indexInPlan = plan.indexOf(moved);
-    const job = list.find((g) => g.i === indexInPlan);
-    if (!job?.start) return;
-    target.mark = (job.start - board.now) / 86400 * parseFloat(getComputedStyle(el).getPropertyValue("--day"));
-    target.label = job.worker + " · " + shortDate(job.start);
-    return target;
+    if (d.drop?.el === el && d.drop.prev === prev && d.drop.next === next) return d.drop;
+    // Timeline order is not priority order, so "before the next bar" can jump ahead of
+    // the previous one too. Try both placements and keep the one that starts where the
+    // finger is: right after the previous bar, or now when there is none.
+    const want = prev ? timeAt(prev.getBoundingClientRect().right) : Math.max(board.now, timeAt(d.x) - 3600);
+    const options = [
+      next && { anchor: +next.dataset.drag, after: false },
+      prev && { anchor: +prev.dataset.drag, after: true },
+      !next && !prev && { anchor: null, after: true },
+    ].filter(Boolean);
+    // Auto-assigned neighbors stay on this builder, so the gap you chose keeps its shape.
+    const pins = lane ? [prev, next].filter(Boolean).map((bar) => +bar.dataset.drag).filter((n) => !active.plan[n].lane) : [];
+    let best;
+    for (const option of options) {
+      const plan = active.plan.slice();
+      const moved = plan[d.i] = { ...plan[d.i] };
+      for (const n of pins) plan[n] = { ...plan[n], lane };
+      B.move(plan, d.i, { ...option, lane });
+      const list = goals(plan);
+      forecast(visible(), list, board.now);
+      const job = list.find((g) => g.i === plan.indexOf(moved));
+      if (!job?.start) continue;
+      const score = (job.worker === board.lanes[to].name ? 0 : 1e12) + Math.abs(job.start - want);
+      if (!best || score < best.score) best = { ...option, score, job };
+    }
+    if (!best) return;
+    return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins,
+      mark: (best.job.start - board.now) / 86400 * day, label: best.job.worker + " · " + shortDate(best.job.start) };
   }
   let drag;
   function paintDrag() {
@@ -1427,9 +1454,14 @@ const Planner = (() => {
       if (mark != null) el.style.setProperty("--mark", mark + "px");
       el.classList.add(after ? "vp-after" : "vp-before");
     }
-    d.chip.textContent = `${d.drop?.label || "Move"} · ${d.title}`;
-    d.chip.style.left = Math.max(6, Math.min(d.x - 50, innerWidth - d.chip.offsetWidth - 6)) + "px";
-    d.chip.style.top = (d.y > 65 ? d.y - 56 : d.y + 16) + "px";
+    // The icon floats just above the finger; its pointer marks the exact drop point.
+    d.chip.classList.toggle("vp-drag-none", !d.drop);
+    d.chip.setAttribute("aria-label", `${d.drop?.label || "Move"} · ${d.title}`);
+    const below = d.y < d.chip.offsetHeight + 24;
+    d.chip.classList.toggle("vp-drag-below", below);
+    d.chip.style.left = Math.max(4, Math.min(d.x - d.chip.offsetWidth / 2, innerWidth - d.chip.offsetWidth - 4)) + "px";
+    d.chip.style.top = (below ? d.y + 18 : d.y - d.chip.offsetHeight - 14) + "px";
+    d.chip.style.setProperty("--tip", Math.max(10, Math.min(d.x - parseFloat(d.chip.style.left), d.chip.offsetWidth - 10)) + "px");
     // Keep long queues and zoomed timelines reachable while holding a drag.
     const delta = (x, lo, hi) => x < lo + 28 ? -10 : x > hi - 28 ? 10 : 0;
     const dy = delta(d.y, 0, innerHeight);
@@ -1468,7 +1500,13 @@ const Planner = (() => {
       source.classList.add("vp-lifted");
       d.chip = document.createElement("div");
       d.chip.className = "vp-drag-chip";
-      document.body.append(d.chip);
+      d.chip.setAttribute("role", "status");
+      // Only the upgrade's icon, with its current level at lower left like the bar.
+      const art = source.querySelector(".vp-art")?.cloneNode(true);
+      if (art) d.chip.append(art);
+      else d.chip.textContent = d.title;
+      // Inside .vp so the level square keeps its game styling.
+      ($(".vp") || document.body).append(d.chip);
       paintDrag();
     }, 500);
   });
@@ -1498,9 +1536,8 @@ const Planner = (() => {
       const skip = (event) => event.stopPropagation();
       d.source.addEventListener("click", skip, {once: true});
       setTimeout(() => d.source.removeEventListener("click", skip), 400);
-      d.x = e.clientX;
-      d.y = e.clientY;
-      const target = d.source.isConnected && dropTarget(d);
+      // Drop exactly where the preview was showing, even if the finger shifts on release.
+      const target = d.source.isConnected && d.drop;
       if (target) run(() => handle("move", d.i, target));
     }
     stopDrag();
