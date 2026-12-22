@@ -352,7 +352,6 @@ const Planner = (() => {
   }
   // Line icons for controls that have no room for words.
   const glyph = (path, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
-  const importIcon = glyph('<path d="M12 3v12m0 0-5-5m5 5 5-5M4 14v6h16v-6"/>');
   const eventIcon = glyph('<path d="M5 6h14v14H5zM5 10h14M9 3v4m6-4v4m-3 5.5v5M9.5 15h5"/>', 20);
   const binIcon = glyph('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>');
   const plusIcon = glyph('<path d="M12 5v14M5 12h14"/>');
@@ -1758,7 +1757,7 @@ const Planner = (() => {
     const options = villages.map((v) =>
       `<option ${v === active ? "selected" : ""} value="${esc(v.tag)}">${v.tag === "#DEMO" ? "Sample village" : esc(v.tag)}</option>`
     ).join("");
-    const importLink = `<a class="vp-primary" href="#/village/import" title="Import">${importIcon}<span class="vp-long">Import</span></a>`;
+    const importLink = `<a class="vp-primary" href="#/village/import">Import</a>`;
     if (tab === "plan") return `<div class="vp-toolbar vp-plan-bar"><div class="vp-base">${bases}</div>${planTabs(planView())}
       <div class="vp-tools"><small class="vp-fresh">${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)}</small>
         ${villages.length > 1 ? `<select aria-label="Village" id="vp-switch">${options}</select>` : ""}${importLink}</div></div>`;

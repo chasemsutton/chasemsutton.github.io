@@ -658,6 +658,10 @@ body:has(.vp-dialog[open]){overflow:hidden}
   .vp-plan-bar>.vp-base>*{flex:1;padding:7px clamp(4px,4.2vw - 8px,16px);font-size:13px;text-align:center;white-space:nowrap;border-radius:9px}
   .vp-plan-bar .vp-tools{width:auto}
   .vp-plan-bar .vp-tools:has(select){width:100%}
-  .vp-plan-bar .vp-primary{display:grid;place-items:center;width:40px;height:40px;padding:0;margin-left:auto;background:var(--panel);border-color:var(--line);box-shadow:none;color:var(--gold)}
+  .vp-plan-bar .vp-primary{display:grid;place-items:center;height:40px;padding:0 9px;margin-left:auto;font-size:13px;background:var(--panel);border-color:var(--line);box-shadow:none;color:var(--gold)}
+}
+@media(max-width:350px){
+  .vp-plan-bar{gap:5px}
+  .vp-plan-bar>.vp-base>*,.vp-plan-bar .vp-primary{font-size:12px}
 }
 @media(max-width:570px){.vp-road-names b{padding-right:8px}}

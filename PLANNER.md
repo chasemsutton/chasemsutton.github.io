@@ -20,7 +20,7 @@ Helper identities and local portraits come from ClashKingAssets at the revision 
 
 ## Plan progress and history
 
-My plan has two views. **Progress** opens first once a plan exists, and **Edit plan** holds the draggable timeline, the picker, resources, boosts and Gold Pass. Both share one row with the Home/Builder switch and an import button. The row shows the export time when there is room; otherwise the note at the end of Edit plan has it.
+My plan has two views. **Progress** opens first once a plan exists, and **Edit plan** holds the draggable timeline, the picker, resources, boosts and Gold Pass. Both share one row with the Home/Builder switch and an Import button. The row shows the export time when there is room; otherwise the note at the end of Edit plan has it.
 
 Progress counts every upgrade finished since the plan's first upgrade was added, planned or not, plus running and planned work. An unplanned batch of walls counts once. The timeline merges consecutive levels or copies of one item on the same row. Its date slider moves the bars, goals, percentage and village summary to any day of the plan. Walls, equipment and helpers have no timer, so they are spread evenly up to the finish date. Goals list one row per item with a segment per upgrade.
 

@@ -89,6 +89,12 @@ try:
 
         # The editor opens at the present, and earlier work is a scroll away.
         page.click('a[href="#/village/plan/edit"]')
+        size = page.viewport_size
+        for width in [320, 360, 402, 1280]:
+            page.set_viewport_size({"width": width, "height": 874})
+            tops = page.locator('.vp-plan-bar .vp-base, .vp-plan-bar .vp-primary').evaluate_all('els => els.map(e => e.getBoundingClientRect()).map(r => r.top + r.height / 2)')
+            assert max(tops) - min(tops) < 3, (width, tops)  # Base, view and Import share one row.
+        page.set_viewport_size(size)
         scroll = page.locator(".vp-scroll")
         expect(page.locator(".vp-past")).to_have_count(1)
         assert scroll.evaluate("el=>el.scrollLeft") > 300
