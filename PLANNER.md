@@ -10,7 +10,9 @@ The accountless planner works without a Worker. Signing out of cloud sync leaves
 
 ## Overview
 
-Running builder upgrades use a two-column card grid, with Laboratory/Star Lab and Pet House research in a separate row below. Each card has an estimated progress bar based on its exported finish time and the current reference duration, adjusted for discounts. Countdown text is white for longer work, green below 48 hours, and gold when the finish falls on the device's current calendar day. Completed timers remain visible as expected ready until a new export confirms them.
+Running builder upgrades use a two-column card grid, with Laboratory/Star Lab and Pet House research in a separate row below. Each card has an estimated progress bar based on its exported finish time and the current reference duration, adjusted for discounts. Countdown text is white for longer work, green below 48 hours, and gold when the finish falls on the device's current calendar day. Each card shows the current upgrade, the next one planned on the same builder, Laboratory or Pet House, and the finish time: weekday and time within six days, with the date added after that. With nothing planned, **Plan next** opens the picker for that builder.
+
+When a timer ends, the card turns gold and offers **Start** for the next planned upgrade. Start marks the finished upgrade as done and runs the next one from that moment, using its planned duration. The message has an Undo button, and selecting the running bar in My plan offers **Undo start** later. Started upgrades are stored on the device and in backups, apart from the exports, and are dropped once a newer export is imported. Sync and Discord reminders don't include them.
 
 Each owned helper has its own cooldown card, even when multiple helpers share a deadline. Zero or absent cooldowns show Available; elapsed cooldowns turn the border gold without reloading. Helper bars use Supercell's 23-hour workday. Up next uses the same consecutive-equipment grouping and summed ore costs as My plan.
 
@@ -36,7 +38,7 @@ Use **+ Unlock** in the Gold Pass panel to schedule 10%, 15% or 20% savings once
 
 Equipment has a separate list. Consecutive levels of the same item share one card with summed ore costs. Hold the card for half a second to reorder it, or focus it and press an arrow key. Other upgrades includes instant and blocked entries. Removing a prerequisite asks before removing linked future levels. Invalid higher-level Builder Base camp goals are discarded when read.
 
-Queued work starts from the current time. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The forecast checks prior levels, hall caps and shop merge ingredients. It assumes sufficient resources and remaining prerequisites. It does not start upgrades or schedule alerts for hypothetical work.
+Queued work starts from the current time. Builder numbers are planning slots assigned in order of availability, since exports do not identify individual builders. An upgrade still running after an import keeps its number, and a finished one holds its number until then. Home uses Builder’s Huts and B.O.B’s Hut, with five regular slots assumed when hut data is absent. Builder Base uses the Master Builder, O.T.T.O from BH6 and B.O.T.O’s Shack. Research and pets have separate queues. Instant upgrades add cost without reserving a duration. The forecast checks prior levels, hall caps and shop merge ingredients. It assumes sufficient resources and remaining prerequisites. It does not start upgrades or schedule alerts for hypothetical work.
 
 ## Development
 
@@ -53,7 +55,7 @@ npx wrangler dev --local --port 8793 --var SITE:http://localhost:8792 --test-sch
 
 From the repository root, run `python scripts/test-planner.py` with Python Playwright and Chrome. The test uses a loopback-only server, a throwaway browser profile, a virtual passkey and synthetic exports. Optional LOCAL_SNAPSHOTS points at a local collector SQLite database for extra browser-only tests. The Discord tests use an injected fake sender. Never use a real Discord webhook for a test.
 
-`python scripts/test-overview.py` independently checks the two-column overview, local-midnight timer colors, live helper readiness, grouped equipment, category sizing under scrolling, and offline helper portraits. It requires no Worker.
+`python scripts/test-overview.py` independently checks the two-column overview, local-midnight timer colors, live helper readiness, the next upgrade with Start and Undo, grouped equipment, category sizing under scrolling, and offline helper portraits. It requires no Worker.
 
 `python scripts/test-picker.py` checks hero sections, two-row rails, rarity colors, current/cap badges, game-style costs, fully queued Cannon copies, timeline icons and calendar-date alignment at phone and desktop sizes. It requires no Worker and uses synthetic data.
 

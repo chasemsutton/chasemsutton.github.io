@@ -18,6 +18,18 @@ globalThis.BuilderSchedule = (() => {
     return "Builder";
   }
 
+  // Builder numbers follow the finish order, after any already assigned. An expired
+  // timer keeps its number, so the other builders and their planned work don't shift.
+  function seats(rows, builder) {
+    const limit = builder ? 3 : 6, seats = new Map(), taken = new Set();
+    const due = (r) => r.workEnd || r.end;
+    const crew = rows.filter((r) => r.end && track(r) === "Builder").sort((a,b) => due(a) - due(b));
+    const sit = (r, n) => { if (!taken.has(n)) { seats.set(r, n); taken.add(n); } };
+    for (const r of crew) if (r.lane) sit(r, r.lane);
+    for (const r of crew) for (let n = 1; n <= limit && !seats.has(r); n++) sit(r, n);
+    return seats;
+  }
+
   // The export groups identical copies. Consume one copy at the previous
   // level for each upgrade, then offer its output to the next level.
   function project(rows, goals) {
@@ -111,6 +123,24 @@ globalThis.BuilderSchedule = (() => {
     order.splice(at + Number(!!after), 0, i);
     const sorted = order.map((j) => plan[j]);
     indices.forEach((j, pos) => { plan[j] = sorted[pos]; });
+  }
+
+  // Identical copies count toward quantity goals in order. Starting a later copy
+  // takes over the next open goal, so its own entry is the one marked in progress.
+  function claim(plan, i, rows) {
+    const g = plan[i], { have, busy } = M.progress(rows, g);
+    const same = (x) => x.id === g.id && x.builder === g.builder;
+    const first = plan.filter((x) => same(x) && x.target === g.target && x.quantity > have + busy)
+      .sort((a,b) => a.quantity - b.quantity)[0];
+    if (!first || first === g) return;
+    const [a, b] = [g.quantity, first.quantity];
+    for (const x of plan) {
+      if (!same(x) || x.target !== g.target + 1) continue;
+      if (x.source === a) x.source = b;
+      else if (x.source === b) x.source = a;
+    }
+    g.quantity = b;
+    first.quantity = a;
   }
 
   function conflicts(job, events) {
@@ -285,13 +315,13 @@ globalThis.BuilderSchedule = (() => {
   } = {}) {
     const { uses, spans } = boostWindows(rows, goals, builder, now, boosts, stamp, towerReady);
     rows = rows.map(r => r.end ? {
-      ...r, end: finish(stamp, r.end - stamp, spans(r)), workEnd: r.end,
+      ...r, end: finish(r.startedAt || stamp, r.end - (r.startedAt || stamp), spans(r)), workEnd: r.end,
     } : r);
     const timers = rows.filter(r => r.end);
     const options = project([...rows, ...purchases], goals);
     const busy = rows.filter((r) => r.end > now).sort((a,b) => a.end - b.end);
-    const count = Math.max(builders(rows, builder),
-      Math.min(builder ? 3 : 6, M.total(busy.filter((r) => track(r) === "Builder"))));
+    const seated = seats(timers, builder);
+    const count = Math.max(builders(rows, builder), ...[...seated].filter(([r]) => r.end > now).map(([, n]) => n));
     const workers = Array.from({length: count}, (_, i) => ({ name: "Builder " + (i + 1), jobs: [] }));
     const lanes = [...workers];
     function slots(r) {
@@ -301,12 +331,14 @@ globalThis.BuilderSchedule = (() => {
       if (!lane) lanes.push(lane = { name, jobs: [] });
       return [lane];
     }
+    for (const r of timers) {
+      const lane = track(r) === "Builder" ? workers[seated.get(r) - 1] : slots(r)[0];
+      r.worker = lane?.name;
+      if (lane && r.end <= now) lane.last = r;
+    }
     for (const r of busy) {
-      const choices = slots(r);
-      for (let n = 0; n < Math.min(r.count, choices.length); n++) {
-        const lane = choices.find((l) => !l.jobs.length);
-        if (lane) lane.jobs.push({ r, start: now, end: r.end, target: r.level + 1, live: true });
-      }
+      const lane = track(r) === "Builder" ? workers[seated.get(r) - 1] : slots(r)[0];
+      if (lane && !lane.jobs.length) lane.jobs.push({ r, start: now, end: r.end, target: r.level + 1, live: true });
     }
     // Reserve priority jobs first. Shorter work may still fit before a
     // reserved job waiting for its prerequisite on another builder.
@@ -329,7 +361,7 @@ globalThis.BuilderSchedule = (() => {
       };
       // The next level of an upgrade stays with the builder doing the previous one
       // when that builder can start it just as early.
-      const home = choices.find((l) => l.jobs.some((j) => j === g.after ||
+      const home = choices.find((l) => (l.last?.id === g.id && l.last.level + 2 === g.target) || l.jobs.some((j) => j === g.after ||
         (j.live && j.r.id === g.id && j.target === g.target - 1)));
       let best;
       for (const lane of choices) {
@@ -359,6 +391,6 @@ globalThis.BuilderSchedule = (() => {
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
     return { count, lanes, options, now, end, timers, uses, spans };
   }
-  return { schedule, chain, track, project, move, equipment, moveCard, conflicts, localTime, parseLocal,
+  return { schedule, chain, track, project, move, claim, seats, equipment, moveCard, conflicts, localTime, parseLocal,
     workBetween, goldPassSeason, goldPassDiscount };
 })();

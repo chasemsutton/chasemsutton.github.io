@@ -92,6 +92,88 @@ globalThis.VillageModel = (() => {
       }));
     });
   }
+  // Upgrades marked as started on the overview since the latest export. They change
+  // the inventory as the game would until a newer export replaces them.
+  function checkStarted(started = []) {
+    if (!Array.isArray(started) || started.length > 200) throw Error("Import a new export before starting more upgrades.");
+    return started.map((s) => {
+      const { id, builder, target, start, seconds, lane, geared, done } = s || {};
+      if (!integer(id, 1, 999999999) || typeof builder !== "boolean" || !integer(target, 1, 999) ||
+          !integer(start, 1, 253402214399) || !integer(seconds, 1, 31536000) ||
+          (lane !== undefined && !integer(lane, 1, builder ? 3 : 6)) ||
+          (done !== undefined && (!integer(done?.id, 1, 999999999) || !integer(done.end, 1, 253402300799))))
+        throw Error("Invalid started upgrade.");
+      return { id, builder, target, start, seconds, ...(lane && { lane }), ...(geared && { geared: true }),
+        ...(done && { done: { id: done.id, end: done.end } }) };
+    });
+  }
+  // Exports don't identify builders. Upgrades still running after an import keep the
+  // builder number they had, so planned work stays with the right one.
+  function checkSeats(seats = []) {
+    if (!Array.isArray(seats) || seats.length > 20 || seats.some((s) => !integer(s?.id, 1, 999999999) ||
+        typeof s.builder !== "boolean" || !integer(s.end, 1, 253402300799) || !integer(s.lane, 1, s.builder ? 3 : 6)))
+      throw Error("Invalid builder assignments.");
+    return seats.map(({ id, builder, end, lane }) => ({ id, builder, end, lane }));
+  }
+  function carrySeats(before, rows) {
+    const seats = [], used = new Set();
+    for (const [old, lane] of before) {
+      const r = rows.filter(r => r.end && !used.has(r) && r.id === old.id && r.builder === old.builder && r.level === old.level)
+        .sort((a,b) => Math.abs(a.end - old.end) - Math.abs(b.end - old.end))[0];
+      if (!r) continue;
+      used.add(r);
+      seats.push({ id: r.id, builder: r.builder, end: r.end, lane });
+    }
+    return seats;
+  }
+  function begin(rows, started = [], catalog, stamp) {
+    rows = rows.slice();
+    const hall = builder => rows.find(r => r.id === hallId(builder))?.level || 0;
+    const finish = i => {
+      const r = rows[i];
+      rows[i] = { ...r, ...item(catalog, r.id, r.builder, r.level + 1, hall(r.builder), r.group),
+        end: null, lane: undefined, started: undefined, startedAt: undefined };
+    };
+    const take = (i, count = 1) => {
+      const r = rows[i];
+      if (r.count > count) rows[i] = { ...r, count: r.count - count };
+      else rows.splice(i, 1);
+    };
+    started.forEach((s, index) => {
+      if (s.start < stamp) return;
+      const same = r => r.id === s.id && r.builder === s.builder;
+      const find = level => {
+        const free = r => same(r) && r.level === level && !r.end;
+        const exact = rows.findIndex(r => free(r) && !!r.geared === !!s.geared);
+        return exact < 0 ? rows.findIndex(free) : exact;
+      };
+      // The builder's previous upgrade is confirmed done by starting the next one.
+      const done = s.done ? rows.findIndex(r => r.builder === s.builder && r.id === s.done.id && r.end === s.done.end) : -1;
+      if (done >= 0) finish(done);
+      const level = s.target - 1;
+      let at = find(level);
+      if (at < 0 && level) {
+        const waiting = rows.findIndex(r => same(r) && r.level === level - 1 && r.end);
+        if (waiting < 0) return;
+        finish(waiting);
+        at = waiting;
+      }
+      const from = at < 0 ? { ...item(catalog, s.id, s.builder, 0, hall(s.builder)), cooldowns: [] } : rows[at];
+      if (at >= 0) take(at);
+      if (!level) for (const input of from.merge || []) {
+        for (let left = input.count; left > 0;) {
+          const i = rows.findIndex(r => r.id === input.id && r.level === input.level && !r.end &&
+            (input.geared === undefined || input.geared === !!r.geared));
+          if (i < 0) break;
+          const used = Math.min(left, rows[i].count);
+          take(i, used);
+          left -= used;
+        }
+      }
+      rows.push({ ...from, count: 1, end: s.start + s.seconds, startedAt: s.start, started: index, lane: s.lane });
+    });
+    return rows;
+  }
   function purchases(rows, catalog, builder) {
     const hall = rows.find(r => r.id === hallId(builder))?.level || 0;
     const placed = new Map();
@@ -220,6 +302,6 @@ globalThis.VillageModel = (() => {
     };
   }
   return { check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
-    checkGoldPass, goldPassTiers,
+    checkGoldPass, goldPassTiers, checkStarted, begin, checkSeats, carrySeats,
     inventory, purchases, item, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();

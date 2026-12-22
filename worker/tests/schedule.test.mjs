@@ -270,3 +270,48 @@ test("merges check projected finish times, reserve ingredients, and honor gear-u
   assert.equal(later[3].mergeWarnings[0].available, 0);
   assert.equal(later[6].mergeWarnings, undefined);
 });
+
+test("starting the next upgrade frees the finished one, holds its builder and can be undone", () => {
+  const stamp = 1760000000, hour = 3600, now = stamp + 2 * hour;
+  const raw = { tag: "#TEST123", timestamp: stamp, buildings: [
+    { data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 5 },
+    { data: 1000008, lvl: 15, timer: hour }, { data: 1000009, lvl: 15, timer: 5 * hour },
+    { data: 1000008, lvl: 14, cnt: 3 },
+  ] };
+  const rows = inventory(raw, false);
+  const plan = [2, 3].map(quantity => ({ id: 1000008, target: 15, quantity, builder: false }));
+  plan.push({ id: 1000008, target: 16, quantity: 2, builder: false, source: 3 });
+  const before = jobs(rows, plan);
+  const board = B.schedule(rows, before, false, now, { stamp });
+  // The expired timer keeps Builder 1; the running one stays on Builder 2.
+  assert.deepEqual(board.timers.map(r => r.worker), ["Builder 1", "Builder 2"]);
+  assert.equal(board.lanes[0].jobs[0].start, now);
+  B.claim(plan, 1, rows);
+  assert.deepEqual(plan.map(g => [g.quantity, g.source]), [[3, undefined], [2, undefined], [2, 2]]);
+  const started = M.checkStarted([{ id: 1000008, builder: false, target: 15, start: now, seconds: 24 * hour, lane: 1,
+    done: { id: 1000008, end: stamp + hour } }]);
+  const after = M.begin(rows, started, catalog, stamp);
+  assert.equal(M.total(after), M.total(rows));
+  assert.equal(M.total(after.filter(r => r.id === 1000008 && r.level === 16 && !r.end)), 1);
+  assert.equal(M.total(after.filter(r => r.id === 1000008 && r.level === 14 && !r.end)), 2);
+  const next = B.schedule(after, jobs(after, plan), false, now, { stamp });
+  assert.deepEqual(next.lanes.slice(0, 2).map(l => [l.jobs[0].r.id, l.jobs[0].end]),
+    [[1000008, now + 24 * hour], [1000009, stamp + 5 * hour]]);
+  // A newer export wins, and a missing copy is ignored.
+  assert.deepEqual(M.begin(rows, started, catalog, now + 1), rows);
+  assert.deepEqual(M.begin(rows, [{ ...started[0], target: 9, done: undefined }], catalog, stamp), rows);
+  assert.throws(() => M.checkStarted([{ ...started[0], lane: 7 }]));
+});
+
+test("running upgrades keep their builder number across imports", () => {
+  const stamp = 1760000000, hour = 3600;
+  const raw = (timestamp, buildings) => inventory({ tag: "#TEST123", timestamp,
+    buildings: [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 5 }, ...buildings] }, false);
+  const before = raw(stamp, [{ data: 1000008, lvl: 15, timer: hour }, { data: 1000009, lvl: 15, timer: 9 * hour }]);
+  const after = raw(stamp + 2 * hour, [{ data: 1000008, lvl: 16 }, { data: 1000009, lvl: 15, timer: 7 * hour },
+    { data: 1000012, lvl: 9, timer: 90 * hour }]);
+  const seats = M.checkSeats(M.carrySeats([...B.seats(before, false)], after));
+  assert.deepEqual(seats, [{ id: 1000009, builder: false, end: stamp + 9 * hour, lane: 2 }]);
+  after.find(r => r.id === 1000009).lane = 2;
+  assert.deepEqual([...B.seats(after, false)].map(([r, n]) => [r.id, n]), [[1000009, 2], [1000012, 1]]);
+});

@@ -34,7 +34,7 @@ const Planner = (() => {
   const heading = (name, side = "") => `<div class="vp-title"><h2>${name}</h2>${side}</div>`;
   const note = (msg) => `<p class="vp-muted">${msg}</p>`;
   const tag = () => (active?.tag === "#DEMO" ? "Sample village" : active?.tag);
-  function toast(msg) {
+  function toast(msg, undo) {
     let el = $("#vtoast");
     if (!el) {
       el = document.createElement("div");
@@ -43,13 +43,22 @@ const Planner = (() => {
       document.body.append(el);
     }
     el.textContent = msg;
+    if (undo != null) el.insertAdjacentHTML("beforeend", button("undo-start", "Undo", undo));
     el.hidden = false;
     clearTimeout(el.timer);
-    el.timer = setTimeout(() => (el.hidden = true), 5000);
+    el.timer = setTimeout(() => (el.hidden = true), undo != null ? 10000 : 5000);
+  }
+  function villageRows(village) {
+    const list = M.inventory(village.exports[0], catalog), seats = (village.seats || []).slice();
+    for (const r of list) {
+      const at = r.end ? seats.findIndex((s) => s.id === r.id && s.builder === r.builder && s.end === r.end) : -1;
+      if (at >= 0) r.lane = seats.splice(at, 1)[0].lane;
+    }
+    return M.begin(list, village.started, catalog, village.exports[0].timestamp);
   }
   function select(key, apply = false) {
     active = villages.find((v) => v.tag === key) || villages[0];
-    rows = active ? M.inventory(current(), catalog) : [];
+    rows = active ? villageRows(active) : [];
     compare = 1;
     if (active) {
       localStorage.setItem("cr.current", active.tag);
@@ -97,6 +106,9 @@ const Planner = (() => {
       next.events = M.checkEvents(next.events);
       next.boosts = M.checkBoosts(next.boosts);
       next.goldPass = M.checkGoldPass(next.goldPass);
+      next.seats = M.checkSeats(next.seats);
+      // A newer export already includes these.
+      next.started = M.checkStarted(next.started).filter((s) => s.start >= next.exports[0].timestamp);
     }
     await new Promise((ok, fail) => {
       const tx = db.transaction("villages", "readwrite"),
@@ -133,8 +145,14 @@ const Planner = (() => {
       events: backup && input.events !== undefined ? M.checkEvents(input.events) : prior?.events || [],
       boosts: backup && input.boosts !== undefined ? M.checkBoosts(input.boosts) : prior?.boosts || [],
       goldPass: backup && input.goldPass !== undefined ? M.checkGoldPass(input.goldPass) : prior?.goldPass || [],
+      started: backup && input.started !== undefined ? M.checkStarted(input.started) : prior?.started || [],
       exports: M.merge(snapshots, prior?.exports || []),
     };
+    if (prior && next.exports[0].timestamp > prior.exports[0].timestamp) {
+      const before = villageRows(prior);
+      next.seats = M.carrySeats([false, true].flatMap((base) =>
+        [...B.seats(before.filter((r) => r.builder === base), base)]), M.inventory(next.exports[0], catalog));
+    }
     const duplicate = prior && prior.exports.length === next.exports.length;
     await save(next, false, true);
     builder = false;
@@ -349,27 +367,57 @@ const Planner = (() => {
       ${r.next && !r.end ? `<small>${esc(price(r.next, r.category).text)}</small>` : ""}</div>
       ${g ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : `<small>${state}</small>`}</div>`;
   }
+  const chevron = '<svg class="vp-job-arrow" width="9" height="14" viewBox="0 0 9 14" aria-hidden="true"><path d="M1.5 1.5 7 7l-5.5 5.5"/></svg>';
+  // The weekday is enough within a week; later finishes add the date.
+  const cardDate = (time) => {
+    const day = railWeekday.format(time * 1000);
+    return time - Date.now() / 1000 < 6 * 86400 ? `${day} ${railTime.format(time * 1000)}` : `${day}, ${shortDate(time)}`;
+  };
+  // The first planned upgrade on the same builder, Laboratory or Pet House.
+  const nextJob = (r) => overviewBoard.lanes.find(l => l.name === r.worker)?.jobs.find(j => !j.live);
+  // One builder: the upgrade it is on, the one planned after it, and when it is free.
+  function jobCard(r) {
+    const { now } = overviewBoard, start = r.startedAt || current().timestamp;
+    const duration = r.startedAt ? 0 : price(catalog[r.id]?.levels[r.level + 1], r.category, 0)?.seconds;
+    const next = nextJob(r), ready = r.end <= now, i = overviewBoard.timers.indexOf(r);
+    const waiting = ready && next && next.start > now;
+    const plan = (label, cls) => `<button type="button" class="${cls}" data-plan-next="${i}" aria-label="Plan the next upgrade for ${esc(r.worker || "this builder")}">${label}</button>`;
+    const foot = !ready ? `<div class="vp-job-foot" title="${dates(r.end)}">${esc(cardDate(r.end))}</div>`
+      : waiting ? `<div class="vp-job-foot" title="Waiting for an earlier level">Next ${esc(cardDate(next.start))}</div>`
+      : next ? `<button type="button" class="vp-job-foot vp-job-go" data-v="start" data-i="${i}"><span>Start ${esc(next.r.name)}</span></button>`
+      : plan("<span>Plan next upgrade</span>", "vp-job-foot vp-job-go");
+    return `<article class="vp-timer vp-job-card" data-timer-end="${r.end}" data-duration="${Math.max(duration || 0, r.workEnd - start, 1)}"
+        data-work-start="${start}" data-work-end="${r.workEnd}" data-category="${esc(r.category || "")}" ${ready ? "data-free" : ""} ${waiting ? `data-wait="${next.start}"` : ""}>
+      <div class="vp-job-head"><strong class="vp-time-left" data-end="${r.end}"></strong>${r.worker ? `<span class="vp-job-who">${esc(r.worker)}</span>` : ""}</div>
+      <div class="vp-job-flow">
+        <div class="vp-job-now" title="${esc(r.name)} → ${r.level + 1}">${artwork(r, ready ? r.level + 1 : r.level, false)}<small>${name(r)}</small></div>
+        ${chevron}
+        ${next ? `<div class="vp-job-next" title="Next: ${esc(next.r.name)} → ${next.target}">${artwork(next.r, next.target - 1, false)}<small>${name(next.r)}</small></div>`
+          : `<div class="vp-job-next">${plan('<b aria-hidden="true">+</b><small>Plan next</small>', "vp-job-plan")}</div>`}
+      </div>
+      ${foot}
+      <progress max="1" value="0" aria-label="${esc(r.name)} upgrade progress"></progress>
+    </article>`;
+  }
   function timerCard(items, cooldown = false) {
     if (!items.length) return "";
-    const card = r => {
+    const card = cooldown ? cooldownCard : jobCard;
+    function cooldownCard(r) {
       const end = r.end || 0,
-        track = B.track(r),
-        duration = cooldown ? r.duration : price(catalog[r.id]?.levels[r.level + 1], r.category, 0)?.seconds,
-        total = Math.max(duration || 0, (r.workEnd || end) - current().timestamp, 1),
-        label = cooldown ? `Lv ${r.level || 1}` : `Lv ${r.level} → ${r.level + 1}`;
-      return `<article class="vp-timer" data-timer-end="${end}" data-duration="${total}" ${cooldown ? 'data-cooldown="true"' : `data-work-end="${r.workEnd}" data-category="${esc(r.category || "")}"`}>
-        <div class="vp-timer-top">${icon(r)}<div><strong>${name(r)}</strong><small>${label}${!cooldown && track !== "Builder" ? " · " + track : ""}</small></div></div>
+        total = Math.max(r.duration || 0, end - current().timestamp, 1);
+      return `<article class="vp-timer" data-timer-end="${end}" data-duration="${total}" data-cooldown="true">
+        <div class="vp-timer-top">${icon(r)}<div><strong>${name(r)}</strong><small>Lv ${r.level || 1}</small></div></div>
         <strong class="vp-time-left" data-end="${end}"></strong>
         <small class="vp-timer-date" title="${dates(end)}">${r.end ? finishDate.format(end * 1000) : "No cooldown"}</small>
-        <progress max="1" value="0" aria-label="${esc(r.name)} ${cooldown ? "cooldown" : "upgrade"} progress"></progress>
+        <progress max="1" value="0" aria-label="${esc(r.name)} cooldown progress"></progress>
       </article>`;
-    };
+    }
     const workers = items.filter(r => B.track(r) === "Builder"),
       research = items.filter(r => B.track(r) !== "Builder");
     return `<section class="vp-panel vp-timers" data-timers="${cooldown ? "cooldowns" : "upgrades"}">${heading(cooldown ? "Cooldowns" : "Upgrades in progress", counter(items))}
       ${cooldown ? `<div class="vp-timer-grid">${items.map(card).join("")}</div>` :
         `<div class="vp-timer-grid vp-builders">${workers.map(card).join("")}</div>${research.length ? `<div class="vp-timer-grid vp-research">${research.sort((a,b) => Number(B.track(a) === "Pet House") - Number(B.track(b) === "Pet House")).map(card).join("")}</div>` : ""}`}
-      ${note(cooldown ? "Availability estimated from your last export. Import again to confirm." : "Expected times from your last export and scheduled boosts. Import again to confirm.")}</section>`;
+      ${note(cooldown ? "Availability estimated from your last export. Import again to confirm." : "Expected times from your last export, scheduled boosts and upgrades you started here. Import again to confirm.")}</section>`;
   }
   function cooldowns(list) {
     const raw = current();
@@ -576,7 +624,7 @@ const Planner = (() => {
   const topRank = p => pickerGroups.findIndex(([name]) => name === p.top);
   const byPickerOrder = (a,b) => topRank(a) - topRank(b) || subRank(a.r) - subRank(b.r) ||
     a.r.group.localeCompare(b.r.group) || a.r.name.localeCompare(b.r.name) || a.level - b.level;
-  let showUnavailable = false, listSub = "", showCapped = false, selectedLane = null;
+  let showUnavailable = false, listSub = "", showCapped = false, selectedLane = null, planNext = null;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
   function pickLabel(p) {
     const state = p.unavailable || (p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
@@ -633,7 +681,7 @@ const Planner = (() => {
     box.showModal();
     return box;
   }
-  function chooseUpgrade() {
+  function chooseUpgrade(top = "All", category = "") {
     const all = board.displayChoices;
     const hasPurchases = all.some(p => p.r.purchase);
     const tops = ["All", ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name)), ...(hasPurchases ? [purchaseGroup] : [])];
@@ -646,7 +694,7 @@ const Planner = (() => {
     // Search shares the title row with the close button; the title stays for screen readers.
     $(".vp-title h2",box).classList.add("vp-sr");
     $(".vp-title",box).insertBefore(field, $(".vp-title button",box));
-    let current = "All", sub = "";
+    let current = tops.includes(top) ? top : "All", sub = category;
     applyColumns(results, "picker");
     function showSubs() {
       const seen = new Map();
@@ -1108,7 +1156,7 @@ const Planner = (() => {
       <span>${g.live ? "In progress" : shortDate(g.start)} – ${shortDate(g.end)}</span>
       ${g.conflicts.length ? `<strong class="vp-warning">Conflict with ${esc(g.conflicts.join(", "))}</strong>` : ""}
       ${warning ? `<strong class="vp-warning">⚠ ${esc(warning)}</strong>` : ""}
-      ${g.live ? "" : `<small>${esc(g.cost.text)}</small>
+      ${g.live ? g.r.startedAt ? button("undo-start", "Undo start", g.r.started) : "" : `<small>${esc(g.cost.text)}</small>
         ${B.track(g.r) === "Builder" ? `<select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select>` : ""}
         ${button("remove","Remove",g.i)}`}`;
   }
@@ -1147,7 +1195,7 @@ const Planner = (() => {
     if (all.length < 2)
       return `<h1>History</h1>${saved}${note("Import a second export for this player to compare levels.")}`;
     const before = M.inventory(all[compare], catalog).filter((r) => r.builder === builder),
-      after = visible();
+      after = M.inventory(current(), catalog).filter((r) => r.builder === builder);
     const levels = (list, id) => {
       const counts = new Map();
       for (const r of list.filter((r) => r.id === id))
@@ -1194,20 +1242,29 @@ const Planner = (() => {
     }
     for (const el of document.querySelectorAll("[data-end]")) {
       const t = +el.dataset.end - now, cooldown = el.closest("[data-cooldown]");
-      el.textContent = t <= 0 ? cooldown ? "Available" : "Expected ready" : fmtDuration(t).split(" ").slice(0, 2).join(" ");
+      el.textContent = t <= 0 ? cooldown ? "Available" : el.closest(".vp-job-card") ? "Ready" : "Expected ready" : fmtDuration(t).split(" ").slice(0, 2).join(" ");
       el.classList.toggle("vp-done", t <= 0);
       el.classList.toggle("vp-today", t > 0 && new Date(+el.dataset.end * 1000).toDateString() === today);
       el.classList.toggle("vp-soon", t > 0 && t < 48 * 3600);
     }
+    let changed = false;
     for (const card of document.querySelectorAll("[data-timer-end]")) {
       const t = +card.dataset.timerEnd - now, progress = card.querySelector("progress");
-      const stamp = current().timestamp;
+      const stamp = +card.dataset.workStart;
       const work = t > 0 && card.hasAttribute("data-work-end")
         ? +card.dataset.workEnd - stamp - B.workBetween(stamp, Math.max(stamp, now), overviewBoard.spans(card.dataset))
         : t;
       progress.value = Math.max(0, Math.min(1, 1 - work / +card.dataset.duration));
       card.classList.toggle("vp-ready", t <= 0);
-      card.querySelector(".vp-timer-date").hidden = t <= 0;
+      const date = card.querySelector(".vp-timer-date");
+      if (date) date.hidden = t <= 0;
+      else if (t <= 0 && !card.hasAttribute("data-free") || +card.dataset.wait <= now) changed = true;
+    }
+    // A finished upgrade frees its builder: offer the next one without a reload.
+    if (changed && !writing) {
+      overviewBoard = forecast(visible(), goals());
+      $('[data-timers="upgrades"]').outerHTML = timerCard(overviewBoard.timers.sort((a,b) => a.end - b.end));
+      tick();
     }
   }
   setInterval(tick, 1000);
@@ -1269,6 +1326,14 @@ const Planner = (() => {
     layoutChart();
     if ($("#vp-items")) refreshList();
     if ($("#vp-pick")) updatePicker();
+    // Coming from an overview card, pick straight away for that builder.
+    if (planNext && $("#vp-pick")) {
+      selectedLane = +planNext.match(/^Builder (\d+)$/)?.[1] || null;
+      if (selectedLane > board.count) selectedLane = null;
+      updatePicker();
+      if (board.choices.length) chooseUpgrade(...(planNext === "Pet House" ? ["Heroes", "pets"] : planNext.startsWith("Builder") ? ["Buildings"] : ["Lab"]));
+    }
+    planNext = null;
     tick();
   }
   async function handle(act, i, value) {
@@ -1287,10 +1352,10 @@ const Planner = (() => {
     }
     if (act === "paste") return ingest(JSON.parse($("#vp-json").value.trim()));
     if (act === "backup") {
-      const { exports, plan, events = [], boosts = [], goldPass = [] } = active;
+      const { exports, plan, events = [], boosts = [], goldPass = [], started = [] } = active;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts, goldPass })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts, goldPass, started })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -1310,7 +1375,26 @@ const Planner = (() => {
       return;
     }
     if (act.startsWith("cloud-")) return VillageCloud.action(act, { active, villages, save, toast });
+    if (act === "undo-start") {
+      const started = (active.started || []).slice(), [entry] = started.splice(i, 1);
+      if (!entry) return;
+      await save({ ...active, started });
+      toast(catalog[entry.id].name + " is back in your plan");
+      return;
+    }
     const plan = structuredClone(active.plan);
+    if (act === "start") {
+      const r = overviewBoard.timers[i], next = r && nextJob(r);
+      if (!next || r.end > overviewBoard.now || next.start > overviewBoard.now) return;
+      const lane = +r.worker.match(/^Builder (\d+)$/)?.[1] || undefined;
+      const started = [...(active.started || []), { id: next.id, builder, target: next.target,
+        start: Math.floor(Date.now() / 1000), seconds: next.cost.seconds, lane, geared: !!next.geared,
+        done: { id: r.id, end: r.workEnd } }];
+      B.claim(plan, next.i, rows);
+      await save({ ...active, plan, started });
+      toast(`${next.r.name} started${lane ? " on " + r.worker : ""}`, started.length - 1);
+      return;
+    }
     if (act === "gear-plus" || act === "gear-minus") {
       const card = board.cards[i];
       if (!card || plan.some(g => g.id === card.r.id && g.builder === card.r.builder && g.target > card.to)) return;
@@ -1573,6 +1657,12 @@ const Planner = (() => {
   });
   document.addEventListener("click", (e) => {
     if (e.target.closest("#vp-pick")) return chooseUpgrade();
+    const upNext = e.target.closest("[data-plan-next]");
+    if (upNext) {
+      planNext = overviewBoard.timers[+upNext.dataset.planNext].worker || "Builder";
+      location.hash = "#/village/plan";
+      return;
+    }
     const boost = e.target.closest("[data-boost]");
     if (boost) return editBoost(+boost.dataset.boost);
     const pass = e.target.closest("[data-gold-pass]");

@@ -73,7 +73,7 @@ try:
             assert abs(boxes[0]["y"] - boxes[1]["y"]) < 1
             assert boxes[2]["y"] > boxes[0]["y"] and boxes[4]["y"] > boxes[2]["y"]
             assert research.first.bounding_box()["y"] > boxes[-1]["y"]
-            assert page.locator(".vp-timers").first.evaluate("el=>[...el.querySelectorAll('*')].every(x=>x.scrollWidth<=x.clientWidth+1)")
+            assert page.locator(".vp-timers").first.evaluate("el=>[...el.querySelectorAll('*')].every(x=>getComputedStyle(x).textOverflow==='ellipsis'||x.scrollWidth<=x.clientWidth+1)")
         page.set_viewport_size({"width": 402, "height": 874})
         before = long.locator("progress").evaluate("el=>el.value")
         page.evaluate("testNow+=110000")
@@ -135,8 +135,35 @@ try:
         expect(page.locator(".vp-equipment-summary")).to_contain_text("27 → 30")
         expect(page.locator('[data-cooldown] img')).to_have_count(4)
         assert page.locator('[data-cooldown] img').evaluate_all("els=>els.every(x=>x.complete&&x.naturalWidth>0)")
+        # The card offers the builder's next planned upgrade, and Start switches it over.
+        page.goto("http://127.0.0.1:8794/#/village/plan")
+        page.click("#vp-pick")
+        page.fill("#vp-find", "king")
+        page.click('[data-option="28000000-61"]')
+        page.click('[data-v="queue"]')
+        page.goto("http://127.0.0.1:8794/#/village")
+        first = page.locator(".vp-builders .vp-job-card").filter(has_text="Builder 1")
+        expect(first.locator(".vp-job-next")).to_contain_text("Barbarian King")
+        page.evaluate("testNow+=40000")  # The shortest timer ends; the card offers Start without a reload.
+        expect(first.locator('[data-v="start"]')).to_have_text("Start Barbarian King")
+        second = page.locator(".vp-builders .vp-job-card").filter(has_text="Builder 6")
+        expect(second.locator('[data-v="start"]')).to_have_count(0)
+        expect(second.locator("[data-plan-next]")).to_have_count(1)
+        first.locator('[data-v="start"]').click()
+        expect(first.locator(".vp-job-now")).to_contain_text("Barbarian King")
+        expect(builders).to_have_count(6)
+        page.reload(wait_until="domcontentloaded")
+        expect(first.locator(".vp-job-now")).to_contain_text("Barbarian King")
+        page.goto("http://127.0.0.1:8794/#/village/plan")
+        page.locator('.vp-live[aria-label^="Barbarian King"]').click()
+        page.click('[data-v="undo-start"]')
+        page.goto("http://127.0.0.1:8794/#/village")
+        page.evaluate("testNow+=40000")  # The shortest timer ends; the card offers Start without a reload.
+        expect(first.locator('[data-v="start"]')).to_have_text("Start Barbarian King")
+        second.locator("[data-plan-next]").click()
+        expect(page.locator("dialog[open]")).to_have_count(1)
         assert not errors, errors
         browser.close()
-        print("Overview: six builders in three rows; research below; local-day colors; live progress; individual helpers; grouped equipment; picker scrolling; offline portraits passed")
+        print("Overview: six builders in three rows; research below; local-day colors; live progress; individual helpers; grouped equipment; picker scrolling; offline portraits; up next, Start and Undo passed")
 finally:
     server.shutdown()
