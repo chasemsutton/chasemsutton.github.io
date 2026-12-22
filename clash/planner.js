@@ -442,17 +442,14 @@ const Planner = (() => {
     </div>`;
   }
   function upgrades() {
-    const groups = [...new Set(visible().map((r) => r.group))].sort();
     const options = (pairs, key) =>
       pairs
         .map(([k, t]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(t)}</option>`)
         .join("");
-    return `<div class="vp-plan-title"><h1>Upgrades</h1><a href="#/village/plan">Plan multiple levels →</a></div><div class="vp-filters"><input type="search" aria-label="Search village" placeholder="Search your village" id="vp-search" value="${esc(search)}">
-      <select id="vp-group" aria-label="Category"><option value="">All categories</option>${options(
-        groups.map((k) => [k, k]),
-        group,
-      )}</select>
-      <select id="vp-filter" aria-label="Status">${options(
+    return `<div class="vp-plan-title"><h1>Upgrades</h1><a href="#/village/plan">Plan multiple levels →</a></div>
+      <div class="vp-list-filters"><input type="search" aria-label="Search village" placeholder="Search your village" id="vp-search" value="${esc(search)}">
+      <div id="vp-list-chips"></div></div>
+      <section class="vp-panel"><div class="vp-card-tools">${levelLegend()}<label class="vp-column-control">Show <select id="vp-filter" aria-label="Status">${options(
         [
           ["all", "All levels"],
           ["next", "Can plan"],
@@ -460,20 +457,37 @@ const Planner = (() => {
           ["max", "At cap"],
         ],
         filter,
-      )}</select></div>
-      <section class="vp-panel"><div class="vp-card-tools">${levelLegend()}${columnControl("upgrade")}</div><div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan">My plan</a>. Active discounts apply.')}</section>`;
+      )}</select></label>${columnControl("upgrade")}</div><div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan">My plan</a>. Active discounts apply.')}</section>`;
   }
+  // Same main groups, sub-categories and order as the upgrade picker.
   function refreshList() {
-    const list = visible().filter(
+    const all = visible().map(r => ({ r, top: topGroup(r), level: r.level })).sort(byPickerOrder);
+    const tops = pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name));
+    if (!tops.includes(group)) group = "";
+    const subs = new Map();
+    for (const p of all) if (p.top === group && !subs.has(subKey(p.r))) subs.set(subKey(p.r), subLabel(p.r));
+    if (!subs.has(listSub)) listSub = "";
+    const label = name => name === "Lab" && builder ? "Star Lab" : name;
+    $("#vp-list-chips").innerHTML = `<div class="vp-groups">${["", ...tops].map(k =>
+      `<button data-list-group="${esc(k)}" aria-pressed="${k === group}">${esc(label(k) || "All")}</button>`).join("")}</div>
+      ${group && subs.size > 1 ? `<div class="vp-groups vp-subgroups">${[...subs].map(([k, t]) =>
+        `<button data-list-sub="${esc(k)}" aria-pressed="${k === listSub}">${esc(t)}</button>`).join("")}</div>` : ""}`;
+    const capped = r => r.cap && r.level >= r.cap && !r.end;
+    let list = all.map(p => p.r).filter(
       (r) =>
-        (!group || r.group === group) &&
+        (!group || topGroup(r) === group && (!listSub || subKey(r) === listSub)) &&
         (!search.trim() || searchScore(searchEntry({ name: r.name, key: r.full, extra: r.hero || "" }), searchTokens(search)) > 0) &&
         (filter === "all" ||
           (filter === "busy" && r.end) ||
           (filter === "next" && M.candidate(rows, active.plan, r)) ||
           (filter === "max" && r.cap && r.level >= r.cap)),
     );
-    $("#vp-items").innerHTML = cardGroups(list, upgradeCard, r => r.group, !search.trim()) || note("No matching upgrades.");
+    // Like the picker, items already at cap wait behind a toggle.
+    const hidden = filter === "all" && !search.trim() ? list.filter(capped).length : 0;
+    if (hidden && !showCapped) list = list.filter(r => !capped(r));
+    const toggle = hidden ? `<button class="vp-show-unavailable" data-list-capped>${showCapped ? "Hide" : "Show"} ${hidden} at cap</button>` : "";
+    $("#vp-items").innerHTML = (cardGroups(list, upgradeCard, r => r.group, !search.trim()) ||
+      note(hidden ? "Everything here is at cap." : "No matching upgrades.")) + toggle;
     applyColumns($("#vp-items"), "upgrade");
   }
   function goals(plan = active.plan) {
@@ -542,7 +556,27 @@ const Planner = (() => {
       ${oreCost(c.costs)}</div></div>`;
   }
   const optionKey = (p) => `${p.r.id}-${p.level}${p.r.purchase && p.level > 0 ? "-new" : ""}`;
-  const purchaseGroup = "New purchases & merges";
+  const purchaseGroup = "New";
+  // Picker filters: a few main groups, each split into its Reference categories.
+  const pickerGroups = [
+    ["Buildings", ["townhall", "defenses", "traps", "walls", "army", "resource", "crafted", "supercharge", "helpers",
+      "bbbuildings", "bbdefenses", "bbtraps", "bbwalls"]],
+    ["Lab", ["elixir", "dark", "super", "espells", "dspells", "siege", "squads", "bbtroops"]],
+    ["Heroes", ["heroes", "equip", "pets", "bbheroes"]],
+  ];
+  const pickerOrder = pickerGroups.flatMap(([, ids]) => ids);
+  const subLabels = { army: "Army", resource: "Resource", crafted: "Crafted", siege: "Sieges", equip: "Equipment",
+    bbbuildings: "Buildings", bbdefenses: "Defenses", bbtraps: "Traps", bbwalls: "Walls", bbtroops: "Troops", bbheroes: "Heroes" };
+  // Shield Brooch has no Reference category yet; file it with the other equipment.
+  const categoryOf = r => r.category || (r.group === "Hero Equipment" ? "equip" : "");
+  const topGroup = r => pickerGroups.find(([, ids]) => ids.includes(categoryOf(r)))?.[0] || "Buildings";
+  const subRank = r => { const at = pickerOrder.indexOf(categoryOf(r)); return at < 0 ? pickerOrder.length : at; };
+  const subKey = r => categoryOf(r) || r.group;
+  const subLabel = r => subLabels[categoryOf(r)] || r.group;
+  const topRank = p => pickerGroups.findIndex(([name]) => name === p.top);
+  const byPickerOrder = (a,b) => topRank(a) - topRank(b) || subRank(a.r) - subRank(b.r) ||
+    a.r.group.localeCompare(b.r.group) || a.r.name.localeCompare(b.r.name) || a.level - b.level;
+  let showUnavailable = false, listSub = "", showCapped = false;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
   function pickLabel(p) {
     const state = p.unavailable || (p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
@@ -557,18 +591,16 @@ const Planner = (() => {
       if (!choices.has(key)) choices.set(key, { ...p });
       else choices.get(key).count += p.count;
     }
-    board.choices = [...choices.values()].map(p => {
-      const { r } = p;
-      const group = B.track(r) === "Laboratory" ? "Lab" : r.group;
-      return { ...p, group, entry: searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") }) };
-    }).sort((a,b) => a.group.localeCompare(b.group) || a.r.group.localeCompare(b.r.group) ||
-      a.r.name.localeCompare(b.r.name) || a.level - b.level);
+    const entry = r => searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") });
+    board.choices = [...choices.values()].map(p => ({ ...p, top: topGroup(p.r), entry: entry(p.r) })).sort(byPickerOrder);
     if (!choices.has(choice)) choice = board.choices.length ? optionKey(board.choices[0]) : "";
-    board.displayChoices = [...board.choices, ...visible().filter(r => !board.choices.some(p => p.r.id === r.id && p.r.level === r.level)).map(r => ({
-      r, level: r.level, count: r.count, group: B.track(r) === "Laboratory" ? "Lab" : r.group,
+    // Owned items without level data (B.O.B's Hut, Helper Hut) have nothing to pick.
+    const listed = r => Object.keys(catalog[r.id]?.levels || {}).length || catalog[r.id]?.note;
+    board.displayChoices = [...board.choices, ...visible().filter(r => listed(r) && !board.choices.some(p => p.r.id === r.id && p.r.level === r.level)).map(r => ({
+      r, level: r.level, count: r.count, top: topGroup(r),
       unavailable: !r.cap ? "Level data pending" : r.level >= r.cap ? "At cap" : `Queued to ${r.cap}`,
-      entry: searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") }),
-    }))];
+      entry: entry(r),
+    }))].sort(byPickerOrder);
     return `<div class="vp-panel vp-compose">
       <button id="vp-pick" aria-haspopup="dialog" aria-label="Choose upgrade"></button>
       <label>Through<select id="vp-through"></select></label>
@@ -601,19 +633,31 @@ const Planner = (() => {
     return box;
   }
   function chooseUpgrade() {
-    const categories = new Set(board.displayChoices.map(p => p.group));
-    const hasPurchases = board.displayChoices.some(p => p.r.purchase);
-    const groups = ["All", ...(hasPurchases ? [purchaseGroup] : []), ...categories];
+    const all = board.displayChoices;
+    const hasPurchases = all.some(p => p.r.purchase);
+    const tops = ["All", ...(hasPurchases ? [purchaseGroup] : []), ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name))];
+    const topLabel = name => name === "Lab" && builder ? "Star Lab" : name;
     const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
-      <div class="vp-groups">${groups.map(k => `<button data-group-filter="${esc(k)}">${esc(k)}</button>`).join("")}</div>
+      <div class="vp-groups">${tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("")}</div>
+      <div class="vp-groups vp-subgroups" hidden></div>
       <div class="vp-card-tools">${levelLegend()}${columnControl("picker")}</div><div class="vp-options"></div>`);
-    const field = $("#vp-find",box), results = $(".vp-options",box);
-    let current = "All";
+    const field = $("#vp-find",box), results = $(".vp-options",box), subs = $(".vp-subgroups",box);
+    // Search shares the title row with the close button; the title stays for screen readers.
+    $(".vp-title h2",box).classList.add("vp-sr");
+    $(".vp-title",box).insertBefore(field, $(".vp-title button",box));
+    let current = "All", sub = "";
     applyColumns(results, "picker");
+    function showSubs() {
+      const seen = new Map();
+      for (const p of all) if (p.top === current && !seen.has(subKey(p.r))) seen.set(subKey(p.r), subLabel(p.r));
+      subs.hidden = seen.size < 2 || current === "All" || current === purchaseGroup;
+      subs.innerHTML = subs.hidden ? "" : [...seen].map(([key, label]) =>
+        `<button data-sub-filter="${esc(key)}" aria-pressed="${key === sub}">${esc(label)}</button>`).join("");
+    }
     function filterOptions() {
       const tokens = searchTokens(field.value);
       const showPurchases = current === purchaseGroup;
-      let matches = board.displayChoices.filter(p => showPurchases ? p.r.purchase : current === "All" || p.group === current);
+      let matches = all.filter(p => showPurchases ? p.r.purchase : current === "All" || p.top === current && (!sub || subKey(p.r) === sub));
       if (tokens.length) {
         const scores = matches.map(p => ({ p, score: searchScore(p.entry,tokens) }));
         const threshold = scores.some(x => x.score >= 60) ? 50 : 1;
@@ -621,21 +665,33 @@ const Planner = (() => {
       }
       for (const b of box.querySelectorAll("[data-group-filter]"))
         b.setAttribute("aria-pressed", b.dataset.groupFilter === current);
-      // Available matches lead, while fully queued and capped copies remain visible.
-      matches.sort((a,b) => Number(!!a.unavailable) - Number(!!b.unavailable));
-      results.innerHTML = cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
-        p => showPurchases ? purchaseGroup : p.group === "Lab" ? "Lab / " + p.r.group : p.group,
-        !tokens.length) || note("No matching upgrades at this hall level.");
+      showSubs();
+      // Maxed and fully queued copies stay out of the way until asked for; a search shows them.
+      const hidden = tokens.length ? 0 : matches.filter(p => p.unavailable).length;
+      if (hidden && !showUnavailable) matches = matches.filter(p => !p.unavailable);
+      const toggle = hidden ? `<button class="vp-show-unavailable" data-show-unavailable>${showUnavailable ? "Hide" : "Show"} ${hidden} maxed or queued</button>` : "";
+      results.innerHTML = (cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
+        p => showPurchases ? purchaseGroup : p.r.group,
+        !tokens.length) || note(hidden ? "Everything here is maxed or queued." : "No matching upgrades at this hall level.")) + toggle;
       results.scrollTop = 0;
     }
-    field.oninput = () => { current = "All"; filterOptions(); };
+    field.oninput = () => { current = "All"; sub = ""; filterOptions(); };
     field.onkeydown = e => { if (e.key === "Enter") $("button:not(:disabled)",results)?.click(); };
     box.onclick = e => {
       const b = e.target.closest("button");
       if (b?.dataset.groupFilter) {
         current = b.dataset.groupFilter;
+        sub = "";
         field.value = "";
         filterOptions();
+      } else if (b?.dataset.subFilter) {
+        sub = sub === b.dataset.subFilter ? "" : b.dataset.subFilter;
+        filterOptions();
+      } else if (b?.hasAttribute("data-show-unavailable")) {
+        showUnavailable = !showUnavailable;
+        const top = results.scrollTop;
+        filterOptions();
+        results.scrollTop = showUnavailable ? top : 0;
       } else if (b?.dataset.option && !b.disabled) {
         choice = b.dataset.option;
         updatePicker();
@@ -1504,9 +1560,19 @@ const Planner = (() => {
     }
     const block = e.target.closest("[data-block]");
     if (block) return inspect(block);
+    const chip = e.target.closest("[data-list-group],[data-list-sub],[data-list-capped]");
+    if (chip) {
+      if (chip.hasAttribute("data-list-capped")) showCapped = !showCapped;
+      else if (chip.dataset.listSub !== undefined) listSub = listSub === chip.dataset.listSub ? "" : chip.dataset.listSub;
+      else { group = chip.dataset.listGroup; listSub = ""; }
+      refreshList();
+      return;
+    }
     const meter = e.target.closest(".vp-meter");
     if (meter) {
-      group = meter.dataset.group;
+      const sample = visible().find(r => r.group === meter.dataset.group);
+      group = sample ? topGroup(sample) : "";
+      listSub = sample ? subKey(sample) : "";
       search = "";
       filter = "all";
       delete scrollPositions["#/village/upgrades"];
@@ -1537,10 +1603,6 @@ const Planner = (() => {
       group = search = "";
       filter = "all";
       render();
-    }
-    if (t.id === "vp-group") {
-      group = t.value;
-      refreshList();
     }
     if (t.id === "vp-filter") {
       filter = t.value;

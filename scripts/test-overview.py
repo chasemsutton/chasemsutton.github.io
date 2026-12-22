@@ -119,7 +119,8 @@ try:
             page.locator(".vp-options").evaluate("el=>el.scrollTop=el.scrollHeight")
             assert strip.bounding_box() == before
             page.click('[data-group-filter="Lab"]')
-            expect(page.locator(".vp-options")).to_contain_text("Lab /")
+            expect(page.locator('[data-group-filter="Lab"]')).to_have_attribute("aria-pressed", "true")
+            expect(page.locator(".vp-options h3").first).to_be_visible()
             page.click('.vp-dialog [aria-label="Close"]')
         page.set_viewport_size({"width": 402, "height": 874})
         page.goto("http://127.0.0.1:8794/#/village")

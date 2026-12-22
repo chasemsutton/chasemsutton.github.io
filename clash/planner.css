@@ -108,7 +108,7 @@
 .vp progress::-moz-progress-bar{background:var(--gold)}
 
 /* Upgrades, history and accounts */
-.vp-filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;margin-bottom:18px}
+.vp-list-filters{margin-bottom:14px}
 .vp-controls{gap:5px}
 .vp-controls button{padding:7px 10px;font-size:17px}
 .vp-compare{display:grid;gap:10px;padding:0 var(--space) var(--space)}
@@ -237,10 +237,7 @@
   .vp-right small{max-width:106px}
   .vp-icon{width:41px;height:41px}
   .vp-controls button{padding:6px 9px}
-  .vp-filters{grid-template-columns:1fr 1fr}
-  .vp-filters input{grid-column:1/-1}
   .vp select,.vp input,.vp textarea{font-size:16px}
-  .vp-filters select{padding:10px 6px}
   .vp-login{padding:35px 20px 20px;margin-top:4vh}
   .vp-guest{justify-content:space-evenly}
 }
@@ -261,7 +258,16 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-dialog .vp-title button,.vp-job>button:last-child{font-size:19px;padding:4px 11px;color:var(--quiet)}
 .vp-dialog:has(#vp-find){height:min(740px,90dvh);display:flex;flex-direction:column;overflow:hidden}
 .vp-dialog:has(#vp-find)>.vp-title,.vp-dialog:has(#vp-find)>input,.vp-dialog:has(#vp-find)>.vp-groups{flex-shrink:0}
+.vp-dialog:has(#vp-find)>.vp-title{padding:12px 0 0;gap:6px;justify-content:flex-start}
+.vp-dialog .vp-title #vp-find{flex:1;padding-block:8px}
+.vp-dialog:has(#vp-find)>.vp-groups{padding:8px 0}
+.vp-dialog:has(#vp-find)>.vp-subgroups{padding:0 0 8px;margin-top:-2px}
+.vp-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .vp-groups{display:flex;gap:5px;flex-wrap:wrap;padding:12px 0}
+.vp-subgroups{padding:0 0 10px;margin-top:-4px}
+.vp-subgroups[hidden]{display:none}
+.vp .vp-subgroups button{padding:4px 9px;font-size:12px;background:#15171b;border-color:#3a404a;border-radius:999px}
+.vp-show-unavailable{display:block;width:100%;margin:12px 0 4px;padding:9px;font-size:13px;background:#15171b;border:1px dashed #4b525e;color:var(--quiet)}
 .vp-groups button{flex-shrink:0;white-space:nowrap}
 .vp-groups button,.vp-title button[data-event]{padding:6px 10px;font-size:13px}
 .vp-groups button[aria-pressed=true],.vp-options button[aria-pressed=true]{background:#453724;border-color:#b0803a;color:var(--gold)}
@@ -339,7 +345,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp .vp-level-blue{background:linear-gradient(#64c8ff,#1678d7)}
 .vp .vp-level-gold{background:linear-gradient(#ffe68a,#e9a72c)}
 .vp .vp-level-new{font-size:11px}
-.vp-level-legend{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px var(--space);color:var(--quiet);font-size:11px}
+.vp-level-legend{flex:none;display:flex;align-items:center;gap:4px;padding:10px var(--space);color:var(--quiet);font-size:11px;white-space:nowrap}
 .vp-level-legend .vp-level{min-width:18px;height:19px;font-size:12px;border-radius:4px;margin-left:6px}
 .vp-level-legend .vp-level:first-child{margin-left:0}
 .vp-card-section{min-width:0;margin-bottom:15px}
@@ -399,7 +405,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 @container (width >= 38px){.vp-block>i{display:none}}
 @media(max-width:570px){
   .vp-card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .vp-options .vp-card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .vp-options .vp-card-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
   .vp-hero-rail{grid-auto-columns:125px}
   .vp-options .vp-hero-rail{grid-auto-columns:108px}
 }
@@ -407,10 +413,10 @@ body:has(.vp-dialog[open]){overflow:hidden}
 /* Explicit column choices only affect ordinary grids, never hero equipment rails. */
 .vp [data-columns] .vp-card-grid{grid-template-columns:repeat(var(--vp-columns),minmax(0,1fr))}
 .vp-card-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:10px var(--space)}
-.vp-card-tools .vp-level-legend{padding:0;flex:1}
+.vp-card-tools .vp-level-legend{padding:0;flex:1 0 auto}
 .vp-column-control{display:flex;align-items:center;gap:6px;flex:none;font-size:12px;color:var(--quiet)}
-.vp-column-control select{width:auto;padding:5px 7px;font-size:14px}
-.vp-dialog>.vp-card-tools{flex:none;padding:0 0 10px}
+.vp-column-control select{width:auto;padding:4px 6px;font-size:14px}
+.vp-dialog>.vp-card-tools{flex:none;padding:0 0 6px;gap:4px 10px}
 .vp-copy-count{position:absolute;top:4px;right:5px;z-index:1;color:white;font-size:clamp(8px,10cqi,11px);font-weight:700;line-height:1.2;text-shadow:0 1px 2px #000,0 0 2px #000;white-space:nowrap}
 .vp-options .vp-pick-state{font-size:11px;color:var(--quiet);margin-top:auto}
 .vp-pick-card,.vp-upgrade-card{container-type:inline-size}
