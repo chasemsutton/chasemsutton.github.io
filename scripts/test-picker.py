@@ -364,8 +364,15 @@ try:
         expect(page.locator('.vp-block.vp-conflict[aria-label^="Merge Ricochet Cannon"]')).to_have_count(1)
         merge.click()
         expect(page.locator('#vp-inspect .vp-warning')).to_contain_text('Needs 2 level 21 non-geared Cannons')
-        page.select_option('#vp-inspect [data-lane]', '1')
-        expect(page.locator('.vp-block.vp-conflict[aria-label^="Merge Ricochet Cannon"]')).to_have_count(0)
+        # Assign the merge to a builder that frees up after both Cannons reach 21; the warning clears.
+        conflict = page.locator('.vp-block.vp-conflict[aria-label^="Merge Ricochet Cannon"]')
+        lanes = page.locator('#vp-inspect [data-lane] option').count()
+        for lane in range(1, lanes):
+            page.select_option('#vp-inspect [data-lane]', str(lane))
+            page.wait_for_timeout(150)
+            if not conflict.count(): break
+            merge.click()
+        expect(conflict).to_have_count(0)
         expect(merge).to_have_count(1)
         page.reload()
         expect(merge).to_have_count(1)

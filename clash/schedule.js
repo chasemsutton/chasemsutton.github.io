@@ -327,6 +327,10 @@ globalThis.BuilderSchedule = (() => {
         const cost = costAt(g, start);
         return { cost, end: finish(start, cost.seconds, windows) };
       };
+      // The next level of an upgrade stays with the builder doing the previous one
+      // when that builder can start it just as early.
+      const home = choices.find((l) => l.jobs.some((j) => j === g.after ||
+        (j.live && j.r.id === g.id && j.target === g.target - 1)));
       let best;
       for (const lane of choices) {
         let start = ready;
@@ -337,7 +341,7 @@ globalThis.BuilderSchedule = (() => {
           start = job.end;
           estimate = quote(start);
         }
-        if (!best || start < best.start) best = { lane, start, ...estimate };
+        if (!best || start < best.start || (start === best.start && lane === home)) best = { lane, start, ...estimate };
       }
       if (!best) {
         g.blocked = "No builder available";

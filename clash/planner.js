@@ -576,7 +576,7 @@ const Planner = (() => {
   const topRank = p => pickerGroups.findIndex(([name]) => name === p.top);
   const byPickerOrder = (a,b) => topRank(a) - topRank(b) || subRank(a.r) - subRank(b.r) ||
     a.r.group.localeCompare(b.r.group) || a.r.name.localeCompare(b.r.name) || a.level - b.level;
-  let showUnavailable = false, listSub = "", showCapped = false;
+  let showUnavailable = false, listSub = "", showCapped = false, selectedLane = null;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
   function pickLabel(p) {
     const state = p.unavailable || (p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
@@ -610,6 +610,7 @@ const Planner = (() => {
     const p = board.choices.find(p => optionKey(p) === choice);
     $("#vp-pick").innerHTML = p ? pickLabel(p) : "Browse your upgrades";
     $("[data-v=queue]").disabled = !p;
+    $("[data-v=queue]").textContent = selectedLane && p && B.track(p.r) === "Builder" ? `+ Add to Builder ${selectedLane}` : "+ Add to plan";
     $("#vp-through").disabled = !p;
     const levels = [];
     for (let target = (p?.level || 0) + 1; p && target <= p.r.cap; target++) {
@@ -1097,6 +1098,9 @@ const Planner = (() => {
   function inspect(block) {
     const [i,j] = block.dataset.block.split("-");
     const g = board.lanes[i].jobs[j];
+    // New upgrades go to the builder of the selected bar.
+    selectedLane = +i < board.count ? +i + 1 : null;
+    updatePicker();
     $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
     block.setAttribute("aria-pressed", "true");
     const warning = mergeWarning(g);
@@ -1109,6 +1113,7 @@ const Planner = (() => {
         ${button("remove","Remove",g.i)}`}`;
   }
   function plan() {
+    selectedLane = null;
     const list = goals(), totals = new Map();
     board = forecast(visible(), list);
     if (!board.count) return note("No Builder Base in this export.");
@@ -1322,10 +1327,11 @@ const Planner = (() => {
       plan.push(g);
     } else if (act === "queue") {
       const input = picked(), through = +$("#vp-through").value;
-      const steps = B.chain(rows, plan, input, through);
+      const lane = selectedLane && B.track(input.r) === "Builder" ? selectedLane : undefined;
+      const steps = B.chain(rows, plan, input, through, lane);
       plan.push(...steps);
       choice = optionKey({ r: input.r, level: input.count > 1 ? input.level : through });
-      toast(`${input.r.name} queued through level ${through}`);
+      toast(`${input.r.name} queued through level ${through}${lane ? " on Builder " + lane : ""}`);
     } else if (act === "move") {
       if (value.card != null) {
         if (!B.moveCard(plan,board.cards,value.card,value.anchor,value.after)) throw Error("Earlier levels must come first.");
