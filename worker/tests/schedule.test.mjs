@@ -271,6 +271,73 @@ test("merges check projected finish times, reserve ingredients, and honor gear-u
   assert.equal(later[6].mergeWarnings, undefined);
 });
 
+test("a hall upgrade warns about unplaced buildings, merges and required levels until they start first", () => {
+  const v = M.demo(), now = v.timestamp;
+  v.buildings = [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 5 }, { data: 1000071, lvl: 9 },
+    { data: 1000008, lvl: 21, cnt: 2 }, { data: 1000008, lvl: 21, gear_up: 1 }, { data: 1000085, lvl: 1, cnt: 2 },
+    { data: 1000009, lvl: 21, cnt: 3 }, { data: 1000009, lvl: 21, gear_up: 1 }, { data: 1000084, lvl: 1, cnt: 2 }];
+  const rows = inventory(v, false), named = needs => Object.fromEntries(needs.build.map(n => [catalog[n.id].name, n.count]));
+  const needs = named(M.hallNeeds(rows, catalog, false, 17));
+  assert.equal(needs["Firespitter"], 2);
+  for (const name of ["Archer Tower", "Multi-Archer Tower", "Ricochet Cannon", "Multi-Gear Tower", "Giga Bomb"]) assert.equal(needs[name], 1, name);
+  for (const name of ["Cannon", "Clan Castle", "Crafting Station", "Eagle Artillery", "Revenge Tower"]) assert.equal(needs[name], undefined, name);
+  assert.deepEqual(M.hallNeeds(rows, catalog, false, 17).raise, [{ id: 1000071, level: 9 }]);
+  const at = hall => M.hallNeeds([{ id: 1000001, level: hall, count: 1, builder: false }], catalog, false, hall).raise;
+  assert.deepEqual(at(9), [{ id: 1000071, level: 3 }]);
+  assert.deepEqual(at(16), [{ id: 1000071, level: 9 }, { id: 1000031, level: 7 }]);
+
+  const goal = (id, target, lane) => ({ id, target, quantity: 1, builder: false, ...(lane && { lane }) });
+  const hallNeeds = () => ({ build: [{ id: 1000089, count: 1 }], raise: [{ id: 1000071, level: 10 }] });
+  const run = plan => {
+    const list = jobs(rows, plan).map(g => ({ ...g, r: g.r || { id: g.id, category: "defenses" } }));
+    B.schedule(rows, list, false, now, { purchases: M.purchases(rows, catalog, false), hallNeeds });
+    return list.find(g => g.id === 1000001);
+  };
+  assert.deepEqual(run([goal(1000001, 18)]).hallWarnings.map(n => n.id), [1000089, 1000071]);
+  // Placing counts once it starts; a level counts once it finishes.
+  assert.deepEqual(run([goal(1000089, 1), goal(1000071, 10), goal(1000001, 18)]).hallWarnings.map(n => n.id), [1000071]);
+  assert.equal(run([goal(1000089, 1), goal(1000071, 10, 2), goal(1000001, 18, 2)]).hallWarnings, undefined);
+});
+
+test("upgrades a planned hall unlocks wait for it and for the buildings it leads to", () => {
+  const v = M.demo(), now = v.timestamp;
+  v.buildings = [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 5 }, { data: 1000007, lvl: 15 },
+    { data: 1000011, lvl: 16, cnt: 5 }, { data: 1000068, lvl: 11 }];
+  v.units = [{ data: 4000000, lvl: 12 }];
+  const goal = (id, target, quantity = 1) => ({ id, target, quantity, builder: false });
+  const run = (plan, raw = v, time = now) => {
+    const rows = inventory(raw, false), last = M.reach(rows, plan, false);
+    const purchases = [...M.purchases(rows, catalog, false, last), ...M.unlocks(rows, catalog, false, last, plan)];
+    for (const r of [...rows, ...purchases]) r.later = M.item(catalog, r.id, false, 0, last).cap;
+    const list = jobs(rows, plan).map(g => ({ ...g, r: g.r || M.item(catalog, g.id, false, 0, 17) }));
+    return { list, purchases, board: B.schedule(rows, list, false, time, { purchases, needs: g => M.needs(catalog, g) }) };
+  };
+  const lab = catalog[4000000].levels[13].lab, after = [goal(4000000, 13), goal(1000007, lab), goal(1000086, 1), goal(1000011, 1, 6), goal(73000017, 2)];
+  assert.equal(lab, 16);
+  const { list: [troop, laboratory, tower, copy, raven, hall], purchases } = run([...after, goal(1000001, 18)]);
+  assert.equal(hall.start, now);
+  assert.equal(laboratory.start, hall.end);
+  assert.equal(troop.start, laboratory.end);
+  assert.equal(tower.start, hall.end);
+  assert.equal(copy.start, hall.end);
+  assert.equal(raven.start, hall.end);
+  assert.deepEqual(raven.missing, [{ id: 1000068, level: 12 }]);
+  assert.equal(purchases.find(r => r.id === 1000086).hall, 18);
+  // Without the hall they can't be scheduled, and nothing extra is offered.
+  const alone = run(after);
+  assert(alone.list.every(g => g.blocked && !g.end));
+  assert(!alone.board.options.some(p => p.r.hall || p.level >= p.r.cap));
+  // A hall already upgrading unlocks them when its timer ends.
+  const running = structuredClone(v);
+  running.buildings[0].timer = 5000;
+  assert.equal(run([goal(1000086, 1)], running).list[0].start, now + 5000);
+  // Confirming the finished hall raises every cap on that base.
+  const begun = M.begin(M.inventory(running, catalog), [{ id: 1000086, builder: false, target: 1, start: now + 6000, seconds: 60,
+    done: { id: 1000001, end: now + 5000 } }], catalog, now);
+  assert.equal(begun.find(r => r.id === 1000007).cap, 16);
+  assert.equal(begun.find(r => r.id === 1000086).end, now + 6060);
+});
+
 test("starting the next upgrade frees the finished one, holds its builder and can be undone", () => {
   const stamp = 1760000000, hour = 3600, now = stamp + 2 * hour;
   const raw = { tag: "#TEST123", timestamp: stamp, buildings: [

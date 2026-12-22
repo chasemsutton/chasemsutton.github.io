@@ -78,6 +78,20 @@ globalThis.VillageModel = (() => {
       next: unlocked.find(([n]) => +n === level + 1)?.[1],
     };
   }
+  // Buildings that hold back an upgrade besides the hall itself.
+  const gates = { lab: 1000007, hh: 1000071, ph: 1000068, bs: 1000070, starLab: 1000046 };
+  function needs(catalog, { id, builder, target }) {
+    const u = catalog[id]?.levels?.[target] || {};
+    return [[hallId(builder), u[builder ? "bh" : "th"]], ...Object.entries(gates).map(([key, gate]) => [gate, u[key]])]
+      .filter(([gate, level]) => gate !== id && integer(level, 1, 99)).map(([gate, level]) => ({ id: gate, level }));
+  }
+  // The highest hall the village reaches once its running and planned hall upgrades finish.
+  function reach(rows, plan, builder) {
+    const id = hallId(builder), hall = rows.find(r => r.id === id);
+    let level = hall ? hall.level + Number(!!hall.end) : 0;
+    while (level && plan.some(g => g.id === id && g.builder === builder && g.target === level + 1)) level++;
+    return level;
+  }
   function inventory(raw, catalog) {
     const halls = [false, true].map(builder =>
       (raw[builder ? "buildings2" : "buildings"] || []).find(x => x.data === hallId(builder))?.lvl || 0);
@@ -133,6 +147,9 @@ globalThis.VillageModel = (() => {
       const r = rows[i];
       rows[i] = { ...r, ...item(catalog, r.id, r.builder, r.level + 1, hall(r.builder), r.group),
         end: null, lane: undefined, started: undefined, startedAt: undefined };
+      // A finished hall raises the caps of everything on its base.
+      if (r.id === hallId(r.builder)) rows = rows.map(x => x.builder !== r.builder ? x :
+        { ...x, ...item(catalog, x.id, x.builder, x.level, hall(x.builder), x.group) });
     };
     const take = (i, count = 1) => {
       const r = rows[i];
@@ -174,7 +191,8 @@ globalThis.VillageModel = (() => {
     });
     return rows;
   }
-  function purchases(rows, catalog, builder) {
+  // Copies left to place now, then the extra ones each hall up to `last` adds.
+  function purchases(rows, catalog, builder, last = 0) {
     const hall = rows.find(r => r.id === hallId(builder))?.level || 0;
     const placed = new Map();
     for (const r of rows) {
@@ -185,11 +203,47 @@ globalThis.VillageModel = (() => {
         placed.set(input.id, (placed.get(input.id) || 0) + r.count * input.count);
     }
     return Object.entries(catalog).flatMap(([key, unit]) => {
-      if (!unit.limits || !(unit.levels[1][builder ? "bh" : "th"] <= hall)) return [];
-      const limit = Object.entries(unit.limits).findLast(([level]) => +level <= hall)?.[1] || 0;
-      const id = +key, count = limit - (placed.get(id) || 0);
-      return count > 0 ? [{ ...item(catalog, id, builder, 0, hall), count, purchase: true }] : [];
+      const copies = [], id = +key;
+      let owned = placed.get(id) || 0;
+      for (let at = hall; at <= Math.max(hall, last); at++) {
+        if (!unit.limits || !(unit.levels[1][builder ? "bh" : "th"] <= at)) continue;
+        const limit = Object.entries(unit.limits).findLast(([level]) => +level <= at)?.[1] || 0;
+        const count = limit - owned;
+        if (count <= 0) continue;
+        copies.push({ ...item(catalog, id, builder, 0, at), count, purchase: true, ...(at > hall && { hall: at }) });
+        owned = limit;
+      }
+      return copies;
     });
+  }
+  // Troops, spells, pets and heroes a later hall opens up. They arrive at level 1 and
+  // aren't in the export yet. Keep the ones already planned once that hall is done.
+  const unlockable = ["elixir", "dark", "espells", "dspells", "siege", "squads", "pets", "heroes", "bbtroops", "bbheroes"];
+  function unlocks(rows, catalog, builder, last, plan = []) {
+    const hall = rows.find(r => r.id === hallId(builder))?.level || 0, names = new Map();
+    const units = Object.entries(catalog).filter(([, unit]) => unlockable.includes(unit.category) && unit.category.startsWith("bb") === builder);
+    for (const [, unit] of units) names.set(unit.name, (names.get(unit.name) || 0) + 1);
+    return units.flatMap(([key, unit]) => {
+      const id = +key, first = Math.min(...Object.keys(unit.levels).map(Number)), at = unit.levels[first]?.[builder ? "bh" : "th"];
+      // Two IDs share the name Meteor Golem; an export has to show which one is real.
+      if (!(at <= last) || rows.some(r => r.id === id) || names.get(unit.name) > 1 ||
+          !(at > hall || plan.some(g => g.id === id && g.builder === builder))) return [];
+      return [{ ...item(catalog, id, builder, first, Math.max(at, hall)), count: 1, unlock: true, ...(at > hall && { hall: at }) }];
+    });
+  }
+  // What the game asks for before a hall can be upgraded: every building and trap it allows
+  // placed (merges included), a Hero Hall high enough for its heroes, and at Town Hall 16
+  // the Eagle Artillery that merges into the hall. The Clan Castle is exempt.
+  function hallNeeds(rows, catalog, builder, hall) {
+    const build = new Map(), raise = [];
+    for (const p of purchases(rows, catalog, builder, hall))
+      if (p.id !== 1000014) build.set(p.id, (build.get(p.id) || 0) + p.count);
+    if (!builder) {
+      const heroes = Object.values(catalog).filter(u => u.category === "heroes" && u.levels[1]?.th <= hall).map(u => u.levels[1].hh || 0);
+      if (heroes.length) raise.push({ id: gates.hh, level: Math.max(...heroes) });
+      if (hall === 16) raise.push({ id: 1000031, level: 7 });
+    }
+    return { build: [...build].map(([id, count]) => ({ id, count })), raise };
   }
   const boostTypes = {
     builder: { name: "Builder Potion", rate: 10, seconds: 3600 },
@@ -303,5 +357,5 @@ globalThis.VillageModel = (() => {
   }
   return { groups, check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
     checkGoldPass, goldPassTiers, checkStarted, begin, checkSeats, carrySeats,
-    inventory, purchases, item, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
+    inventory, purchases, unlocks, needs, reach, hallNeeds, hallId, item, progress, candidate, remove, total, merge, demo, tagOK, cooldowns };
 })();

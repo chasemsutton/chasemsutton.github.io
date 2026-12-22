@@ -377,8 +377,38 @@ try:
         page.reload()
         expect(merge).to_have_count(1)
         expect(page.locator('.vp-block.vp-conflict[aria-label^="Merge Ricochet Cannon"]')).to_have_count(0)
+        # A Town Hall upgrade warns about what the game wants placed first, and opens the next hall's upgrades.
+        def pick(option, group):
+            page.click('#vp-pick')
+            page.click(f'[data-group-filter="{group}"]')
+            page.click(f'[data-option="{option}"]')
+        page.click('#vp-pick')
+        expect(page.locator('[data-group-filter="After TH18"]')).to_have_count(0)
+        page.keyboard.press('Escape')
+        pick('1000001-17', 'Buildings')
+        page.click('[data-v="queue"]')
+        hall = page.locator('.vp-block.vp-conflict[aria-label^="Town Hall → 18"]')
+        expect(hall).to_have_count(1)
+        hall.click()
+        expect(page.locator('#vp-inspect .vp-warning')).to_contain_text('Place first:')
+        expect(page.locator('#vp-inspect .vp-warning')).to_contain_text('Firespitter ×2')
+        page.click('#vp-pick')
+        expect(page.locator('[data-option="1000086-0"]')).to_have_count(0)  # Kept out of the everyday groups.
+        page.keyboard.press('Escape')
+        pick('1000086-0', 'After TH18')
+        expect(page.locator('#vp-through option').first).to_have_text('Place · Lv 1 · after TH18')
+        page.click('[data-v="queue"]')
+        expect(page.locator('.vp-block[aria-label^="Revenge Tower → 1"]')).to_have_count(1)
+        times = page.evaluate("""() => ['Town Hall → 18', 'Revenge Tower → 1'].map(name => {
+            const b = [...document.querySelectorAll('.vp-block')].find(b => b.getAttribute('aria-label').startsWith(name));
+            const left = b.getBoundingClientRect(); return [left.left, left.right]; })""")
+        assert times[1][0] >= times[0][1] - 1, times
+        hall.click()
+        page.once('dialog', lambda d: d.accept())
+        page.click('#vp-inspect [data-v="remove"]')
+        expect(page.locator('.vp-block[aria-label^="Revenge Tower"]')).to_have_count(0)
         assert not errors, errors
         browser.close()
-        print('Cards, timeline, scheduled boosts, Gold Pass, shop purchases and merge warnings passed')
+        print('Cards, timeline, scheduled boosts, Gold Pass, shop purchases, merge and Town Hall warnings and next-hall upgrades passed')
 finally:
     server.shutdown()

@@ -32,6 +32,7 @@ globalThis.BuilderSchedule = (() => {
 
   // The export groups identical copies. Consume one copy at the previous
   // level for each upgrade, then offer its output to the next level.
+  const cap = (r) => r.later ?? r.cap;  // `later` counts hall upgrades still in the plan.
   function project(rows, goals) {
     const pool = rows.map((r) => ({
       r, level: r.level + Number(!!r.end), count: r.count, ready: r.end || 0,
@@ -42,17 +43,19 @@ globalThis.BuilderSchedule = (() => {
       const matches = (p) => p.count && p.r.id === g.id && p.level === g.target - 1;
       const input = (g.source && pool.find((p) => matches(p) && p.after?.quantity === g.source))
         || pool.find(matches);
-      if (!input || !(g.target <= input.r.cap) || g.cost?.seconds == null) {
-        g.blocked = !input ? "Previous level missing" : "Check hall cap or level data";
+      if (!input || !(g.target <= cap(input.r)) || g.cost?.seconds == null) {
+        g.blocked = !input ? "Previous level missing" : g.target > cap(input.r) && g.target <= input.r.gameCap
+          ? "Needs a higher hall in the plan first" : "Check hall cap or level data";
         continue;
       }
       input.count--;
       g.after = input.after;
       g.ready = input.ready;
       g.geared = input.r.geared;
+      g.hall = input.r.hall;
       pool.push({ r: input.r, level: g.target, count: 1, after: g, ready: 0 });
     }
-    return pool.filter((p) => p.count && p.level < p.r.cap);
+    return pool.filter((p) => p.count && p.level < cap(p.r));
   }
 
   function checkMerges(rows, goals) {
@@ -94,9 +97,25 @@ globalThis.BuilderSchedule = (() => {
     }
   }
 
+  // The game won't start a hall upgrade until everything the current hall allows is placed.
+  // Placing a copy counts as soon as it starts; a required level counts when it finishes.
+  function checkHalls(rows, goals, builder, hallNeeds) {
+    const id = M.hallId(builder);
+    for (const g of goals) {
+      if (g.id !== id || !g.end) continue;
+      const { build, raise } = hallNeeds(g.target - 1);
+      const missing = [
+        ...build.map(n => ({ ...n, count: n.count - goals.filter(x => x.id === n.id && x.target === 1 && x.end && x.start <= g.start).length })),
+        ...raise.filter(n => !rows.some(r => r.id === n.id && r.level + Number(!!r.end && r.end <= g.start) >= n.level) &&
+          !goals.some(x => x.id === n.id && x.target >= n.level && x.end && x.end <= g.start)),
+      ].filter(n => n.count === undefined || n.count > 0);
+      if (missing.length) g.hallWarnings = missing;
+    }
+  }
+
   function chain(rows, plan, input, through, lane) {
-    const { id, builder, cap } = input.r;
-    if (!Number.isInteger(through) || through <= input.level || through > cap) throw Error("Choose a valid level.");
+    const { id, builder } = input.r;
+    if (!Number.isInteger(through) || through <= input.level || through > cap(input.r)) throw Error("Choose a valid level.");
     const steps = [];
     let source = input.after?.quantity;
     for (let target = input.level + 1; target <= through; target++) {
@@ -311,7 +330,7 @@ globalThis.BuilderSchedule = (() => {
   }
 
   function schedule(rows, goals, builder, now, {
-    boosts = [], stamp = now, towerReady = 0, costAt = g => g.cost, purchases = [],
+    boosts = [], stamp = now, towerReady = 0, costAt = g => g.cost, purchases = [], needs = () => [], hallNeeds,
   } = {}) {
     const { uses, spans } = boostWindows(rows, goals, builder, now, boosts, stamp, towerReady);
     rows = rows.map(r => r.end ? {
@@ -340,12 +359,32 @@ globalThis.BuilderSchedule = (() => {
       const lane = track(r) === "Builder" ? workers[seated.get(r) - 1] : slots(r)[0];
       if (lane && !lane.jobs.length) lane.jobs.push({ r, start: now, end: r.end, target: r.level + 1, live: true });
     }
+    // When a building reaches a level: 0 if it has, null if nothing planned gets it there.
+    function arrival({ id, level }) {
+      const own = rows.filter(r => r.id === id), goal = goals.find(g => g.id === id && g.target === level && g.status === "Planned");
+      if (own.some(r => r.level >= level)) return 0;
+      const live = own.filter(r => r.end && r.level + 1 >= level).map(r => r.end);
+      if (live.length) return Math.min(...live);
+      if (goal) place(goal);
+      // An export without the building says nothing about its level.
+      return goal?.end ?? (own.length || goal ? null : 0);
+    }
     // Reserve priority jobs first. Shorter work may still fit before a
     // reserved job waiting for its prerequisite on another builder.
     function place(g) {
       if (g.status !== "Planned" || g.blocked || g.end) return;
       if (g.after) place(g.after);
-      const ready = Math.max(now, g.ready, g.after?.end || 0);
+      let ready = Math.max(now, g.ready, g.after?.end || 0);
+      const hall = M.hallId(builder);
+      for (const need of [...(g.hall ? [{ id: hall, level: g.hall }] : []), ...needs(g)]) {
+        const at = arrival(need);
+        if (at === null && need.id === hall || g.after?.blocked) {
+          g.blocked = g.after?.blocked ? "Previous level missing" : "Needs a higher hall in the plan first";
+          return;
+        }
+        if (at === null) (g.missing ||= []).push(need);
+        else ready = Math.max(ready, at);
+      }
       const length = g.cost.seconds;
       if (!length) {
         g.start = g.end = ready;
@@ -388,6 +427,7 @@ globalThis.BuilderSchedule = (() => {
     }
     goals.forEach(place);
     checkMerges(rows, goals);
+    if (hallNeeds) checkHalls(rows, goals, builder, hallNeeds);
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
     return { count, lanes, options, now, end, timers, uses, spans };
   }

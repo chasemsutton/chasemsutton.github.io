@@ -28,7 +28,23 @@ const Planner = (() => {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });
   const visible = () => rows.filter((r) => r.builder === builder);
-  const newCopies = () => M.purchases(rows, catalog, builder);
+  // Everything not built yet, including what the hall upgrades in the plan will unlock.
+  // `later` is each item's cap once those halls are done.
+  function newCopies(list = rows.filter(r => r.builder === builder)) {
+    const last = M.reach(list, active.plan, builder);
+    const extra = [...M.purchases(rows, catalog, builder, last), ...M.unlocks(list, catalog, builder, last, active.plan)];
+    for (const r of [...list, ...extra]) r.later = M.item(catalog, r.id, builder, 0, last).cap;
+    return extra;
+  }
+  const topLevel = r => r.later ?? r.cap;
+  const hallNow = () => rows.find(r => r.id === M.hallId(builder))?.level || 0;
+  const hallName = level => `${builder ? "Builder Hall" : "Town Hall"} ${level}`;
+  const hallTag = level => (builder ? "BH" : "TH") + level;
+  // The hall an upgrade waits for, or 0 if the current one allows it.
+  const waitsFor = (r, target) => {
+    const at = Math.max(r.hall || 0, catalog[r.id]?.levels[target]?.[builder ? "bh" : "th"] || 0);
+    return at > hallNow() ? at : 0;
+  };
   const sum = M.total;
   const button = (act, label, id = "", cls = "") =>
     `<button type="button" class="${cls}" data-v="${act}" data-i="${esc(id)}">${label}</button>`;
@@ -90,7 +106,7 @@ const Planner = (() => {
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(Error("Browser storage unavailable. Allow site data and reload."));
       });
-    const [all, lookup] = await Promise.all([readAll(), fetch("data/planner.json?v=3").then((r) => r.json())]);
+    const [all, lookup] = await Promise.all([readAll(), fetch("data/planner.json?v=4").then((r) => r.json())]);
     villages = all.map((v) => ({ ...v, plan: M.checkPlan(v.plan) }));
     catalog = lookup;
     select(localStorage.getItem("cr.current"));
@@ -494,7 +510,9 @@ const Planner = (() => {
   function forecast(list, upcoming, now = Math.floor(Date.now() / 1000)) {
     return B.schedule(list, upcoming, builder, now, {
       boosts: active.boosts, stamp: current().timestamp, towerReady: towerReady(),
-      purchases: newCopies(),
+      purchases: newCopies(list),
+      needs: g => M.needs(catalog, g),
+      hallNeeds: hall => M.hallNeeds(rows, catalog, builder, hall),
       costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, goldPassAt(start)),
     });
   }
@@ -609,14 +627,18 @@ const Planner = (() => {
       `<option value="${i+1}" ${value === i+1 ? "selected" : ""}>Builder ${i+1}</option>`
     ).join("");
   const isMerge = g => g.target === 1 && g.r.merge;
-  function mergeWarning(g) {
-    return g.mergeWarnings?.map(({ id, level, count, geared, available }) =>
-      `Needs ${count} level ${level} ${geared ? "geared-up " : geared === false ? "non-geared " : ""}${catalog[id].name}${count > 1 ? "s" : ""} (${available} ready at start)`
-    ).join(" · ") || "";
+  function planWarning(g) {
+    const merges = (g.mergeWarnings || []).map(({ id, level, count, geared, available }) =>
+      `Needs ${count} level ${level} ${geared ? "geared-up " : geared === false ? "non-geared " : ""}${catalog[id].name}${count > 1 ? "s" : ""} (${available} ready at start)`);
+    const halls = g.hallWarnings || [], unit = id => catalog[id].name.split("/")[0];
+    const build = halls.filter(n => n.count).map(n => unit(n.id) + (n.count > 1 ? ` ×${n.count}` : ""));
+    const levels = [...halls.filter(n => n.level), ...(g.missing || [])].map(n => `${unit(n.id)} level ${n.level}`);
+    return [...merges, build.length && `Place first: ${build.join(", ")}`, levels.length && `Needs ${levels.join(" and ")} first`]
+      .filter(Boolean).join(" · ");
   }
   function goalRow(g, editable = false) {
     const when = g.start && g.end > g.start ? `${shortDate(g.start)} – ${shortDate(g.end)}` : g.blocked || g.worker || g.status;
-    const warning = mergeWarning(g);
+    const warning = planWarning(g);
     return `<div class="vp-row ${warning ? "vp-merge-warning" : ""}">${icon(g.r)}
       <div><strong>${isMerge(g) ? "Merge " : ""}${name(g.r)} → ${g.target}</strong>
         <small>${esc(when)}</small>
@@ -631,14 +653,14 @@ const Planner = (() => {
       ${cards.map((c,i) => {
         const label = `${c.r.name} · Lv ${c.from} → ${c.to}`;
         const later = active.plan.some(g => g.id === c.r.id && g.builder === c.r.builder && g.target > c.to);
-        const extend = !later && c.to < c.r.cap && catalog[c.r.id]?.levels[c.to+1];
+        const extend = !later && c.to < topLevel(c.r) && catalog[c.r.id]?.levels[c.to+1];
         return `<div class="vp-row vp-job" data-card="${i}">
           <button class="vp-gear" data-drag="${c.indices[0]}" aria-label="${esc(label)}" title="Hold to move or use the up and down keys">
             ${icon(c.r)}<span><strong>${esc(c.r.name)}</strong> <span class="vp-range">Lv ${c.from} → ${c.to}</span>
-            ${oreCost(c.costs)}</span>
+            ${oreCost(c.costs)}${c.warning ? `<small class="vp-warning">⚠ ${esc(c.warning)}</small>` : ""}</span>
           </button><span class="vp-equipment-controls">
           <button data-v="gear-minus" data-i="${i}" aria-label="Subtract one ${esc(c.r.name)} level" title="${later ? "Adjust the later levels of this equipment first" : "Subtract one level"}" ${later ? "disabled" : ""}>−</button>
-          <button data-v="gear-plus" data-i="${i}" aria-label="Add one ${esc(c.r.name)} level" title="${later ? "Later levels are already queued" : c.to >= c.r.cap ? "At hall maximum" : "Add one level"}" ${extend ? "" : "disabled"}>+</button>
+          <button data-v="gear-plus" data-i="${i}" aria-label="Add one ${esc(c.r.name)} level" title="${later ? "Later levels are already queued" : c.to >= topLevel(c.r) ? "At hall maximum" : "Add one level"}" ${extend ? "" : "disabled"}>+</button>
           <button data-v="remove" data-i="${c.indices[0]}" aria-label="Remove ${esc(c.r.name)} from plan" title="Remove from plan">×</button></span></div>`;
       }).join("")}
       ${cards.length > 1 ? note("Hold for 0.5 s to reorder equipment, or use ↑ and ↓ when focused.") : ""}</section>`;
@@ -673,26 +695,28 @@ const Planner = (() => {
   let showUnavailable = false, listSub = "", showCapped = false, selectedLane = null, planNext = null;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
   function pickLabel(p) {
-    const state = p.unavailable || (p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
+    const state = p.unavailable || (p.gate ? `${p.r.unlock ? "Unlocks at" : "After"} ${hallTag(p.gate)}` : p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
       p.r.purchase ? p.r.merge ? "Merge" : "New purchase" : "");
-    return `${artwork(p.r, p.r.level, true, p.count)}<span class="vp-pick-name">${esc(p.r.name)}
+    // An item waiting for a hall shows the level it will have and that hall's cap.
+    const at = p.gate && !p.unavailable ? artwork({ ...p.r, cap: topLevel(p.r) }, p.level, true, p.count) : artwork(p.r, p.r.level, true, p.count);
+    return `${at}<span class="vp-pick-name">${esc(p.r.name)}
       ${state ? `<small class="vp-pick-state">${esc(state)}</small>` : ""}</span>`;
   }
   function composer() {
     const choices = new Map();
     for (const p of board.options) {
       const key = optionKey(p);
-      if (!choices.has(key)) choices.set(key, { ...p });
+      if (!choices.has(key)) choices.set(key, { ...p, gate: waitsFor(p.r, p.level + 1) });
       else choices.get(key).count += p.count;
     }
     const entry = r => searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") });
     board.choices = [...choices.values()].map(p => ({ ...p, top: topGroup(p.r), entry: entry(p.r) })).sort(byPickerOrder);
-    if (!choices.has(choice)) choice = board.choices.length ? optionKey(board.choices[0]) : "";
+    if (!choices.has(choice)) choice = board.choices.length ? optionKey(board.choices.find(p => !p.gate) || board.choices[0]) : "";
     // Owned items without level data (B.O.B's Hut, Helper Hut) have nothing to pick.
     const listed = r => Object.keys(catalog[r.id]?.levels || {}).length || catalog[r.id]?.note;
     board.displayChoices = [...board.choices, ...visible().filter(r => listed(r) && !board.choices.some(p => p.r.id === r.id && p.r.level === r.level)).map(r => ({
       r, level: r.level, count: r.count, top: topGroup(r),
-      unavailable: !r.cap ? "Level data pending" : r.level >= r.cap ? "At cap" : `Queued to ${r.cap}`,
+      unavailable: !r.cap ? "Level data pending" : r.level >= topLevel(r) ? "At cap" : `Queued to ${topLevel(r)}`,
       entry: entry(r),
     }))].sort(byPickerOrder);
     return `<div class="vp-panel vp-compose">
@@ -707,10 +731,11 @@ const Planner = (() => {
     $("[data-v=queue]").textContent = selectedLane && p && B.track(p.r) === "Builder" ? `+ Add to Builder ${selectedLane}` : "+ Add to plan";
     $("#vp-through").disabled = !p;
     const levels = [];
-    for (let target = (p?.level || 0) + 1; p && target <= p.r.cap; target++) {
+    for (let target = (p?.level || 0) + 1; p && target <= topLevel(p.r); target++) {
       if (!catalog[p.r.id].levels[target]) break;
       const action = target === 1 && p.r.purchase ? p.r.merge ? "Merge · " : "Place · " : "";
-      levels.push(`<option value="${target}">${action}Lv ${target}</option>`);
+      const hall = waitsFor(p.r, target);
+      levels.push(`<option value="${target}">${action}Lv ${target}${hall ? ` · after ${hallTag(hall)}` : ""}</option>`);
     }
     $("#vp-through").innerHTML = levels.join("");
     if (p?.r.purchase && p.level === 0 && !p.r.merge && p.r.next.seconds === 0 && levels.length > 1)
@@ -729,8 +754,10 @@ const Planner = (() => {
   }
   function chooseUpgrade(top = "All", category = "") {
     const all = board.displayChoices;
-    const hasPurchases = all.some(p => p.r.purchase);
-    const tops = ["All", ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name)), ...(hasPurchases ? [purchaseGroup] : [])];
+    // What only a planned hall upgrade allows has its own group, so the others stay short.
+    const hallGroup = all.some(p => p.gate) ? `After ${hallTag(hallNow() + 1)}` : "";
+    const hasPurchases = all.some(p => p.r.purchase && !p.gate);
+    const tops = ["All", ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name && !p.gate)), ...(hasPurchases ? [purchaseGroup] : []), ...(hallGroup ? [hallGroup] : [])];
     const topLabel = name => name === "Lab" && builder ? "Star Lab" : name;
     const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
       <div class="vp-groups">${tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("")}</div>
@@ -744,7 +771,8 @@ const Planner = (() => {
     applyColumns(results, "picker");
     function showSubs() {
       const seen = new Map();
-      for (const p of all) if (p.top === current && !seen.has(subKey(p.r))) seen.set(subKey(p.r), subLabel(p.r));
+      if (hallGroup && current === hallGroup) for (const [name] of pickerGroups) if (all.some(p => p.gate && p.top === name)) seen.set(name, topLabel(name));
+      for (const p of all) if (p.top === current && !p.gate && !seen.has(subKey(p.r))) seen.set(subKey(p.r), subLabel(p.r));
       subs.hidden = seen.size < 2 || current === "All" || current === purchaseGroup;
       subs.innerHTML = subs.hidden ? "" : [...seen].map(([key, label]) =>
         `<button data-sub-filter="${esc(key)}" aria-pressed="${key === sub}">${esc(label)}</button>`).join("");
@@ -752,7 +780,9 @@ const Planner = (() => {
     function filterOptions() {
       const tokens = searchTokens(field.value);
       const showPurchases = current === purchaseGroup;
-      let matches = all.filter(p => showPurchases ? p.r.purchase : current === "All" || p.top === current && (!sub || subKey(p.r) === sub));
+      let matches = all.filter(p => hallGroup && current === hallGroup ? p.gate && (!sub || p.top === sub) :
+        p.gate ? tokens.length && current === "All" :
+        showPurchases ? p.r.purchase : current === "All" || p.top === current && (!sub || subKey(p.r) === sub));
       if (tokens.length) {
         const scores = matches.map(p => ({ p, score: searchScore(p.entry,tokens) }));
         const threshold = scores.some(x => x.score >= 60) ? 50 : 1;
@@ -1034,7 +1064,7 @@ const Planner = (() => {
       const availability = free ? `${railDate.format(free * 1000)}<br>${railTime.format(free * 1000)}` : "Free now";
       const bars = lane.jobs.map((g, j) => {
         g.conflicts = B.conflicts(g,events).map(e => e.name);
-        const warning = mergeWarning(g), conflict = g.conflicts.length || warning;
+        const warning = planWarning(g), conflict = g.conflicts.length || warning;
         if (conflict) conflicts++;
         const label = [`${isMerge(g) ? "Merge " : ""}${g.r.name} → ${g.target}`, `${shortDate(g.start)} – ${shortDate(g.end)}`,
           g.conflicts.length && "Conflict with " + g.conflicts.join(", "), warning].filter(Boolean).join(" · ");
@@ -1217,7 +1247,7 @@ const Planner = (() => {
     updatePicker();
     $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
     block.setAttribute("aria-pressed", "true");
-    const warning = mergeWarning(g);
+    const warning = planWarning(g);
     $("#vp-inspect").innerHTML = `<strong>${isMerge(g) ? "Merge " : ""}${esc(g.r.name)} → ${g.target}</strong>
       <span>${g.live ? "In progress" : shortDate(g.start)} – ${shortDate(g.end)}</span>
       ${g.conflicts.length ? `<strong class="vp-warning">Conflict with ${esc(g.conflicts.join(", "))}</strong>` : ""}
@@ -1243,6 +1273,7 @@ const Planner = (() => {
       for (const [k, n] of g.cost.costs) totals.set(k, (totals.get(k) || 0) + n);
     }
     board.cards = B.equipment(list);
+    for (const c of board.cards) c.warning = planWarning({ missing: list.find(g => g.i === c.indices.at(-1))?.missing });
     const others = list.filter(g => g.r.category !== "equip" || g.blocked || g.status !== "Planned");
     const elapsed = board.end - board.now;
     return `${planTabs("edit")}<div class="vp-plan-title"><h1>Edit plan</h1>
@@ -1255,7 +1286,7 @@ const Planner = (() => {
         ${[...totals].map(([k, n]) => `<div class="vp-line">${k.endsWith(" Ore") ? oreCost([[k,n]]) : `${esc(k)}<b>${fmt(n)}</b>`}</div>`).join("")}
         <div class="vp-line">Combined upgrade time<b>${fmtDuration(time)}</b></div>
         ${note("Gold Pass savings use each upgrade’s scheduled start." + (unknown ? " Unscheduled items excluded." : ""))}</section>` : ""}
-      ${note("Forecast from now using the latest export. Red merge bars show missing ingredients at the planned start. Builder numbers are planning slots. Import again to confirm progress.")}`;
+      ${note("Forecast from now using the latest export. Red bars need something that isn’t ready at the planned start. Builder numbers are planning slots. Import again to confirm progress.")}`;
   }
   /* My plan → Progress: what the plan has done, what it is doing and what is left. */
   const planView = () => ["progress", "edit"].find(v => v === location.hash.split("/")[3]);
@@ -1750,7 +1781,7 @@ const Planner = (() => {
       const last = card.indices.at(-1);
       if (act === "gear-minus") M.remove(plan, last);
       else {
-        if (card.to >= card.r.cap || !catalog[card.r.id]?.levels[card.to+1]) return;
+        if (card.to >= topLevel(card.r) || !catalog[card.r.id]?.levels[card.to+1]) return;
         const steps = B.chain(rows, plan, {r:card.r, level:card.to, after:plan[last]}, card.to+1);
         plan.splice(last+1, 0, ...steps);
       }
@@ -1784,7 +1815,10 @@ const Planner = (() => {
         removed.push(next.i);
         next = list.find((g) => g.after?.i === next.i);
       }
-      if (removed.length > 1 && !confirm(`Remove this upgrade and ${removed.length-1} later level(s) that depend on it?`)) return;
+      // Without its hall upgrade, anything that hall unlocks can't be scheduled.
+      if (plan[i].id === M.hallId(builder) && plan[i].target > hallNow() + Number(!!rows.find(r => r.id === plan[i].id)?.end))
+        for (const g of list) if (g.status === "Planned" && !removed.includes(g.i) && waitsFor({ ...g.r, hall: g.hall }, g.target) >= plan[i].target) removed.push(g.i);
+      if (removed.length > 1 && !confirm(`Remove this upgrade and ${removed.length-1} later upgrade(s) that depend on it?`)) return;
       for (const index of removed.sort((a,b) => b-a)) {
         // Completed and running copies still count toward later quantity goals.
         if (list.find((g) => g.i === index).status === "Planned") M.remove(plan, index);
