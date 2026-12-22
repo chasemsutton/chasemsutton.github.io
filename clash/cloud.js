@@ -1,21 +1,239 @@
 "use strict";
 const VillageCloud = (() => {
   // Explicit origin binding. Never accept an API host from a link or backup.
-  const PREVIEW_API = "https://clashref-planner-preview.sutton1611.workers.dev";
+  const PREVIEW_API = "https://clashref-planner-preview.clashref.workers.dev";
   const endpoint =
     location.origin === "http://localhost:8792"
       ? "http://127.0.0.1:8793"
       : location.origin === "https://chasemsutton.github.io"
         ? PREVIEW_API
         : "";
-  // The Worker keeps this many exports per village.
-  const exportLimit = 365;
-  let auth = null,
+  const S = VillageSync, demoTag = "#DEMO";
+  // Stay signed in on this device until you sign out or a month passes without a visit.
+  const remembered = "cr.cloud", unwanted = "cr.cloudSkip";
+  const recall = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+  const remember = (key, value) => { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+  let auth = endpoint ? recall(remembered, null) : null,
     account = null,
     issued = "",
     signing = null;
+  function sign(next) {
+    auth = next;
+    account = null;
+    trouble = "";
+    conflicts.clear();
+    remember(remembered, next);
+  }
   const btn = (act, text, cls = "", i = "") => `<button type="button" data-v="cloud-${act}" data-i="${i}" class="${cls}">${text}</button>`;
   const box = (title, body) => `<section class="vp-panel vp-box"><h2>${title}</h2>${body}</section>`;
+
+  // ---- cloud saves ----
+  // Every village saves by itself unless it is kept on this device. `cloud` on a stored
+  // village remembers the cloud revision, what it held and which local version matches it.
+  const conflicts = new Set();
+  let host, trouble = "", timer = 0, busy = null, again = "", checked = 0, crowded = false;
+  const stays = (v) => v.localOnly || (v.cloud && v.cloud.owner !== auth?.owner);
+  const unsaved = (v) => !v.cloud || v.cloud.version !== v.version;
+  function label(v) {
+    if (!endpoint || !v || v.tag === demoTag || stays(v) && auth || !auth && !v.cloud) return "Saved on this device";
+    if (!auth) return "Cloud saves paused";
+    if (conflicts.has(v.tag)) return "Waiting for your choice";
+    if (!unsaved(v)) return "Saved to cloud";
+    return trouble ? "Saved here, not uploaded yet" : crowded && !v.cloud ? "Only on this device, the cloud is full" : "Saving to cloud…";
+  }
+  const state = (v) => `<span data-cloud-state="${esc(v.tag)}">${label(v)}</span>`;
+  function paint() {
+    for (const el of document.querySelectorAll("[data-cloud-state]")) {
+      const v = host.villages().find((x) => x.tag === el.dataset.cloudState), text = v && label(v);
+      if (text && el.textContent !== text) el.textContent = text;
+    }
+  }
+  async function fetchVillage(tag) {
+    const data = await call("/pull", { tag });
+    const exports = VillageHistory.unpack(data.exports);
+    exports.forEach(VillageModel.check);
+    return { ...data, exports };
+  }
+  async function pull(v, tag, now, keep) {
+    const remote = await fetchVillage(tag);
+    const result = v ? S.reconcile(v, remote, keep)
+      : { next: { tag, exports: remote.exports, ...S.edits(remote), seats: remote.seats || [], journey: remote.journey }, clean: true };
+    // An edit may have started while this loaded.
+    if (!now && !host.idle()) throw Object.assign(Error("Busy."), { stale: true });
+    if (!result) {
+      conflicts.add(tag);
+      return host.refresh();
+    }
+    conflicts.delete(tag);
+    await host.receive(result.next, { owner: auth.owner, rev: remote.rev, base: S.edits(remote), times: VillageHistory.times(remote.exports) }, result.clean);
+    if (!now) await host.refresh();
+  }
+  async function push(v, there) {
+    const { times, exports } = S.upload(v.exports, there && v.cloud?.times), base = S.edits(v), rev = there?.rev || 0;
+    const result = await call("/sync", {
+      tag: v.tag, rev, exports, ...base,
+      seats: v.seats || [],
+      journey: VillageJourney.forSync(v.journey),
+      // The Gold Pass chosen on the site prices plans without their own unlock dates.
+      pass: loadGoldPass(),
+    });
+    if (there) there.rev = result.rev;
+    else account.villages.push({ tag: v.tag, rev: result.rev });
+    await host.mark(v.tag, { localOnly: false, cloud: { owner: auth.owner, rev: result.rev, base, times, version: v.version } });
+  }
+  // One pass over every village. `now` means the person asked, so nothing is being edited.
+  async function pass(full, now) {
+    if (full || !account) {
+      account = await call("/account");
+      checked = Date.now();
+    }
+    let later = false;
+    const skip = new Set(recall(unwanted, [])), list = await host.stored(now);
+    for (const v of list) {
+      if (v.tag === demoTag || stays(v)) continue;
+      const there = account.villages.find((x) => x.tag === v.tag);
+      if (!there && v.cloud) {
+        // Taken out of the cloud from another device. Don't put it back.
+        await host.mark(v.tag, { localOnly: true, cloud: undefined });
+        host.toast(v.tag + " is now only on this device");
+      } else if (there && there.rev !== v.cloud?.rev) {
+        if (conflicts.has(v.tag)) continue;
+        if (now || host.idle()) await pull(v, v.tag, now);
+        if (!conflicts.has(v.tag)) later = true;
+      } else if (unsaved(v)) {
+        crowded = !there && account.villages.length >= 5;
+        if (!crowded) await push(v, there);
+      }
+    }
+    for (const { tag } of account.villages) {
+      if (list.some((v) => v.tag === tag) || skip.has(tag)) continue;
+      if (now || host.idle()) await pull(null, tag, now);
+      else later = true;
+    }
+    return later;
+  }
+  // Runs one pass at a time across tabs. Edits made meanwhile start another.
+  function sync({ full = true, now = false } = {}) {
+    if (!auth || !host) return Promise.resolve();
+    clearTimeout(timer);
+    timer = 0;
+    if (busy) {
+      again = full || again === "full" ? "full" : "edits";
+      return now ? busy.then(() => sync({ full, now })) : busy;
+    }
+    const before = JSON.stringify([account, trouble]);
+    const locked = navigator.locks ? (f) => navigator.locks.request("clashref-cloud", f) : (f) => f();
+    busy = locked(async () => {
+      let wait = 0;
+      paint();
+      try {
+        for (let round = 0; round < 3; round++) {
+          try {
+            // A pull can leave something to upload, so look again.
+            if (!(await pass(full || round > 0, now))) break;
+            if (!now && !host.idle()) { wait = 5; break; }
+          } catch (e) {
+            // Something changed here or in the cloud meanwhile. Start over.
+            if (e.status !== 409 && !e.stale) throw e;
+          }
+          if (round === 2) wait = 5;
+        }
+        trouble = "";
+      } catch (e) {
+        if (!auth) return;
+        trouble = e instanceof TypeError ? "Can't reach the cloud." : e.message;
+        wait = 60;
+      }
+      if (wait) schedule(wait * 1000, true);
+    }).finally(() => {
+      busy = null;
+      paint();
+      if (!now && location.hash === "#/village/cloud" && JSON.stringify([account, trouble]) !== before) host.refresh();
+      if (again) {
+        const full = again === "full";
+        again = "";
+        schedule(500, full);
+      }
+    });
+    return busy;
+  }
+  function schedule(delay, full = false) {
+    if (!auth) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => sync({ full }), delay);
+    paint();
+  }
+  // Called after every local save. Waits for a pause between edits.
+  const changed = () => busy ? (again ||= "edits", paint()) : schedule(2000);
+  // Look for changes from other devices, unless that was just done.
+  const visit = (age = 3000) => { if (Date.now() - checked > age) sync(); };
+  function start(planner) {
+    host = planner;
+    if (!endpoint) return;
+    sync();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") { if (timer) sync({ full: false }); }
+      else visit(60000);
+    });
+    addEventListener("online", () => sync());
+    // Signing in or out in one tab counts for all of them.
+    addEventListener("storage", (e) => {
+      if (e.key !== remembered) return;
+      sign(recall(remembered, null));
+      remember(remembered, auth);
+      auth ? sync() : host.refresh();
+    });
+  }
+
+  // Shown above a page when something needs a decision.
+  function strip(v, tab) {
+    if (!endpoint || !v || v.tag === demoTag || tab === "import" || tab === "cloud") return "";
+    const i = host.villages().indexOf(v);
+    const line = (text, buttons) => `<section class="vp-cloud-strip"><p>${text}</p><div class="vp-buttons">${buttons}</div></section>`;
+    if (auth && conflicts.has(v.tag) && !stays(v)) return line("<b>This plan changed on two devices.</b> Which one do you want to keep? Exports from both are kept.",
+      btn("keep-device", "This device’s", "", i) + btn("keep-cloud", "The other one", "", i));
+    if (auth || v.localOnly || tab !== "overview") return "";
+    const open = (text) => `<a class="vp-primary" href="#/village/cloud">${text}</a>`;
+    return v.cloud ? line("<b>Cloud saves are paused.</b> Sign in to keep this village up to date everywhere.", open("Sign in") + btn("local", "Keep on this device", "", i))
+      : line("<b>Only saved in this browser.</b> Turn on cloud saves to back it up and use it on your other devices.", open("Turn on") + btn("local", "Keep on this device", "", i));
+  }
+  function saves() {
+    const list = host.villages().map((v, i) => ({ v, i })).filter(({ v }) => v.tag !== demoTag), tags = new Set(list.map(({ v }) => v.tag));
+    const away = account.villages.map((v, i) => ({ ...v, i })).filter((v) => !tags.has(v.tag));
+    const rows = list.map(({ v, i }) => {
+      const other = v.cloud && v.cloud.owner !== auth.owner && !v.localOnly;
+      return `<li><label><input type="checkbox" role="switch" data-cloud-keep="${i}" ${stays(v) ? "" : "checked"}><span>${esc(v.tag)}<small>${other ? "Saved to another account" : state(v)}</small></span></label>
+        ${conflicts.has(v.tag) && !stays(v) ? `<div class="vp-buttons">${btn("keep-device", "Keep this device’s plan", "", i)}${btn("keep-cloud", "Keep the other plan", "", i)}</div>` : ""}</li>`;
+    });
+    return box("Cloud saves", `<p>On for every village. Changes save by themselves and show up on your other devices. Turn one off to keep it on this device only.</p>
+      ${trouble ? `<p class="vp-hook-problem">${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p>` : ""}
+      <ul class="vp-cloud-list">${rows.join("")}${away.map((v) => `<li><span>${esc(v.tag)}<small>In the cloud, not on this device</small></span>${btn("load", "Load", "", v.i)}</li>`).join("")}</ul>
+      ${list.length ? "" : '<a href="#/village/import">Import a village →</a>'}
+      <p class="vp-muted">${account.villages.length} of 5 villages · Latest ${S.exportLimit} exports each · You stay signed in on this device</p>
+      <div class="vp-buttons">${btn("refresh", "Sync now")}${btn("logout", "Sign out")}</div>`);
+  }
+  async function toggle(i, on) {
+    const v = host.villages()[i];
+    if (on) {
+      await host.mark(v.tag, { localOnly: false, cloud: undefined });
+      return sync({ now: true });
+    }
+    const there = v.cloud?.owner === auth.owner && account.villages.some((x) => x.tag === v.tag);
+    if (there && !confirm(`Keep ${v.tag} on this device only? Its cloud copy and notifications will be removed. Other devices keep their own copy.`)) return;
+    const { cloud } = v;
+    await host.mark(v.tag, { localOnly: true, cloud: undefined });
+    conflicts.delete(v.tag);
+    try {
+      if (busy) await busy;
+      if (there) await call("/villages/delete", { tag: v.tag });
+    } catch (e) {
+      await host.mark(v.tag, { localOnly: false, cloud });
+      throw e;
+    }
+    account = await call("/account");
+  }
+  // Removing a village from this browser shouldn't bring it straight back.
+  const forget = (tag) => auth && remember(unwanted, [...new Set([...recall(unwanted, []), tag])]);
 
   // ---- notifications ----
   const choices = {
@@ -54,7 +272,7 @@ const VillageCloud = (() => {
       <p>Hear when a builder is free and what your plan has next, even with this page closed.</p>
       ${account.hooks.length ? `<ul class="vp-hooks">${account.hooks.map(hookRow).join("")}</ul>` : ""}
       <div class="vp-buttons">${btn("hook-edit", account.hooks.length ? "Add another" : "Add Discord or a webhook", account.hooks.length ? "" : "vp-primary", -1)}</div>
-      <p class="vp-muted">${account.villages.length ? "Times are estimates from the village and plan you last saved to cloud." : "Save a village to cloud first. Messages come from its export and plan."}</p>
+      <p class="vp-muted">${account.villages.length ? "Times are estimates from your latest export and plan." : "Turn on cloud saves for a village first. Messages come from its export and plan."}</p>
       <details class="vp-hook-help"><summary>What a webhook receives</summary>
         <p class="vp-muted">Any https address works, such as one from Home Assistant, Zapier, Make or your own server. Each alert is a POST with this JSON. <b>text</b> is the finished sentence.</p>
         <pre>${esc(JSON.stringify(sample, null, 2))}</pre>
@@ -131,29 +349,22 @@ const VillageCloud = (() => {
         `<p>Cloud sync is awaiting Cloudflare setup. Passkeys, API uploads and notifications are offline.</p>
       <p class="vp-muted">Transfer a village between devices using a backup. Your plan and export history are included.</p><a href="#/village/import">Open import &amp; backups →</a>`,
       );
-    if (!account)
+    if (!auth)
       return `<section class="vp-login vp-panel">
         <img src="crest.svg" width="68" height="77" alt="">
-        <h1>Your village awaits</h1>
+        <h1>${active ? "Turn on cloud saves" : "Your village awaits"}</h1>
         ${btn("login", "Sign in with passkey", "vp-primary")}
         ${btn("register", "Create account")}
-        <p class="vp-muted">Sync your villages and plans, get notifications and manage API uploads. Sign in again after a reload.</p>
+        <p class="vp-muted">Your villages and plans save by themselves and follow you to your other devices. You can also get notifications and upload exports automatically. You stay signed in on this device.</p>
         ${active
           ? '<a href="#/village">Back to my village →</a>'
           : '<div class="vp-guest"><a href="#/village/import">Import a village</a><button data-v="demo" class="vp-sample">Try a sample village →</button></div>'}
       </section>`;
-    const existing = account.villages.find((v) => v.tag === active?.tag);
-    return (active ? "" : "<h1>Cloud sync</h1>") + '<div class="vp-columns"><div>' + (
-      box(
-        "Cloud villages",
-        `<p>${account.villages.length} of 5 villages · Latest ${exportLimit} exports and plan per village</p>
-      ${!active || active.tag === "#DEMO" ? '<a href="#/village/import">Import a village to sync →</a>' : ""}
-      ${active && active.tag !== "#DEMO" ? `<div class="vp-buttons">${btn("push", "Save " + esc(active.tag) + " to cloud", "vp-primary")}</div>` : ""}
-      ${existing && existing.rev !== active.cloudRev ? "<p>New cloud version available. Download a local backup before loading it.</p>" : ""}
-      ${account.villages.length ? `<label>Cloud copy<select id="vp-remote">${account.villages.map((v) => `<option ${v === existing ? "selected" : ""}>${esc(v.tag)}</option>`).join("")}</select></label>${btn("pull", "Load from cloud")}` : ""}
-      <p class="vp-muted">Use Save after editing and Load on your other device. Loading merges history and replaces the local plan. Signing out keeps device data.</p>
-      <div class="vp-buttons">${btn("refresh", "Refresh")}${btn("logout", "Sign out")}</div>`,
-      ) +
+    if (!account)
+      return box("Cloud saves", trouble
+        ? `<p>${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p><div class="vp-buttons">${btn("refresh", "Try again", "vp-primary")}${btn("logout", "Sign out")}</div>`
+        : "<p>Connecting…</p>");
+    return (active ? "" : "<h1>Sync</h1>") + '<div class="vp-columns"><div>' + saves() +
       '</div><div>' + notifications() +
       box(
         "Upload API",
@@ -164,35 +375,39 @@ const VillageCloud = (() => {
       ) +
       box(
         "Account",
-        `<p class="vp-muted">Deleting this account removes all cloud villages, credentials and notifications.</p>${btn("delete", "Delete cloud account", "vp-danger")}`,
-      )
-    ) + '</div></div>';
+        `<p class="vp-muted">Deleting this account removes all cloud villages, credentials and notifications. Villages on this device stay.</p>${btn("delete", "Delete cloud account", "vp-danger")}`,
+      ) +
+    '</div></div>';
   }
   async function call(path, body = {}) {
     if (!endpoint) throw Error("Cloud sync unavailable.");
+    const token = auth?.token, text = JSON.stringify(body);
     const res = await fetch(endpoint + path, {
       method: "POST",
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
+      // Lets the last edit finish uploading while the page closes.
+      keepalive: document.visibilityState === "hidden" && text.length < 60000,
       headers: {
         "Content-Type": "application/json",
-        ...(auth ? { Authorization: "Bearer " + auth.token } : {}),
+        ...(token ? { Authorization: "Bearer " + token } : {}),
       },
-      body: JSON.stringify(body),
+      body: text,
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (res.status === 401 && auth) {
-        auth = account = null;
-        render();
+      if (res.status === 401 && token && token === auth?.token) {
+        sign(null);
+        host.refresh();
       }
-      throw Error(data.error || "Cloud request failed.");
+      throw Object.assign(Error(data.error || "Cloud request failed."), { status: res.status });
     }
     return data;
   }
-  async function action(act, { active, villages, save, toast, i }) {
+  async function action(act, { toast, i }) {
     if (act !== "cloud-hook-test") issued = "", signing = null;
+    if (act === "cloud-local") return host.mark(host.villages()[i].tag, { localOnly: true, cloud: undefined });
     if (act === "cloud-register" || act === "cloud-login") {
       const register = act === "cloud-register";
       if (!window.PublicKeyCredential?.parseRequestOptionsFromJSON)
@@ -202,58 +417,45 @@ const VillageCloud = (() => {
         ? PublicKeyCredential.parseCreationOptionsFromJSON(options)
         : PublicKeyCredential.parseRequestOptionsFromJSON(options);
       const credential = await navigator.credentials[register ? "create" : "get"]({ publicKey });
-      auth = await call("/auth/finish", { id, credential: credential.toJSON() });
-    } else if (act === "cloud-logout" || act === "cloud-delete") {
-      if (act === "cloud-delete" && !confirm("Permanently delete this account and all cloud data?")) return;
-      await call(act === "cloud-delete" ? "/delete-account" : "/logout");
-      account = auth = null;
+      const empty = !host.villages().length;
+      sign(await call("/auth/finish", { id, credential: credential.toJSON() }));
+      await sync({ now: true });
+      location.hash = empty && host.villages().length ? "#/village" : "#/village/cloud";
       return;
-    } else if (act === "cloud-push") {
-      const rev = active.owner === auth.owner ? active.cloudRev || 0 : 0;
-      const result = await call("/sync", {
-        tag: active.tag,
-        exports: VillageHistory.newest(VillageHistory.pack(active.exports), exportLimit),
-        plan: active.plan,
-        seats: active.seats || [],
-        started: active.started || [],
-        // The Gold Pass chosen on the site prices plans without their own unlock dates.
-        pass: loadGoldPass(),
-        events: active.events || [],
-        boosts: active.boosts || [],
-        goldPass: active.goldPass || [],
-        journey: VillageJourney.forSync(active.journey),
-        rev,
-      });
-      await save({ ...active, cloudRev: result.rev, owner: auth.owner });
-      toast("Cloud copy updated");
-    } else if (act === "cloud-pull") {
-      const tag = $("#vp-remote").value,
-        prior = villages.find((v) => v.tag === tag);
-      if (prior && !confirm("Merge export history and replace the local plan for " + tag + "?")) return;
-      const data = await call("/pull", { tag });
-      const exports = VillageHistory.unpack(data.exports);
-      exports.forEach(VillageModel.check);
-      // Builder numbers and started upgrades belong to the newer export.
-      const newer = !prior || exports[0].timestamp >= prior.exports[0].timestamp;
-      await save(
-        {
-          ...prior,
-          tag,
-          plan: data.plan,
-          events: data.events || [],
-          boosts: data.boosts ?? prior?.boosts ?? [],
-          goldPass: data.goldPass ?? prior?.goldPass ?? [],
-          journey: VillageJourney.join(prior?.journey, data.journey),
-          ...(newer && { seats: data.seats || [], started: data.started || [] }),
-          exports: VillageModel.merge(prior?.exports || [], exports),
-          cloudRev: data.rev,
-          owner: auth.owner,
-        },
-        false,
-        true,
-      );
-      toast("Cloud copy loaded");
-    } else if (act === "cloud-token" || act === "cloud-revoke") {
+    }
+    if (act === "cloud-logout" || act === "cloud-delete") {
+      if (act === "cloud-delete" && !confirm("Permanently delete this account and all cloud data? Villages on this device stay.")) return;
+      if (busy) await busy;
+      // Upload the last edits before leaving.
+      if (act === "cloud-logout" && timer) await sync({ full: false, now: true });
+      const { owner } = auth;
+      // Signing out works offline too. The session then ends by itself.
+      await call(act === "cloud-delete" ? "/delete-account" : "/logout").catch((e) => { if (act === "cloud-delete" || e.status) throw e; });
+      if (act === "cloud-delete") for (const v of host.villages()) if (v.cloud?.owner === owner) await host.mark(v.tag, { cloud: undefined });
+      sign(null);
+      return;
+    }
+    if (act === "cloud-refresh") {
+      await sync({ now: true });
+      if (trouble) throw Error(trouble);
+      return;
+    }
+    if (act === "cloud-keep-device" || act === "cloud-keep-cloud") {
+      const v = host.villages()[i];
+      if (busy) await busy;
+      const latest = (await host.stored(true)).find((x) => x.tag === v.tag);
+      await pull(latest, v.tag, true, act === "cloud-keep-device" ? "device" : "cloud");
+      await sync({ now: true });
+      toast(act === "cloud-keep-device" ? "Kept this device’s plan" : "Loaded the other plan");
+      return;
+    }
+    if (act === "cloud-load") {
+      const { tag } = account.villages[i];
+      remember(unwanted, recall(unwanted, []).filter((x) => x !== tag));
+      await sync({ now: true });
+      return;
+    }
+    if (act === "cloud-token" || act === "cloud-revoke") {
       if (account.hasToken && !confirm("Invalidate the current upload token?")) return;
       issued = (await call("/token", { revoke: act === "cloud-revoke" })).key;
     } else if (act === "cloud-hook-test") {
@@ -261,7 +463,6 @@ const VillageCloud = (() => {
       toast(problem ? `${hook.name}: ${problem}` : `Test sent to ${hook.name}`);
     }
     account = await call("/account");
-    if (act === "cloud-register" || act === "cloud-login") location.hash = "#/village/cloud";
   }
-  return { panel, action, editHook, available: Boolean(endpoint) };
+  return { panel, action, editHook, start, changed, visit, toggle, strip, state, forget, available: Boolean(endpoint) };
 })();

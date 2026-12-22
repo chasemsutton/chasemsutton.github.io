@@ -22,6 +22,8 @@ import "../clash/journey.js";
 
 // A packed export takes a few hundred bytes, so a cloud village can keep a long history.
 const exportLimit = 365;
+// A device stays signed in this long after its last visit.
+const sessionLife = 30 * 86400;
 
 const now = () => Math.floor(Date.now() / 1000);
 const random = () => crypto.randomUUID() + crypto.randomUUID();
@@ -160,7 +162,7 @@ async function handle(req, env) {
       if (!updated.meta.changes) fail(409, "Sign in again.");
     }
     const token = random();
-    await sql("INSERT INTO sessions VALUES(?,?,?)", await hash(token), owner, t + 86400).run();
+    await sql("INSERT INTO sessions VALUES(?,?,?)", await hash(token), owner, t + sessionLife).run();
     return { token, owner };
   }
   const bearer = req.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1];
@@ -186,7 +188,12 @@ async function handle(req, env) {
     await sql("DELETE FROM accounts WHERE id=?", owner).run();
     return { ok: true };
   }
+  if (path === "/villages/delete") {
+    await sql("DELETE FROM villages WHERE owner=? AND tag=?", owner, String(body.tag)).run();
+    return { ok: true };
+  }
   if (path === "/account") {
+    await sql("UPDATE sessions SET expires=? WHERE hash=? AND expires<?", t + sessionLife, digest, t + sessionLife - 86400).run();
     const { results } = await sql("SELECT tag,rev FROM villages WHERE owner=? ORDER BY tag", owner).all();
     const hooks = await sql(
       "SELECT id,kind,name,settings,paused,sent,error FROM hooks WHERE owner=? ORDER BY created,id",

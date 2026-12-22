@@ -7,6 +7,6 @@
   "preview_urls": false,
   "vars": {"SITE": "https://chasemsutton.github.io"},
   "d1_databases": [{"binding":"DB","database_name":"clashref-planner-preview","database_id":"00000000-0000-0000-0000-000000000000"}],
-  "ratelimits": [{"name":"LIMIT","namespace_id":"8281611","simple":{"limit":60,"period":60}}],
+  "ratelimits": [{"name":"LIMIT","namespace_id":"8281611","simple":{"limit":120,"period":60}}],
   "triggers": {"crons":["* * * * *"]}
 }

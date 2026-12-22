@@ -99,6 +99,7 @@ const Planner = (() => {
     villages = all.map((v) => ({ ...v, plan: M.checkPlan(v.plan) }));
     catalog = lookup;
     select(localStorage.getItem("cr.current"));
+    VillageCloud.start(cloudHost);
   }
   const ready = () =>
     (loading ||= load()
@@ -109,7 +110,8 @@ const Planner = (() => {
       .then(() => {
         if (catalog) error = "";
       }));
-  async function save(next, remove = false, apply = false) {
+  // `cloud` and `localOnly` describe the stored copy, so an edit never overwrites them.
+  async function write(next, remove = false, meta) {
     if (!remove) {
       next.plan = M.checkPlan(next.plan);
       next.events = M.checkEvents(next.events);
@@ -120,7 +122,7 @@ const Planner = (() => {
       next.started = M.checkStarted(next.started).filter((s) => s.start >= next.exports[0].timestamp);
       next.journey = J.record(next.exports, next.plan, catalog, next.journey).journey;
     }
-    const exports = H.pack(next.exports);
+    const exports = H.pack(next.exports), version = crypto.randomUUID();
     await new Promise((ok, fail) => {
       const tx = db.transaction("villages", "readwrite"),
         store = tx.objectStore("villages"),
@@ -131,15 +133,60 @@ const Planner = (() => {
           return;
         }
         if (remove) store.delete(next.tag);
-        else store.put({ ...next, exports, version: crypto.randomUUID() });
+        else store.put({ ...next, exports, cloud: read.result?.cloud, localOnly: read.result?.localOnly, ...meta?.(version), version });
       };
       tx.oncomplete = ok;
       tx.onabort = () =>
-        fail(Error(tx.error?.message || "This village changed in another tab. Reload before editing."));
+        fail(Object.assign(Error(tx.error?.message || "This village changed in another tab. Reload before editing."), { stale: !tx.error }));
     });
     villages = await readAll();
-    select(next.tag, apply);
   }
+  async function save(next, remove = false, apply = false) {
+    await write(next, remove);
+    select(next.tag, apply);
+    VillageCloud.changed();
+  }
+  // What cloud saves need from the planner. They run in the background, so they only
+  // replace what's on screen while nothing is being edited.
+  const cloudHost = {
+    villages: () => villages,
+    toast,
+    idle: () => !writing && !document.querySelector(".vp dialog[open], .vp-lifted, #vp-inspect:not([hidden])") &&
+      !document.activeElement?.matches("textarea, input:not([type=checkbox], [type=range])"),
+    refresh: async () => { if (location.hash.startsWith("#/village") && cloudHost.idle()) await run(() => {}); },
+    // The saved villages, picking up changes from other tabs.
+    async stored(now) {
+      const all = await readAll(), key = (list) => list.map((v) => v.tag + v.version).sort().join();
+      if (key(all) !== key(villages) && (now || cloudHost.idle())) {
+        villages = all;
+        select(active?.tag ?? localStorage.getItem("cr.current"));
+        if (!now) await cloudHost.refresh();
+      }
+      return all;
+    },
+    async mark(tag, change) {
+      await new Promise((ok, fail) => {
+        const tx = db.transaction("villages", "readwrite"), store = tx.objectStore("villages"), read = store.get(tag);
+        read.onsuccess = () => { if (read.result) store.put({ ...read.result, ...change }); };
+        tx.oncomplete = ok;
+        tx.onabort = () => fail(tx.error);
+      });
+      const v = villages.find((x) => x.tag === tag);
+      if (v) Object.assign(v, change);
+    },
+    async receive(next, cloud, clean) {
+      const prior = villages.find((v) => v.tag === next.tag);
+      next.journey = J.check(next.journey);
+      let finished = [];
+      if (prior && next.exports[0].timestamp > prior.exports[0].timestamp) {
+        next.journey = J.record(next.exports, next.plan, catalog, next.journey, finishHints(prior)).journey;
+        finished = finishPlans(next);
+      }
+      await write(next, false, (version) => ({ cloud: { ...cloud, version: clean && !finished.length ? version : "" } }));
+      select(active?.tag ?? next.tag, !active);
+      if (finished.length) toast(finished.map(finishedToast).join(" · "));
+    },
+  };
   // What the export can't say about upgrades it replaces: builder numbers, starts and
   // finishes sped up by boosts.
   function finishHints(village) {
@@ -214,7 +261,7 @@ const Planner = (() => {
           ? "Backup restored"
           : duplicate
             ? "Already imported"
-            : "Saved on this device",
+            : "Village saved",
     );
   }
   function home() {
@@ -1646,7 +1693,7 @@ const Planner = (() => {
       ${note("In Clash of Clans, open Settings → More Settings and copy your village data. Paste the JSON below or choose a saved export or backup.")}
       <textarea rows="4" aria-label="Village JSON" placeholder="Paste village JSON here" id="vp-json" spellcheck="false"></textarea>
       <div class="vp-buttons">${button("paste", "Import JSON", "", "vp-primary")}${button("file", "Choose file")}<input type="file" id="vp-file" accept=".json,.txt,application/json,text/plain" hidden></div>
-      ${note("Saved in this browser. Clearing site data removes local villages. Download a backup before switching devices or sites.")}
+      ${note("Saved in this browser, and in the cloud once you sign in under Sync. Clearing site data removes villages that are only on this device, so download a backup first.")}
       ${active ? "" : button("demo", "Try a sample village →", "", "vp-sample")}</div>
       ${
         active
@@ -1726,7 +1773,7 @@ const Planner = (() => {
         ${villages.length > 1 ? `<small class="vp-fresh">${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)}</small>` : ""}
         ${villages.length > 1 || tab === "cloud" || tab === "import"
           ? `<select aria-label="Village" id="vp-switch">${options}</select>`
-          : `<small>${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)} · Saved locally</small>`}
+          : `<small>${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)} · ${VillageCloud.state(active)}</small>`}
         ${tab === "import" ? "" : importLink}
       </div>
     </div>`;
@@ -1750,7 +1797,7 @@ const Planner = (() => {
       : tab === "import" ? importer
       : active ? views.get(tab) || overview
       : VillageCloud.available ? () => VillageCloud.panel(null) : importer;
-    app.innerHTML = `<div class="vp">${toolbar(tab)}${display()}
+    app.innerHTML = `<div class="vp">${toolbar(tab)}${VillageCloud.strip(active, tab)}${display()}
       ${previewSite ? '<footer class="vp-preview">ClashPlan preview · <a href="https://clashref.github.io/">Main reference ↗</a></footer>' : ""}</div>`;
     layoutChart();
     if ($("#vp-items")) refreshList();
@@ -1763,6 +1810,7 @@ const Planner = (() => {
     }
     planNext = null;
     tick();
+    if (tab === "cloud") VillageCloud.visit();
   }
   async function handle(act, i, value) {
     if (act === "demo") {
@@ -1791,8 +1839,10 @@ const Planner = (() => {
       return;
     }
     if (act === "delete") {
-      if (confirm("Remove " + tag() + " and all its local exports and plans from this browser?"))
+      if (confirm(`Remove ${tag()} and all its exports and plans from this browser?${active.cloud ? " Its cloud copy stays in your account." : ""}`)) {
+        VillageCloud.forget(active.tag);
         await save(active, true, true);
+      }
       return;
     }
     if (act === "home" || act === "builder") {
@@ -1802,7 +1852,7 @@ const Planner = (() => {
       filter = "all";
       return;
     }
-    if (act.startsWith("cloud-")) return VillageCloud.action(act, { active, villages, save, toast, i });
+    if (act.startsWith("cloud-")) return VillageCloud.action(act, { toast, i });
     if (act === "undo-start") {
       const started = (active.started || []).slice(), [entry] = started.splice(i, 1);
       if (!entry) return;
@@ -2214,6 +2264,7 @@ const Planner = (() => {
       applyColumns(view === "picker" ? $(".vp-options",t.closest("dialog")) : $("#vp-items"), view);
     }
     if (t.matches("[data-lane]")) run(() => handle("assign", +t.dataset.lane, +t.value));
+    if (t.matches("[data-cloud-keep]")) run(() => VillageCloud.toggle(+t.dataset.cloudKeep, t.checked).catch((e) => { t.checked = !t.checked; throw e; }));
     if (t.id === "vp-switch") {
       select(t.value, true);
       group = search = "";

@@ -246,6 +246,26 @@ test("quiet hours hold messages until they end", () => {
   assert.equal(queue([], raw, night, later, held).length, 2);
   assert.equal(queue([finish("2026-12-23T20:00:00Z")], raw, night, later, held).filter((a) => a.at < later).length, 0);
 });
+test("visits keep a device signed in and a village can leave the cloud", async () => {
+  const { post, session, db } = setup();
+  await session("a");
+  await session("b");
+  const left = () => db.prepare("SELECT expires FROM sessions WHERE owner='a'").get().expires - second();
+  await post("account");
+  assert(left() > 29 * 86400 && left() <= 30 * 86400);
+  const raw = village(), body = { tag: raw.tag, rev: 0, exports: [raw], plan: [] };
+  await post("hooks/save", { url: hook, settings: settings() });
+  await post("sync", body);
+  await post("villages/delete", { tag: raw.tag }, "b");
+  assert.equal((await post("account")).villages.length, 1);
+  assert.equal(db.prepare("SELECT count(*) n FROM queues").get().n, 1);
+  await post("villages/delete", { tag: raw.tag });
+  assert.deepEqual((await post("account")).villages, []);
+  assert.equal(db.prepare("SELECT count(*) n FROM queues").get().n, 0);
+  assert.equal((await post("sync", body)).rev, 1);
+  await post("logout");
+  await post("account", {}, "a", 401);
+});
 test("Discord: encrypted storage, rescheduling, retry and one delivery", async () => {
   const { post, session, db, env } = setup();
   await session("a");
