@@ -559,7 +559,7 @@ const Planner = (() => {
     }
     board.choices = [...choices.values()].map(p => {
       const { r } = p;
-      const group = r.purchase ? purchaseGroup : B.track(r) === "Laboratory" ? "Lab" : r.group;
+      const group = B.track(r) === "Laboratory" ? "Lab" : r.group;
       return { ...p, group, entry: searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") }) };
     }).sort((a,b) => a.group.localeCompare(b.group) || a.r.group.localeCompare(b.r.group) ||
       a.r.name.localeCompare(b.r.name) || a.level - b.level);
@@ -602,7 +602,8 @@ const Planner = (() => {
   }
   function chooseUpgrade() {
     const categories = new Set(board.displayChoices.map(p => p.group));
-    const groups = ["All", ...(categories.delete(purchaseGroup) ? [purchaseGroup] : []), ...categories];
+    const hasPurchases = board.displayChoices.some(p => p.r.purchase);
+    const groups = ["All", ...(hasPurchases ? [purchaseGroup] : []), ...categories];
     const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
       <div class="vp-groups">${groups.map(k => `<button data-group-filter="${esc(k)}">${esc(k)}</button>`).join("")}</div>
       <div class="vp-card-tools">${levelLegend()}${columnControl("picker")}</div><div class="vp-options"></div>`);
@@ -611,7 +612,8 @@ const Planner = (() => {
     applyColumns(results, "picker");
     function filterOptions() {
       const tokens = searchTokens(field.value);
-      let matches = board.displayChoices.filter(p => current === "All" || p.group === current);
+      const showPurchases = current === purchaseGroup;
+      let matches = board.displayChoices.filter(p => showPurchases ? p.r.purchase : current === "All" || p.group === current);
       if (tokens.length) {
         const scores = matches.map(p => ({ p, score: searchScore(p.entry,tokens) }));
         const threshold = scores.some(x => x.score >= 60) ? 50 : 1;
@@ -622,7 +624,8 @@ const Planner = (() => {
       // Available matches lead, while fully queued and capped copies remain visible.
       matches.sort((a,b) => Number(!!a.unavailable) - Number(!!b.unavailable));
       results.innerHTML = cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
-        p => p.group === "Lab" ? "Lab / " + p.r.group : p.group, !tokens.length) || note("No matching upgrades at this hall level.");
+        p => showPurchases ? purchaseGroup : p.group === "Lab" ? "Lab / " + p.r.group : p.group,
+        !tokens.length) || note("No matching upgrades at this hall level.");
       results.scrollTop = 0;
     }
     field.oninput = () => { current = "All"; filterOptions(); };
