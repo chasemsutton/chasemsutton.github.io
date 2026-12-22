@@ -119,6 +119,12 @@
      "label": "Supercharges",
      "img": "https://static.wikia.nocookie.net/clashofclans/images/8/86/Icon_Supercharge.png/revision/latest?cb=20240909141818",
      "data": "data/supercharge.json"
+    },
+    {
+     "id": "helpers",
+     "label": "Helpers",
+     "img": "https://static.wikia.nocookie.net/clashofclans/images/9/93/Helper_Hut.png/revision/latest?cb=20241123131422",
+     "data": "data/helpers.json"
     }
    ]
   },

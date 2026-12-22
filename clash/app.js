@@ -616,7 +616,7 @@ const ACTIVE_EVENTS = activeEvents(EVENTS);
 // data/ always holds normal values; discounts are applied only when drawing. Discounts
 // multiply (Hammer Jam's 50% with a 20% Gold Pass boost = 0.5 x 0.8, so 60% off).
 const GOLD_PASS_STEPS = [0, 10, 15, 20];
-const GOLD_PASS_EXCLUDED = ["equip"]; // ore costs aren't boosted
+const GOLD_PASS_EXCLUDED = ["equip", "helpers"]; // ore and gem costs aren't boosted
 const DISCOUNT_EVENTS = ACTIVE_EVENTS.filter((e) => e.costMultiplier < 1 || e.timeMultiplier < 1);
 // The pass resets every season, so a saved boost only lasts for the month it was chosen in.
 const seasonKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}`;
@@ -674,6 +674,7 @@ function discountSummary(catId) {
   if (d.list.length) return `Green values include ${d.list.map((x) => x.label).join(" + ")}. Change this in settings (TH button).`;
   const waiting = DISCOUNT_EVENTS.find((e) => (e.categories || []).includes(catId));
   if (waiting) return `Normal values. ${waiting.name} is on: apply its ${eventOff(waiting)} from the banner or settings.`;
+  if (catId === "helpers") return "Helper upgrades cost Gems and are instant. Gold Pass boosts don't apply.";
   if (S.gp && GOLD_PASS_EXCLUDED.includes(catId)) return "Normal values. Gold Pass boosts don't apply to equipment.";
   return "Normal values. Set your Gold Pass boost in settings (TH button).";
 }

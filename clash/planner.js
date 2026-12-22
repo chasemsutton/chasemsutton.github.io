@@ -77,7 +77,7 @@ const Planner = (() => {
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(Error("Browser storage unavailable. Allow site data and reload."));
       });
-    const [all, lookup] = await Promise.all([readAll(), fetch("data/planner.json?v=2").then((r) => r.json())]);
+    const [all, lookup] = await Promise.all([readAll(), fetch("data/planner.json?v=3").then((r) => r.json())]);
     villages = all.map((v) => ({ ...v, plan: M.checkPlan(v.plan) }));
     catalog = lookup;
     select(localStorage.getItem("cr.current"));

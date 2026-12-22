@@ -2,7 +2,7 @@
 // Clash Ref service worker: network-first for this site's own files, so online
 // visitors always get fresh data, with a saved copy used when offline or when the
 // network is slower than SLOW_MS. Wiki images and analytics are not touched.
-const VERSION = "clashref-planner-preview-v17";
+const VERSION = "clashref-planner-preview-v18";
 const SLOW_MS = 3000;
 const SHELL_KEY = "./";
 
@@ -15,7 +15,7 @@ self.addEventListener("install", (event) => {
       const html = await page.clone().text();
       await cache.put(SHELL_KEY, page);
       const assets = [...html.matchAll(/(?:href|src)="([^"#]+\.(?:css|js)(?:\?[^"]*)?)"/g)].map((m) => m[1]).filter((u) => !/^[a-z]+:/i.test(u));
-      await Promise.all([...assets, "crest.svg", "ridge.svg", "data/categories.json", "data/planner.json?v=2"].map((u) => cache.add(u).catch(() => {})));
+      await Promise.all([...assets, "crest.svg", "ridge.svg", "data/categories.json", "data/planner.json?v=3"].map((u) => cache.add(u).catch(() => {})));
     }
     await self.skipWaiting();
   })());

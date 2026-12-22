@@ -1,0 +1,361 @@
+{
+  "id": "helpers",
+  "label": "Helpers",
+  "format": "wiki-review-v1",
+  "updated": "2026-12-21",
+  "units": [
+    {
+      "n": "Lab Assistant",
+      "av": "https://static.wikia.nocookie.net/clashofclans/images/8/88/Lab_Assistant_info.png/revision/latest?cb=20241123133039",
+      "source": "https://clashofclans.fandom.com/wiki/Lab_Assistant",
+      "revision": 620445,
+      "tables": [
+        {
+          "heading": "Statistics",
+          "columns": [
+            "Level",
+            "Work Rate",
+            "Upgrade Cost (Gems)",
+            "Town Hall Level Required"
+          ],
+          "rows": [
+            [
+              "1",
+              "1x",
+              "0",
+              "9"
+            ],
+            [
+              "2",
+              "2x",
+              "500",
+              "10"
+            ],
+            [
+              "3",
+              "3x",
+              "500",
+              "10"
+            ],
+            [
+              "4",
+              "4x",
+              "500",
+              "11"
+            ],
+            [
+              "5",
+              "5x",
+              "750",
+              "12"
+            ],
+            [
+              "6",
+              "6x",
+              "750",
+              "12"
+            ],
+            [
+              "7",
+              "7x",
+              "750",
+              "13"
+            ],
+            [
+              "8",
+              "8x",
+              "750",
+              "13"
+            ],
+            [
+              "9",
+              "9x",
+              "1,000",
+              "14"
+            ],
+            [
+              "10",
+              "10x",
+              "1,000",
+              "14"
+            ],
+            [
+              "11",
+              "11x",
+              "1,000",
+              "15"
+            ],
+            [
+              "12",
+              "12x",
+              "1,000",
+              "16"
+            ]
+          ]
+        }
+      ],
+      "images": [
+        {
+          "file": "File:Lab Assistant info.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/8/88/Lab_Assistant_info.png/revision/latest?cb=20241123133039"
+        },
+        {
+          "file": "File:LabAssistant interface.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/8/88/LabAssistant_interface.png/revision/latest?cb=20251015131527"
+        }
+      ],
+      "unverified": [],
+      "hallByLevel": {
+        "1": 9,
+        "2": 10,
+        "3": 10,
+        "4": 11,
+        "5": 12,
+        "6": 12,
+        "7": 13,
+        "8": 13,
+        "9": 14,
+        "10": 14,
+        "11": 15,
+        "12": 16
+      },
+      "upgradeTime": "Instant",
+      "note": "Free when the Helper Hut is built at TH9. Level 1 costs nothing; later levels cost Gems and are instant."
+    },
+    {
+      "n": "Builder's Apprentice",
+      "av": "https://static.wikia.nocookie.net/clashofclans/images/a/ab/Builder%27s_Apprentice_info.png/revision/latest?cb=20240617132720",
+      "source": "https://clashofclans.fandom.com/wiki/Builder's_Apprentice",
+      "revision": 626735,
+      "tables": [
+        {
+          "heading": "Statistics",
+          "columns": [
+            "Level",
+            "Work Rate",
+            "Upgrade Cost (Gems)",
+            "Town Hall Level Required"
+          ],
+          "rows": [
+            [
+              "1",
+              "1x",
+              "500",
+              "10"
+            ],
+            [
+              "2",
+              "2x",
+              "500",
+              "10"
+            ],
+            [
+              "3",
+              "3x",
+              "750",
+              "11"
+            ],
+            [
+              "4",
+              "4x",
+              "750",
+              "11"
+            ],
+            [
+              "5",
+              "5x",
+              "1,000",
+              "12"
+            ],
+            [
+              "6",
+              "6x",
+              "1,000",
+              "12"
+            ],
+            [
+              "7",
+              "7x",
+              "1,000",
+              "13"
+            ],
+            [
+              "8",
+              "8x",
+              "1,000",
+              "14"
+            ]
+          ]
+        }
+      ],
+      "images": [
+        {
+          "file": "File:Builder's Apprentice info.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/a/ab/Builder%27s_Apprentice_info.png/revision/latest?cb=20240617132720"
+        },
+        {
+          "file": "File:BuildersApprentice interface.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/d/db/BuildersApprentice_interface.png/revision/latest?cb=20251014152602"
+        }
+      ],
+      "unverified": [],
+      "hallByLevel": {
+        "1": 10,
+        "2": 10,
+        "3": 11,
+        "4": 11,
+        "5": 12,
+        "6": 12,
+        "7": 13,
+        "8": 14
+      },
+      "upgradeTime": "Instant",
+      "note": "The level 1 cost is the price to recruit him. Upgrades cost Gems and are instant."
+    },
+    {
+      "n": "Prospector",
+      "av": "https://static.wikia.nocookie.net/clashofclans/images/4/4d/Prospector_info3.png/revision/latest?cb=20260219180057",
+      "source": "https://clashofclans.fandom.com/wiki/Prospector",
+      "revision": 623235,
+      "tables": [
+        {
+          "heading": "Statistics",
+          "columns": [
+            "Level",
+            "Ore Conversion Max (Shiny Ore)",
+            "Ore Conversion Max (Glowy Ore)",
+            "Ore Conversion Max (Starry Ore)",
+            "Town Hall Level Required"
+          ],
+          "rows": [
+            [
+              "1",
+              "2,000",
+              "120",
+              "2",
+              "10"
+            ]
+          ]
+        }
+      ],
+      "images": [
+        {
+          "file": "File:Prospector info3.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/4/4d/Prospector_info3.png/revision/latest?cb=20260219180057"
+        },
+        {
+          "file": "File:Prospector interface.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/f/fb/Prospector_interface.png/revision/latest?cb=20260509180555"
+        }
+      ],
+      "unverified": [],
+      "hallByLevel": {
+        "1": 10
+      },
+      "upgradeTime": "Instant",
+      "note": "Recruited with a Gold Pass perk (Challenge Points) and stays until the end of the season. He has one level.",
+      "progressionNote": "The Prospector has one level and no upgrades. Recruit him with a Gold Pass perk; he stays until the end of the season."
+    },
+    {
+      "n": "Alchemist",
+      "av": "https://static.wikia.nocookie.net/clashofclans/images/f/f4/Alchemist_info.png/revision/latest?cb=20260429184846",
+      "source": "https://clashofclans.fandom.com/wiki/Alchemist",
+      "revision": 621359,
+      "tables": [
+        {
+          "heading": "Statistics",
+          "columns": [
+            "Level",
+            "Resource Conversion Max (Gold/Elixir)",
+            "Resource Conversion Max (Dark Elixir)",
+            "Conversion Bonus",
+            "Upgrade Cost (Gems)",
+            "Town Hall Level Required"
+          ],
+          "rows": [
+            [
+              "1",
+              "1,500,000",
+              "10,000",
+              "1%",
+              "100",
+              "11"
+            ],
+            [
+              "2",
+              "2,250,000",
+              "15,000",
+              "2%",
+              "250",
+              "12"
+            ],
+            [
+              "3",
+              "3,000,000",
+              "20,000",
+              "4%",
+              "500",
+              "13"
+            ],
+            [
+              "4",
+              "4,500,000",
+              "30,000",
+              "5%",
+              "1,000",
+              "14"
+            ],
+            [
+              "5",
+              "6,000,000",
+              "40,000",
+              "7%",
+              "1,000",
+              "15"
+            ],
+            [
+              "6",
+              "7,500,000",
+              "50,000",
+              "9%",
+              "1,500",
+              "16"
+            ],
+            [
+              "7",
+              "10,500,000",
+              "70,000",
+              "10%",
+              "1,500",
+              "17"
+            ]
+          ]
+        }
+      ],
+      "images": [
+        {
+          "file": "File:Alchemist info.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/f/f4/Alchemist_info.png/revision/latest?cb=20260429184846"
+        },
+        {
+          "file": "File:Alchemist interface.png",
+          "url": "https://static.wikia.nocookie.net/clashofclans/images/6/65/Alchemist_interface.png/revision/latest?cb=20251015131606"
+        }
+      ],
+      "unverified": [],
+      "hallByLevel": {
+        "1": 11,
+        "2": 12,
+        "3": 13,
+        "4": 14,
+        "5": 15,
+        "6": 16,
+        "7": 17
+      },
+      "upgradeTime": "Instant",
+      "note": "The level 1 cost is the price to recruit her. Upgrades cost Gems and are instant."
+    }
+  ],
+  "unverified": [],
+  "note": "Helpers live in the Helper Hut (TH9). Each works once per 23-hour workday shared by all Helpers. Upgrades cost Gems, take no time and are not reduced by the Gold Pass. Levels, costs and Town Hall requirements from the Clash of Clans wiki (read Dec 21, 2026); they match the ClashKing game-data export."
+}

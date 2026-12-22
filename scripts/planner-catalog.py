@@ -39,7 +39,8 @@ def catalog(site, sources, shop):
             rows = {}
             hall = "bh" if cat["village"] == "builder" else "th"
             for r in item["levels"]:
-                if r.get(hall) and r.get("cost") is not None:
+                # The Prospector has a single level with no listed cost.
+                if r.get(hall) and (r.get("cost") is not None or key == "helpers"):
                     rows.setdefault(r["level"], {k: r.get(k) for k in
                         ("cost", "resource", "payment", "time", "seconds", hall, "lab", "hh", "ph", "bs", "starLab") if k in r})
             lookup[cat["village"], norm(name)] = dict(

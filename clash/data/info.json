@@ -2755,6 +2755,44 @@
      "rawWikitextSHA256": "0fc5f44dc75385accbe838a96dd3dfdd87e3580b50282d35b3197f00d6a9b416"
     }
    }
+  },
+  "helpers": {
+   "Lab Assistant": {
+    "overview": "A Helper who speeds up the research your Laboratory is working on. He joins for free when the Helper Hut is built at TH9. He works for one hour per workday, and each level raises his work rate, up to 12 times as fast at level 12.",
+    "strategy": "Assign him to your longest research each day. Upgrades are instant and cost Gems, so he is one of the better long-term uses of Gems. He cannot help the Star Laboratory or the Pet House.",
+    "source": {
+     "url": "https://clashofclans.fandom.com/wiki/Lab_Assistant",
+     "revision": 620445,
+     "rawWikitextSHA256": "580a781babb786569add291144e31ba339cdd0454b9fcaedcf91aa87fe30dbad"
+    }
+   },
+   "Builder's Apprentice": {
+    "overview": "A Helper who joins a Builder, B.O.B or Goblin Workers on a building or Hero upgrade and speeds it up. He appears at TH10 and costs 500 Gems to recruit. He works for one hour per workday, and each level raises his work rate, up to 8 times as fast at level 8.",
+    "strategy": "Put him on the upgrade you most want finished early, or set him to keep working on one building until it completes. He can also work in the Forge. Builder Potions and Builder Bites do not boost him.",
+    "source": {
+     "url": "https://clashofclans.fandom.com/wiki/Builder's_Apprentice",
+     "revision": 626735,
+     "rawWikitextSHA256": "22e9434c02449d38066efe9a26daf17b0794a86db72638356d0cdf4808d39786"
+    }
+   },
+   "Prospector": {
+    "overview": "A Helper who converts one type of ore into another once per workday: up to 2,000 Shiny Ore, 120 Glowy Ore or 2 Starry Ore. He appears at TH10, is recruited with a Gold Pass perk and stays until the end of the season.",
+    "strategy": "Turn spare ore into the type your next equipment upgrade needs. He has a single level, so there is nothing to upgrade.",
+    "source": {
+     "url": "https://clashofclans.fandom.com/wiki/Prospector",
+     "revision": 623235,
+     "rawWikitextSHA256": "939467696ff35e4bbdeb681e07898945261467ef34687acf9896d41a6269dfca"
+    }
+   },
+   "Alchemist": {
+    "overview": "A Helper who converts Gold, Elixir or Dark Elixir from your storages into another of those resources once per workday, adding a small bonus. She appears at TH11 and costs 100 Gems to recruit. Upgrades raise how much she can convert and the size of the bonus.",
+    "strategy": "Convert a surplus resource into the one holding up your next upgrade. Make room in the receiving storage first: anything over its capacity is lost.",
+    "source": {
+     "url": "https://clashofclans.fandom.com/wiki/Alchemist",
+     "revision": 621359,
+     "rawWikitextSHA256": "3e684e117eba0cbf726d5ce091f44db60bc43751dc4b9d2ad30facee87e0fc8c"
+    }
+   }
   }
  }
 }
