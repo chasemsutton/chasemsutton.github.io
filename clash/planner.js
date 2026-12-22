@@ -512,7 +512,7 @@ const Planner = (() => {
       boosts: active.boosts, stamp: current().timestamp, towerReady: towerReady(),
       purchases: newCopies(list),
       needs: g => M.needs(catalog, g),
-      hallNeeds: hall => M.hallNeeds(rows, catalog, builder, hall),
+      hallNeeds: hall => M.hallNeeds(rows, catalog, builder, hall, current()),
       costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, goldPassAt(start)),
     });
   }

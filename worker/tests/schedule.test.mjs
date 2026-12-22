@@ -280,8 +280,18 @@ test("a hall upgrade warns about unplaced buildings, merges and required levels 
   const needs = named(M.hallNeeds(rows, catalog, false, 17));
   assert.equal(needs["Firespitter"], 2);
   for (const name of ["Archer Tower", "Multi-Archer Tower", "Ricochet Cannon", "Multi-Gear Tower", "Giga Bomb"]) assert.equal(needs[name], 1, name);
-  for (const name of ["Cannon", "Clan Castle", "Crafting Station", "Eagle Artillery", "Revenge Tower"]) assert.equal(needs[name], undefined, name);
+  for (const name of ["Cannon", "Clan Castle", "Eagle Artillery", "Revenge Tower"]) assert.equal(needs[name], undefined, name);
   assert.deepEqual(M.hallNeeds(rows, catalog, false, 17).raise, [{ id: 1000071, level: 9 }]);
+  // Walls and free buildings count too, using what the export lists.
+  assert.deepEqual([needs["Wall"], needs["Helper Hut"], needs["Crafting Station"]], [325, 1, 1]);
+  v.buildings.push({ data: 1000010, lvl: 17, cnt: 300 }, { data: 1000093, lvl: 1 }, { data: 1000097, types: [] });
+  const placed = named(M.hallNeeds(inventory(v, false), catalog, false, 17, v));
+  assert.deepEqual([placed["Wall"], placed["Helper Hut"], placed["Crafting Station"]], [25, undefined, undefined]);
+  assert.equal(named(M.hallNeeds(rows, catalog, false, 18))["Wall"], undefined);
+  const base = M.demo();
+  base.buildings2 = [{ data: 1000034, lvl: 9 }, { data: 1000033, lvl: 5, cnt: 170 }, { data: 1000042, lvl: 1, cnt: 6 }, { data: 1000039, lvl: 5 }];
+  const baseNeeds = named(M.hallNeeds(inventory(base, true), catalog, true, 9, base));
+  assert.deepEqual([baseNeeds["Walls/Builder Base"], baseNeeds["Army Camp/Builder Base"], baseNeeds["Reinforcement Camp"], baseNeeds["Clock Tower"]], [10, undefined, 2, undefined]);
   const at = hall => M.hallNeeds([{ id: 1000001, level: hall, count: 1, builder: false }], catalog, false, hall).raise;
   assert.deepEqual(at(9), [{ id: 1000071, level: 3 }]);
   assert.deepEqual(at(16), [{ id: 1000071, level: 9 }, { id: 1000031, level: 7 }]);

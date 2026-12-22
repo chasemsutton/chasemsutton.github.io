@@ -231,13 +231,30 @@ globalThis.VillageModel = (() => {
       return [{ ...item(catalog, id, builder, first, Math.max(at, hall)), count: 1, unlock: true, ...(at > hall && { hall: at }) }];
     });
   }
-  // What the game asks for before a hall can be upgraded: every building and trap it allows
-  // placed (merges included), a Hero Hall high enough for its heroes, and at Town Hall 16
-  // the Eagle Artillery that merges into the hall. The Clan Castle is exempt.
-  function hallNeeds(rows, catalog, builder, hall) {
+  // Copies each hall allows of things the picker doesn't sell: walls and free buildings.
+  // From the wiki's Wall, Helper Hut, Crafting Station and Builder Hall pages, Dec 22, 2026.
+  const unsold = [
+    { 1000010: { 2: 25, 3: 50, 4: 75, 5: 100, 6: 125, 7: 175, 8: 225, 9: 250, 10: 275, 11: 300, 14: 325, 19: 350 },
+      1000093: { 9: 1 }, 1000097: { 11: 1 } },
+    { 1000033: { 1: 10, 2: 20, 3: 50, 4: 75, 5: 100, 6: 120, 7: 140, 8: 160, 9: 180 },
+      1000042: { 1: 1, 2: 2, 3: 3, 4: 4, 6: 5, 7: 6 }, 1000049: { 6: 1, 9: 2 }, 1000039: { 4: 1 }, 1000078: { 6: 1 } },
+  ];
+  // What the game asks for before a hall can be upgraded: everything it allows placed,
+  // walls, traps and merges included, a Hero Hall high enough for its heroes, and at Town Hall 16
+  // the Eagle Artillery that merges into the hall. The Clan Castle is exempt. Unsold items
+  // can't be planned, so they are only checked at the current hall, against the export.
+  function hallNeeds(rows, catalog, builder, hall, raw = {}) {
     const build = new Map(), raise = [];
     for (const p of purchases(rows, catalog, builder, hall))
       if (p.id !== 1000014) build.set(p.id, (build.get(p.id) || 0) + p.count);
+    if (rows.find(r => r.id === hallId(builder))?.level === hall)
+      for (const [key, limits] of Object.entries(unsold[Number(builder)])) {
+        const id = +key, limit = Object.entries(limits).findLast(([level]) => +level <= hall)?.[1] || 0;
+        // The Crafting Station has no level of its own, so the inventory leaves it out.
+        const listed = (raw[builder ? "buildings2" : "buildings"] || []).filter(x => x.data === id && x.lvl == null).length;
+        const count = limit - listed - total(rows.filter(r => r.id === id && r.builder === builder));
+        if (count > 0) build.set(id, count);
+      }
     if (!builder) {
       const heroes = Object.values(catalog).filter(u => u.category === "heroes" && u.levels[1]?.th <= hall).map(u => u.levels[1].hh || 0);
       if (heroes.length) raise.push({ id: gates.hh, level: Math.max(...heroes) });
