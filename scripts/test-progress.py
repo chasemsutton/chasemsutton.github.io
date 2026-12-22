@@ -140,11 +140,30 @@ try:
         page.click("dialog .vp-primary")
         expect(chapter).to_contain_text("Winter push")
 
+        # Exports are stored as differences. A village saved as whole exports still opens.
+        stored = """whole => new Promise(done => {
+          const open = indexedDB.open("clashref-planner-v1");
+          open.onsuccess = () => {
+            const store = open.result.transaction("villages", "readwrite").objectStore("villages"), all = store.getAll();
+            all.onsuccess = () => {
+              const [v] = all.result, packed = !Array.isArray(v.exports);
+              if (whole) store.put({ ...v, exports: VillageHistory.unpack(v.exports) }).onsuccess = () => done(packed);
+              else done(packed);
+            };
+          };
+        })"""
+        assert page.evaluate(stored, True) is True
+        page.reload()
+        page.evaluate(f"testNow+={12 * DAY}000")
+        expect(page.locator(".vp-chapters")).to_contain_text("Winter push")
+        assert page.evaluate(stored, False) is False
+
         # Backups carry it to another browser.
         page.goto(BASE + "#/village/import")
         with page.expect_download() as download:
             page.click('[data-v="backup"]')
         backup = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+        assert backup["format"] == "clashref-2" and backup["exports"]["latest"]
         other = browser.new_context(service_workers="block").new_page()
         other.add_init_script(f"Date.now=()=>{NOW + 12 * DAY}000")
         other.goto(BASE + "#/village/import", wait_until="domcontentloaded")
@@ -161,6 +180,7 @@ try:
         page.click('[data-option="28000000-92"]')
         page.click('[data-v="queue"]')
         expect(page.locator(".vp-block[data-drag]")).to_have_count(1)
+        assert page.evaluate(stored, False) is True
         expect(page).to_have_url(BASE + "#/village/plan/edit")
         page.click('a[href="#/village/plan/progress"]')
         expect(page.locator("#vp-pct-count")).to_have_text("0 of 1 upgrades")

@@ -1,11 +1,26 @@
 CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, challenge TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS stale_challenges ON challenges(expires);
-CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, upload TEXT UNIQUE, webhook TEXT);
+CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, upload TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS stale_sessions ON sessions(expires);
+-- `snapshots` is a packed history (clash/history.js). `plan` holds the plan and its settings.
 CREATE TABLE IF NOT EXISTS villages(
   owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, tag TEXT NOT NULL, rev INTEGER NOT NULL,
-  snapshots TEXT NOT NULL, plan TEXT NOT NULL, jobs TEXT NOT NULL, due INTEGER, attempts INTEGER DEFAULT 0,
+  snapshots TEXT NOT NULL, plan TEXT NOT NULL,
   uploads INTEGER DEFAULT 0, day INTEGER DEFAULT 0, PRIMARY KEY(owner,tag)
 );
-CREATE INDEX IF NOT EXISTS due_jobs ON villages(due) WHERE due IS NOT NULL;
+-- Where notifications go. `target` and `secret` are encrypted with HOOK_KEY.
+CREATE TABLE IF NOT EXISTS hooks(
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created INTEGER NOT NULL,
+  kind TEXT NOT NULL, name TEXT NOT NULL, target TEXT NOT NULL, secret TEXT, settings TEXT NOT NULL,
+  fails INTEGER NOT NULL DEFAULT 0, paused INTEGER NOT NULL DEFAULT 0, tested INTEGER NOT NULL DEFAULT 0, sent INTEGER, error TEXT
+);
+CREATE INDEX IF NOT EXISTS hooks_owner ON hooks(owner);
+-- What each destination will hear about one village, and when the next message is due.
+CREATE TABLE IF NOT EXISTS queues(
+  hook TEXT NOT NULL REFERENCES hooks(id) ON DELETE CASCADE, owner TEXT NOT NULL, tag TEXT NOT NULL, rev INTEGER NOT NULL,
+  jobs TEXT NOT NULL, due INTEGER, attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(hook,tag),
+  FOREIGN KEY(owner,tag) REFERENCES villages(owner,tag) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS queues_village ON queues(owner,tag);
+CREATE INDEX IF NOT EXISTS due_queues ON queues(due) WHERE due IS NOT NULL;

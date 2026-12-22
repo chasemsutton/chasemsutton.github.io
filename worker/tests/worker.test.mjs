@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { dispatch, protect, validHook, pending } from "../notifications.js";
+import { checkSettings, describe, destination, dispatch, queue, sign, upcoming } from "../notifications.js";
 import worker from "../index.js";
+import "../../clash/history.js";
 import catalog from "../../clash/data/planner.json" with { type: "json" };
 
 // Node 24 test shim. workerd supports the typed array methods directly.
@@ -12,6 +13,7 @@ Uint8Array.prototype.toBase64 ??= function () {
   return Buffer.from(this).toString("base64");
 };
 const M = globalThis.VillageModel,
+  H = globalThis.VillageHistory,
   site = "https://chasemsutton.github.io";
 const hook = "https://discord.com/api/webhooks/" + "1".repeat(18) + "/" + "x".repeat(55);
 const second = () => Math.floor(Date.now() / 1000);
@@ -90,7 +92,8 @@ test("dashboard count, repeated upgrades, quantity reconciliation and validation
   assert.equal(M.progress(M.inventory(raw, catalog), plan[0]).status, "Complete");
   assert.throws(() => M.check({ ...raw, tag: "<script>" }));
   assert.throws(() => M.check({ ...raw, buildings: [] }));
-  assert.equal(pending(raw, raw.timestamp).length, 4);
+  const alerts = upcoming(raw, { plan }, raw.timestamp);
+  assert.equal(alerts.filter((a) => a.kind === "finished").length, 4);
 });
 test("reject plain HTTP on a live deployment and allow local development", async () => {
   const { env } = setup();
@@ -157,46 +160,234 @@ test("account isolation, scope and quota", async () => {
   await post("sync", { tag: raw.tag, rev: 0, exports: [raw], plan: [] }, "a", 409);
   for (let i = 1; i < 24; i++) await post("v1/exports", raw, key);
   await post("v1/exports", raw, key, 429);
-  assert.equal((await post("pull", { tag: raw.tag })).exports.length, 1);
+  assert.equal(H.unpack((await post("pull", { tag: raw.tag })).exports).length, 1);
   for (let i = 0; i < 4; i++) await post("v1/exports", { ...raw, tag: "#ALT" + i }, key);
   await post("v1/exports", { ...raw, tag: "#LAST" }, key, 409);
 });
-test("Discord allowlist, encrypted storage, rescheduling, retry and one delivery", async () => {
+const settings = (more) => ({ events: ["finished"], zone: "UTC", ...more });
+// A fake receiver. Never use a real Discord webhook in a test.
+function receiver(answer = { ok: true }) {
+  const sent = [];
+  const send = async (url, options) => {
+    assert.equal(options.redirect, "manual"); // Workers reject "error".
+    sent.push({ url, headers: options.headers, body: options.body, json: JSON.parse(options.body) });
+    return answer;
+  };
+  return { sent, send };
+}
+test("destinations: Discord and public https addresses only", () => {
+  assert.deepEqual(destination(hook), { kind: "discord", url: hook });
+  assert.deepEqual(destination(hook.replace("discord.com", "canary.discord.com")), { kind: "discord", url: hook });
+  assert.deepEqual(destination(" https://hooks.nabu.casa/abc?x=1#y "), { kind: "webhook", url: "https://hooks.nabu.casa/abc?x=1" });
+  assert.equal(destination("https://ha.somewhere.net:8123/api/webhook/abc").kind, "webhook");
+  for (const url of [hook + "?redirect=1", "https://discord.com/api/users", "http://somewhere.net/a", "https://localhost/a",
+    "https://127.0.0.1/a", "https://2130706433/a", "https://0x7f.1/a", "https://[::1]/a", "https://printer.local/a", "https://nas/a",
+    "https://a.internal./x", "https://user:pw@somewhere.net/", "https://somewhere.net:22/", "javascript:alert(1)", "", null, {}])
+    assert.equal(destination(url), null, String(url));
+});
+test("notification choices are validated", () => {
+  assert.deepEqual(checkSettings(settings({ events: ["soon", "finished", "soon"], quiet: { from: 1320, to: 420, x: 1 } })),
+    { events: ["finished", "soon"], lead: 3600, days: 3, tag: "", quiet: { from: 1320, to: 420 }, zone: "UTC" });
+  for (const bad of [{ events: [] }, { events: ["other"] }, { lead: 1 }, { days: 99 }, { tag: "x" }, { zone: "Nowhere/Now" },
+    { quiet: { from: 5, to: 5 } }, { quiet: { from: -1, to: 5 } }])
+    assert.throws(() => checkSettings(settings(bad)));
+});
+test("messages name the builder and the next planned upgrade with its cost", () => {
+  const stamp = second(), raw = {
+    tag: "#TEST", timestamp: stamp, boosts: { clocktower_cooldown: 4000 },
+    helpers: [{ data: 93000000, lvl: 2, helper_cooldown: 5000 }],
+    buildings: [{ data: 1000001, lvl: 13 }, { data: 1000008, lvl: 14, timer: 7200 }, { data: 1000012, lvl: 8, cnt: 2 },
+      { data: 1000007, lvl: 11 }],
+    units: [{ data: 4000000, lvl: 7, timer: 9000 }],
+    buildings2: [{ data: 1000034, lvl: 8 }, { data: 1000039, lvl: 5 }, { data: 1000041, lvl: 5, timer: 6000 }],
+  };
+  const level = catalog[1000012].levels[9];
+  const plan = [{ id: 1000012, target: 9, quantity: 1, builder: false, lane: 1 }];
+  const events = [{ name: "War", start: stamp + 100, end: stamp + 90000, ids: [], builder: false }];
+  const alerts = upcoming(raw, { plan, events }, stamp), utc = (t) => new Date(t * 1000).toISOString();
+  const cannon = alerts.find((a) => a.id === 1000008);
+  assert.equal(describe(cannon, utc),
+    `Cannon level 15 should be done. Builder 1 is free. Next: Air Defense level 9 for ${level.cost.toLocaleString("en-US")} ${level.resource}.`);
+  assert.match(describe(alerts.find((a) => a.id === 4000000), utc), /Laboratory is free\. Nothing planned for it yet\.$/);
+  // No plan at all on the Builder Base, so nothing nags about it.
+  assert.match(describe(alerts.find((a) => a.id === 1000041), utc), /Builder 1 \(Builder Base\) is free\.$/);
+  // A Gold Pass unlock saved with the plan, or the pass chosen on the site this season, changes the price.
+  for (const saved of [{ goldPass: [{ pct: 20, start: stamp - 60, repeat: "once", zone: "UTC" }] },
+    { pass: { pct: 20, season: BuilderSchedule.goldPassSeason(stamp + 7200) } }]) {
+    if (BuilderSchedule.goldPassSeason(stamp - 60) !== BuilderSchedule.goldPassSeason(stamp + 7200)) continue;
+    const [, amount] = upcoming(raw, { plan, ...saved }, stamp).find((a) => a.id === 1000008).next.costs[0];
+    assert.equal(amount, Math.round(level.cost * 0.8));
+  }
+  const all = queue(alerts, raw, checkSettings(settings({ events: ["finished", "soon", "ready", "event", "export"] })), stamp);
+  assert.deepEqual(all.map((a) => [a.kind, a.at - stamp]), [["event", 100], ["soon", 2400], ["soon", 3600], ["ready", 4000],
+    ["ready", 5000], ["soon", 5400], ["finished", 6000], ["finished", 7200], ["finished", 9000], ["export", 3 * 86400]]);
+  assert.match(describe(all[2], utc), /^Cannon level 15 finishes .* Next for Builder 1: Air Defense level 9 for /);
+  assert.equal(describe(all[3], utc), "Clock Tower is ready again.");
+  assert.match(describe(all[4], utc), / is ready again\.$/);
+  assert.match(describe(all[0], utc), /^War has started\. It ends /);
+  assert.match(describe(all.at(-1), utc), /^Your last export is 3 days old\./);
+  assert.deepEqual(queue(alerts, raw, checkSettings(settings({ tag: "#OTHER" })), stamp), []);
+  // An upgrade marked as started counts, and the builder's own number stays with it.
+  const started = [{ id: 1000012, builder: false, target: 9, start: stamp + 10, seconds: 500, lane: 4 }];
+  assert.equal(upcoming(raw, { plan: [], started }, stamp + 20).find((a) => a.id === 1000012).worker, "Builder 4");
+});
+test("quiet hours hold messages until they end", () => {
+  const at = (iso) => Date.parse(iso) / 1000, raw = { tag: "#TEST", timestamp: at("2026-12-20T00:00:00Z") };
+  const zone = "America/Los_Angeles", night = checkSettings(settings({ events: ["finished", "soon"], quiet: { from: 1320, to: 420 }, zone }));
+  const finish = (iso) => ({ kind: "finished", at: at(iso), name: "Cannon", level: 2, worker: "Builder 1", base: "home" });
+  const list = queue([finish("2026-12-21T07:00:00Z"), finish("2026-12-21T12:00:00Z"), finish("2026-12-21T20:00:00Z")], raw, night, raw.timestamp);
+  // 11 PM and 4 AM in Los Angeles wait until 7 AM. Their "finishing soon" would arrive too late.
+  assert.deepEqual(list.map((a) => [a.kind, a.send]), [["soon", at("2026-12-21T19:00:00Z") - 0], ["finished", at("2026-12-21T15:00:00Z")],
+    ["finished", at("2026-12-21T15:00:00Z")], ["finished", at("2026-12-21T20:00:00Z")]].sort((a, b) => a[1] - b[1]));
+  const lunch = checkSettings(settings({ quiet: { from: 720, to: 780 } }));
+  assert.equal(queue([finish("2026-12-21T12:30:00Z")], raw, lunch, raw.timestamp)[0].send, at("2026-12-21T13:00:00Z"));
+  // A new export overnight keeps held messages, unless that builder is already working again.
+  const later = at("2026-12-21T13:00:00Z"), held = list.filter((a) => a.at < later && a.kind === "finished");
+  assert.equal(queue([], raw, night, later, held).length, 2);
+  assert.equal(queue([finish("2026-12-23T20:00:00Z")], raw, night, later, held).filter((a) => a.at < later).length, 0);
+});
+test("Discord: encrypted storage, rescheduling, retry and one delivery", async () => {
   const { post, session, db, env } = setup();
   await session("a");
-  assert(!validHook(hook + "?redirect=1"));
-  await post("webhook", { url: "http://localhost" }, "a", 400);
-  await post("webhook", { url: hook });
-  assert(!db.prepare("SELECT webhook FROM accounts").get().webhook.includes(hook));
+  await session("b");
+  await post("hooks/save", { url: "http://localhost", settings: settings() }, "a", 400);
+  await post("hooks/save", { url: hook, settings: {} }, "a", 400);
+  await post("hooks/save", { settings: settings() }, "a", 400);
+  const { id, secret } = await post("hooks/save", { url: hook, name: " War room ", settings: settings() });
+  assert.equal(secret, null);
+  assert(!JSON.stringify(db.prepare("SELECT * FROM hooks").all()).includes("xxxx"));
   const raw = village(),
     { key } = await post("token");
   await post("v1/exports", raw, key);
   raw.timestamp++;
   raw.buildings[1].timer = 240;
   await post("v1/exports", raw, key);
-  const sent = [];
-  const fake = async (url, options) => {
-    assert.equal(url, hook);
-    sent.push(JSON.parse(options.body));
-    return { ok: true };
-  };
-  await dispatch(env, raw.timestamp + 91, fake);
+  const { sent, send } = receiver();
+  await dispatch(env, raw.timestamp + 91, send);
   assert.equal(sent.length, 0);
-  await dispatch(env, raw.timestamp + 240, async () => ({ ok: false }));
-  await dispatch(env, raw.timestamp + 241, fake);
+  await dispatch(env, raw.timestamp + 240, async () => ({ ok: false, status: 500 }));
+  assert.equal((await post("account")).hooks[0].error, "Answered with 500");
+  await dispatch(env, raw.timestamp + 241, send);
   assert.equal(sent.length, 0);
-  await Promise.all([dispatch(env, raw.timestamp + 400, fake), dispatch(env, raw.timestamp + 400, fake)]);
-  await dispatch(env, raw.timestamp + 800, fake);
+  await Promise.all([dispatch(env, raw.timestamp + 400, send), dispatch(env, raw.timestamp + 400, send)]);
+  await dispatch(env, raw.timestamp + 800, send);
   assert.equal(sent.length, 1);
-  assert.match(sent[0].content, /Cannon/);
-  assert.deepEqual(sent[0].allowed_mentions.parse, []);
+  assert.equal(sent[0].url, hook);
+  assert.match(sent[0].json.content, /^Cannon level 15 should be done\. Builder 1 is free\.\n-# #TEST · From your export <t:\d+:R>$/);
+  assert.deepEqual(sent[0].json.allowed_mentions.parse, []);
+  const [shown] = (await post("account")).hooks;
+  assert.deepEqual([shown.name, shown.kind, shown.error, shown.sent, shown.target], ["War room", "discord", null, raw.timestamp + 400, undefined]);
+  // A cancelled upgrade sends nothing.
   raw.timestamp++;
   await post("v1/exports", raw, key);
   raw.timestamp++;
   delete raw.buildings[1].timer;
   await post("v1/exports", raw, key);
-  await dispatch(env, raw.timestamp + 500, fake);
+  await dispatch(env, raw.timestamp + 500, send);
   assert.equal(sent.length, 1);
-  await post("webhook", { url: "" });
-  assert.equal(db.prepare("SELECT webhook FROM accounts").get().webhook, null);
+  // Someone else's account can't see, change, test or remove it.
+  assert.deepEqual((await post("account", {}, "b")).hooks, []);
+  await post("hooks/save", { id, settings: settings() }, "b", 404);
+  await post("hooks/test", { id }, "b", 429);
+  await post("hooks/delete", { id }, "b");
+  assert.equal((await post("account")).hooks.length, 1);
+  await post("hooks/delete", { id });
+  assert.equal(db.prepare("SELECT count(*) n FROM queues").get().n, 0);
+});
+test("webhooks are signed, sent one alert at a time and pause after repeated failures", async () => {
+  const { post, session, db, env } = setup();
+  await session("a");
+  const raw = village(), url = "https://automation.somewhere.net/hook";
+  raw.buildings.push({ data: 1000009, lvl: 12, timer: 95 });
+  await post("sync", { tag: raw.tag, rev: 0, exports: H.pack([raw]), plan: [] });
+  const { id, secret } = await post("hooks/save", { url, settings: settings() });
+  assert.match(secret, /^whsec_[A-Za-z0-9+/]{43}=$/);
+  assert.equal((await post("account")).hooks[0].name, "automation.somewhere.net");
+  const { sent, send } = receiver();
+  await dispatch(env, raw.timestamp + 100, send);
+  assert.deepEqual(sent.map((m) => m.json.type), ["upgrade.finished", "upgrade.finished"]);
+  const [first, other] = sent;
+  assert.deepEqual(first.json.data.upgrade, { id: 1000008, name: "Cannon", level: 15 });
+  assert.equal(first.json.text, "Cannon level 15 should be done. Builder 1 is free.");
+  assert.notEqual(first.headers["webhook-id"], other.headers["webhook-id"]);
+  const { createHmac } = await import("node:crypto");
+  const expected = createHmac("sha256", Buffer.from(secret.slice(6), "base64"))
+    .update(`${first.headers["webhook-id"]}.${first.headers["webhook-timestamp"]}.${first.body}`).digest("base64");
+  assert.equal(first.headers["webhook-signature"], "v1," + expected);
+  // The example from the Standard Webhooks specification's own tests.
+  assert.equal(await sign("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, '{"test": 2432232314}'),
+    "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
+  // Editing keeps the address and the signing key.
+  assert.equal((await post("hooks/save", { id, name: "Lights", settings: settings({ events: ["finished", "soon"], lead: 300 }) })).secret, null);
+  assert.equal((await post("account")).hooks[0].name, "Lights");
+  let calls = 0, ids = new Set();
+  const down = async (_, { headers }) => (calls++, ids.add(headers["webhook-id"]), { ok: false, status: 503 });
+  for (let round = 0; round < 3; round++) {
+    raw.timestamp++;
+    raw.buildings = village().buildings;
+    await post("sync", { tag: raw.tag, rev: round + 1, exports: [raw], plan: [] });
+    for (let t = raw.timestamp + 90; t < raw.timestamp + 3000; t += 60) await dispatch(env, t, down);
+  }
+  assert.equal(calls, 12); // Three alerts, four tries each.
+  assert.equal(ids.size, 3);
+  assert.equal((await post("account")).hooks[0].paused, true);
+  // A working test turns it back on. Tests can't be repeated quickly.
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({ ok: false, status: 404 });
+    assert.deepEqual(await post("hooks/test", { id }), { problem: "Answered with 404" });
+    await post("hooks/test", { id }, "a", 429);
+    db.exec("UPDATE hooks SET tested=0");
+    const { sent, send } = receiver();
+    globalThis.fetch = send;
+    assert.deepEqual(await post("hooks/test", { id }), { problem: "" });
+    assert.equal(sent[0].json.test, true);
+    assert.match(sent[0].json.text, /^Test: /);
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual([(await post("account")).hooks[0]].map((h) => [h.paused, h.error]), [[false, null]]);
+  for (let i = 0; i < 4; i++) await post("hooks/save", { url, settings: settings() });
+  await post("hooks/save", { url, settings: settings() }, "a", 409);
+});
+test("a deleted Discord webhook pauses at once", async () => {
+  const { post, session, env } = setup();
+  await session("a");
+  const raw = village();
+  await post("hooks/save", { url: hook, settings: settings() });
+  await post("sync", { tag: raw.tag, rev: 0, exports: [raw], plan: [] });
+  await dispatch(env, raw.timestamp + 90, async () => ({ ok: false, status: 404 }));
+  const [shown] = (await post("account")).hooks;
+  assert.deepEqual([shown.paused, shown.error], [true, "Answered with 404"]);
+});
+test("cloud history stays packed, rebuilds exactly and reads older rows", async () => {
+  const { post, session, db } = setup();
+  await session("a");
+  const base = second() - 40 * 3600, sample = M.demo();
+  const exports = Array.from({ length: 40 }, (_, i) => {
+    const raw = structuredClone(sample), left = 39 - i;
+    raw.tag = "#TEST";
+    raw.timestamp = base + i * 3600;
+    for (const group of M.groups) for (const x of raw[group] || []) if (x.timer) x.timer += left * 3600;
+    raw.heroes[1].lvl += i > 20;
+    return raw;
+  }).reverse();
+  const tag = "#TEST", { key } = await post("token");
+  const size = () => db.prepare("SELECT length(snapshots) n FROM villages").get().n;
+  await post("sync", { tag, rev: 0, exports: H.pack(exports.slice(1)), plan: [] });
+  await post("v1/exports", exports[0], key);
+  await post("v1/exports", exports[7], key);
+  assert.deepEqual(H.unpack((await post("pull", { tag })).exports), exports);
+  assert(size() < JSON.stringify(exports).length / 8);
+  // Rows and clients from before packing hold a plain list.
+  db.prepare("UPDATE villages SET snapshots=?,plan=?").run(JSON.stringify(exports.slice(5)), "[]");
+  const { rev } = await post("pull", { tag });
+  await post("sync", { tag, rev, exports: exports.slice(0, 6), plan: [] });
+  assert.deepEqual(H.unpack((await post("pull", { tag })).exports), exports);
+  // Damaged or foreign histories are refused.
+  const packed = H.pack(exports);
+  for (const bad of [{ ...packed, format: 2 }, { ...packed, earlier: [{ t: base + 1e6 }] }, { ...packed, earlier: null },
+    { format: 1, latest: { ...exports[0], timestamp: exports[0].timestamp + 9 }, earlier: [{ t: exports[0].timestamp + 1, lists: { buildings: [999] } }] },
+    { format: 1, latest: { ...exports[0], timestamp: exports[0].timestamp + 9, tag: "#OTHER" }, earlier: [] }, {}, null, []])
+    await post("sync", { tag, rev: rev + 1, exports: bad, plan: [] }, "a", 400);
 });

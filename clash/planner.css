@@ -436,6 +436,32 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-units input{width:16px;height:16px;flex:none;accent-color:var(--gold);margin:0}
 .vp-units .vp-icon{height:32px;width:32px}
 .vp-event-form .vp-primary{margin-left:auto}
+/* Notifications on the Sync page. */
+.vp-box:has(.vp-hook-help),.vp-hooks,.vp-hooks li{grid-template-columns:minmax(0,1fr)}
+.vp-hooks{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.vp-hooks li{display:grid;gap:6px;padding:12px;background:var(--panel2);border-radius:12px;overflow-wrap:anywhere}
+.vp-hook-top{display:flex;align-items:flex-start;flex-wrap:wrap;gap:10px}
+.vp-hook-top>div:first-child{flex:1 1 150px;min-width:0}
+.vp-hook-top .vp-buttons button{padding:6px 11px;font-size:13px;background:var(--panel)}
+.vp-hooks small{color:var(--quiet);font-size:12.5px;display:block}
+.vp .vp-hooks .vp-hook-problem{color:#ffab94}
+.vp-hook-help summary{cursor:pointer;font-weight:600;font-size:14px}
+.vp-hook-help .vp-muted{padding:0;border:0;margin:10px 0;font-size:13px}
+.vp-hook-help pre{margin:0;padding:12px;background:#15171b;border-radius:10px;font-size:12px;line-height:1.45;overflow:auto;max-height:260px}
+.vp-hook-form>label{display:grid}
+.vp-hook-form .vp-muted{padding:0;border:0;margin:-4px 0 0;font-size:12.5px}
+.vp-about{border:0;margin:0;padding:0;min-width:0;display:grid;gap:4px}
+.vp-about legend{padding:0;margin-bottom:6px;font-weight:600;font-size:14px}
+.vp-about>div,.vp-quiet{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:8px 10px;background:var(--panel2);border-radius:10px}
+.vp-about label,.vp-quiet label{display:flex;align-items:center;gap:10px;flex:1 1 200px;cursor:pointer}
+.vp-about input,.vp-quiet input[type=checkbox]{width:18px;height:18px;flex:none;margin:0;accent-color:var(--gold)}
+.vp-about small,.vp-quiet small{display:block;color:var(--quiet);font-size:12px;line-height:1.3}
+/* When and how long only matter once the choice is on. */
+.vp-about>div:not(:has(input:checked)) select,.vp-quiet:not(:has(input:checked))>span{display:none}
+.vp-about select,.vp-quiet>span{flex:none;width:auto;margin-left:28px}
+.vp-quiet>span{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;font-size:13px;flex:0 1 auto;min-width:0}
+.vp-about select,.vp-event-form .vp-quiet input[type=time]{margin-top:0;padding:6px 8px;font-size:13px;background:var(--panel)}
+.vp-event-form .vp-quiet input[type=time]{width:auto;margin:0}
 .vp-all summary,.vp-events summary{padding:13px var(--space);cursor:pointer;font-weight:600}
 .vp-events{border-top:1px solid var(--line);font-size:14px}
 .vp-events .vp-line{text-align:left;overflow-wrap:anywhere;flex-wrap:wrap;gap:8px}

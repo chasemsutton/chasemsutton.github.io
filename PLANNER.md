@@ -24,6 +24,10 @@ My plan has two views. **Progress** opens first once a plan exists, and **Edit p
 
 Progress counts every upgrade finished since the plan's first upgrade was added, planned or not, plus running and planned work. An unplanned batch of walls counts once. The timeline merges consecutive levels or copies of one item on the same row. Its date slider moves the bars, goals, percentage and village summary to any day of the plan. Walls, equipment and helpers have no timer, so they are spread evenly up to the finish date. Goals list one row per item with a segment per upgrade.
 
+`clash/history.js` stores exports as differences. The newest export is kept whole and each older one lists only what changed from the export after it, with running timers counted back, so an export with no changes takes under 200 bytes instead of about 10 KB. Browser storage, backups (`clashref-2`) and cloud villages all use it, and every entry is checked to rebuild exactly before it is saved. Whole lists from older villages and `clashref-1` backups still open.
+
+`clash/forecast.js` holds the plan logic the browser and the Worker share: rows with builder numbers and started upgrades, prices, goals, new copies and the schedule call.
+
 `clash/journey.js` works out finished upgrades by comparing saved exports. An upgrade seen running keeps its timer's finish. One that started and finished between two exports, or ended early, shows that window instead. Unlocks and sections missing from an older export don't count. Exports don't identify builders, so rows use the planner's numbers when known and free time otherwise. Each village stores the result in `journey` (finished upgrades, finished plans and plan start times), and it travels in backups. Plans saved before this feature count from the first saved export.
 
 When an import completes every planned upgrade, the plan moves to Finished plans, where it can be renamed or deleted. History lists all finished upgrades.
@@ -68,10 +72,10 @@ From worker/ with Node 24 installed, run
 npm ci
 npm test
 npx wrangler d1 execute clashref-planner-preview --local --file schema.sql
-npx wrangler dev --local --port 8793 --var SITE:http://localhost:8792 --test-scheduled
+npx wrangler dev --local --port 8793 --var SITE:http://localhost:8792 --var HOOK_KEY:<32 random bytes as base64> --test-scheduled
 ```
 
-From the repository root, run `python scripts/test-planner.py` with Python Playwright and Chrome. The test uses a loopback-only server, a throwaway browser profile, a virtual passkey and synthetic exports. Optional LOCAL_SNAPSHOTS points at a local collector SQLite database for extra browser-only tests. The Discord tests use an injected fake sender. Never use a real Discord webhook for a test.
+From the repository root, run `python scripts/test-planner.py` with Python Playwright and Chrome. The test uses a loopback-only server, a throwaway browser profile, a virtual passkey and synthetic exports. Optional LOCAL_SNAPSHOTS points at a local collector SQLite database for extra browser-only tests. The notification tests in `worker/tests` use an injected fake sender. The browser test sends its test message to this site, which refuses it. Never use a real Discord webhook for a test.
 
 `python scripts/test-overview.py` independently checks the two-column overview, local-midnight timer colors, live helper readiness, the next upgrade with Start and Undo, grouped equipment, category sizing under scrolling, and offline helper portraits. It requires no Worker.
 
@@ -81,13 +85,15 @@ From the repository root, run `python scripts/test-planner.py` with Python Playw
 
 ## Preview deployment
 
-Keep real credentials out of this public Pages repository. The checked-in Worker config has a placeholder D1 ID. Create a separate D1 database named clashref-planner-preview and put its ID into an ignored copy of wrangler.jsonc named wrangler.live.jsonc. Use that config with `--config wrangler.live.jsonc` for every live command. Apply schema.sql with `wrangler d1 execute clashref-planner-preview --remote --file schema.sql`. Set HOOK_KEY through Wrangler secrets using 32 random bytes encoded as base64. Retain that key across deployments. Deploy the Worker and verify /health before setting PREVIEW_API in clash/cloud.js to its HTTPS origin. Bump cloud.js in the HTML and the service worker cache version. No custom domain or DNS changes are required.
+Keep real credentials out of this public Pages repository. The checked-in Worker config has a placeholder D1 ID. Create a separate D1 database named clashref-planner-preview and put its ID into an ignored copy of wrangler.jsonc named wrangler.live.jsonc. Use that config with `--config wrangler.live.jsonc` for every live command. Apply schema.sql with `wrangler d1 execute clashref-planner-preview --remote --file schema.sql`. A database made before December 22, 2026 needs `upgrade-notifications.sql` once before it. Set HOOK_KEY through Wrangler secrets using 32 random bytes encoded as base64. Retain that key across deployments. Deploy the Worker and verify /health before setting PREVIEW_API in clash/cloud.js to its HTTPS origin. Bump cloud.js in the HTML and the service worker cache version. No custom domain or DNS changes are required.
 
-Sync is explicit. Save sends the latest 30 exports and current plan. Load merges exports and replaces the local plan. Revision conflicts stop a write. Back up before choosing a version. Limits are 25 accounts on the preview, 5 villages per account, 900 KB of snapshots per cloud village and 24 API uploads per village per UTC day. Accounts use a single discoverable passkey with user verification. Losing the passkey may lose cloud access. Use a synced passkey and keep backups.
+Sync is explicit. Save sends the latest 365 exports, the current plan, started upgrades and builder numbers. Load merges exports and replaces the local plan. Revision conflicts stop a write. Back up before choosing a version. Limits are 25 accounts on the preview, 5 villages per account, 900 KB of packed exports per cloud village and 24 API uploads per village per UTC day. Accounts use a single discoverable passkey with user verification. Losing the passkey may lose cloud access. Use a synced passkey and keep backups.
 
 POST raw game JSON to `/v1/exports` using `Content-Type: application/json` and `Authorization: Bearer <upload token>`. Generate or revoke that upload-only token in Sync. It cannot read the account or modify the plan. Uploads do not confirm ownership of an in-game tag. Villages are isolated by account.
 
-Reminders are opt-in, restricted to Discord webhook URLs and sent from a shared minute cron. Enabling sends future estimated completions to the selected channel. The webhook is encrypted with HOOK_KEY. New exports replace pending timers. Retries are bounded, delivery can be delayed or duplicated after interruption, and events over an hour late are discarded. No message is sent on signup.
+Notifications are opt-in and set up in Sync. An account can have five destinations, each a Discord webhook or another public https address, with its own choice of events, village and quiet hours. `worker/notifications.js` builds each destination's list of upcoming messages when a village or destination is saved, using the same scheduler as the timeline, so a message can name the free builder and the next planned upgrade with its cost. Hammer Jam style discounts switched on in the site menu are not sent to the Worker. A shared minute cron sends what is due.
+
+Discord gets one message for everything due. Other addresses get one JSON POST per alert with `type`, `timestamp`, `text` and `data`, signed as Standard Webhooks describes with a key shown once. A retried alert keeps its `webhook-id`. Private hosts, IP addresses, logins in the address and redirects are refused. Workers reject `redirect: "error"` without a compatibility flag, so requests use `manual` and count a redirect as a failure. Each alert is tried four times. Three lost alerts in a row, a 410, or a Discord webhook that no longer exists pauses the destination until a test succeeds or it is saved again. Addresses and signing keys are encrypted with HOOK_KEY. Alerts over an hour late are dropped. Delivery can be delayed, or repeated after an interruption.
 
 ## Promotion after review
 

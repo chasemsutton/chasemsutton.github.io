@@ -129,8 +129,8 @@ try:
         tab("import")
         with page.expect_download() as download:click("backup")
         backup=json.loads(Path(download.value.path()).read_text())
-        assert len(backup["plan"])==3 and len(backup["exports"])==2
-        sample=backup["exports"][0]
+        assert len(backup["plan"])==3 and len(backup["exports"]["earlier"])==1
+        sample=backup["exports"]["latest"]
         sample["tag"]="#TEST123"
         page.fill("#vp-json",json.dumps(sample))
         click("paste")
@@ -219,6 +219,45 @@ try:
             return context.request.post("http://127.0.0.1:8793"+path,data=body,headers={"Authorization":"Bearer "+token})
         assert post("/account",{},key).status==401
         assert post("/v1/exports",sample,key).ok
+        # Notifications: nothing real is contacted except this site, which refuses the POST.
+        click("cloud-hook-edit")
+        form=page.locator(".vp-hook-form")
+        expect(form.locator('[name="lead"]')).to_be_hidden()
+        form.locator('[value="soon"]').check()
+        expect(form.locator('[name="lead"]')).to_be_visible()
+        form.locator('[name="url"]').fill("http://localhost/hook")
+        form.locator(".vp-primary").click()
+        expect(form.locator(".vp-warning")).to_contain_text("https://")
+        form.locator('[name="url"]').fill("https://chasemsutton.github.io/clash/")
+        form.locator('[name="name"]').fill("Lights <b>")
+        form.locator('[name="quiet"]').check()
+        form.locator(".vp-primary").click()
+        expect(page.locator("#vp-signing")).to_contain_text("whsec_")
+        expect(page.locator(".vp-hooks strong")).to_have_text("Lights <b>")
+        expect(page.locator(".vp-hooks li")).to_contain_text("Quiet 10:00 PM to 7:00 AM")
+        fits()
+        click("cloud-hook-test")
+        expect(page.locator("#vtoast")).to_contain_text("Lights <b>: ")
+        expect(page.locator(".vp-hook-problem")).to_contain_text("Last try failed")
+        click("cloud-hook-edit")
+        form.locator('[name="quiet"]').uncheck()
+        for name in ["soon","ready"]:form.locator('[value="'+name+'"]').uncheck()
+        form.locator(".vp-primary").click()
+        expect(page.locator(".vp-hook-problem")).to_have_count(0)
+        expect(page.locator("#vp-signing")).to_have_count(0)
+        # A finished timer is delivered by the scheduled run.
+        sample["timestamp"]=int(time.time())
+        sample["buildings"][1]["timer"]=1
+        sample["buildings"][1]["lvl"]+=1
+        assert post("/v1/exports",sample,key).ok
+        page.wait_for_timeout(1200)
+        assert context.request.get("http://127.0.0.1:8793/cdn-cgi/handler/scheduled").ok
+        click("cloud-refresh")
+        expect(page.locator(".vp-hook-problem")).to_contain_text("Last try failed")
+        click("cloud-hook-edit")
+        form.locator(".vp-danger").click()
+        expect(page.locator(".vp-hooks")).to_have_count(0)
+        print("Notification settings, test message and scheduled delivery passed")
         click("cloud-push")
         expect(page.locator("#vtoast")).to_contain_text("Cloud changed")
         tab("plan")

@@ -432,5 +432,5 @@ globalThis.BuilderSchedule = (() => {
     return { count, lanes, options, now, end, timers, uses, spans };
   }
   return { schedule, chain, track, project, move, claim, seats, equipment, moveCard, conflicts, localTime, parseLocal,
-    workBetween, goldPassSeason, goldPassDiscount };
+    wallClock, wallToUnix, workBetween, goldPassSeason, goldPassDiscount };
 })();

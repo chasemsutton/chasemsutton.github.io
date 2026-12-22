@@ -1,0 +1,59 @@
+// What a village is doing now and what its plan does next. Pure logic shared by the
+// browser and the Worker, so a notification names the same upgrade as the timeline.
+globalThis.VillageForecast = (() => {
+  "use strict";
+  const M = VillageModel, B = BuilderSchedule;
+  const noPass = ["equip", "helpers"]; // Ore and gem costs have no Gold Pass savings.
+
+  // The inventory with known builder numbers and the upgrades marked as started.
+  function inventory(raw, catalog, { seats = [], started = [] } = {}) {
+    const list = M.inventory(raw, catalog), left = seats.slice();
+    for (const r of list) {
+      const at = r.end ? left.findIndex(s => s.id === r.id && s.builder === r.builder && s.end === r.end) : -1;
+      if (at >= 0) r.lane = left.splice(at, 1)[0].lane;
+    }
+    return M.begin(list, started, catalog, raw.timestamp);
+  }
+  // Builder numbers to keep when a newer export replaces these rows.
+  const carry = (rows, raw, catalog) => M.carrySeats([false, true].flatMap(builder =>
+    [...B.seats(rows.filter(r => r.builder === builder), builder)]), M.inventory(raw, catalog));
+
+  function price(level, { cost = 1, time = 1 } = {}) {
+    if (!level) return null;
+    const amounts = [level.cost].flat(), resources = [level.resource].flat();
+    const parts = amounts.map((n, i) => [resources[i], Math.round(n * cost)]).filter(([, n]) => n > 0);
+    return {
+      costs: level.payment === "any" && parts.length ? [[parts.map(p => p[0]).join(" or "), parts[0][1]]] : parts,
+      seconds: Number.isFinite(level.seconds) ? Math.round(level.seconds * time) : null,
+    };
+  }
+  // One base's planned upgrades with their status. `i` is the place in the saved plan.
+  function goals(rows, plan, builder, catalog, costOf = price) {
+    const hall = rows.find(r => r.id === M.hallId(builder))?.level || 0;
+    return plan.map((g, i) => ({ ...g, i })).filter(g => g.builder === builder).map(g => {
+      const r = rows.find(x => x.id === g.id && x.builder === builder) || M.item(catalog, g.id, builder, 0, hall);
+      return { ...g, r, ...M.progress(rows, g), cost: costOf(catalog[g.id]?.levels[g.target], r.category) };
+    });
+  }
+  // Everything not built yet, including what the hall upgrades in the plan will unlock.
+  // `later` is each item's cap once those halls are done.
+  function copies(rows, plan, builder, catalog, list = rows.filter(r => r.builder === builder)) {
+    const last = M.reach(list, plan, builder);
+    const extra = [...M.purchases(rows, catalog, builder, last), ...M.unlocks(list, catalog, builder, last, plan)];
+    for (const r of [...list, ...extra]) r.later = M.item(catalog, r.id, builder, 0, last).cap;
+    return extra;
+  }
+  const towerReady = raw => M.cooldowns(raw.boosts, raw.timestamp).find(([key]) => key === "clocktower_cooldown")?.[1] || 0;
+  function schedule({ raw, rows, plan, boosts, builder, catalog, costAt }, list, upcoming, now) {
+    return B.schedule(list, upcoming, builder, now, {
+      boosts, stamp: raw.timestamp, towerReady: towerReady(raw), costAt,
+      purchases: copies(rows, plan, builder, catalog, list),
+      needs: g => M.needs(catalog, g),
+      hallNeeds: hall => M.hallNeeds(rows, catalog, builder, hall, raw),
+    });
+  }
+  // The first planned upgrade on the same builder, Laboratory or Pet House.
+  const following = (board, r) => board.lanes.find(l => l.name === r.worker)?.jobs.find(j => !j.live);
+
+  return { noPass, inventory, carry, price, goals, copies, towerReady, schedule, following };
+})();

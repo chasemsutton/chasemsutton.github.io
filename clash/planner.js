@@ -2,6 +2,8 @@
 const Planner = (() => {
   const M = VillageModel,
     B = BuilderSchedule,
+    F = VillageForecast,
+    H = VillageHistory,
     J = VillageJourney,
     previewSite = location.hostname === "chasemsutton.github.io";
   let board, zoom = "day", zoomDay, choice = "";
@@ -28,14 +30,7 @@ const Planner = (() => {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });
   const visible = () => rows.filter((r) => r.builder === builder);
-  // Everything not built yet, including what the hall upgrades in the plan will unlock.
-  // `later` is each item's cap once those halls are done.
-  function newCopies(list = rows.filter(r => r.builder === builder)) {
-    const last = M.reach(list, active.plan, builder);
-    const extra = [...M.purchases(rows, catalog, builder, last), ...M.unlocks(list, catalog, builder, last, active.plan)];
-    for (const r of [...list, ...extra]) r.later = M.item(catalog, r.id, builder, 0, last).cap;
-    return extra;
-  }
+  const newCopies = (list) => F.copies(rows, active.plan, builder, catalog, list);
   const topLevel = r => r.later ?? r.cap;
   const hallNow = () => rows.find(r => r.id === M.hallId(builder))?.level || 0;
   const hallName = level => `${builder ? "Builder Hall" : "Town Hall"} ${level}`;
@@ -65,14 +60,7 @@ const Planner = (() => {
     clearTimeout(el.timer);
     el.timer = setTimeout(() => (el.hidden = true), undo != null ? 10000 : 5000);
   }
-  function villageRows(village) {
-    const list = M.inventory(village.exports[0], catalog), seats = (village.seats || []).slice();
-    for (const r of list) {
-      const at = r.end ? seats.findIndex((s) => s.id === r.id && s.builder === r.builder && s.end === r.end) : -1;
-      if (at >= 0) r.lane = seats.splice(at, 1)[0].lane;
-    }
-    return M.begin(list, village.started, catalog, village.exports[0].timestamp);
-  }
+  const villageRows = (village) => F.inventory(village.exports[0], catalog, village);
   function select(key, apply = false) {
     active = villages.find((v) => v.tag === key) || villages[0];
     rows = active ? villageRows(active) : [];
@@ -92,12 +80,13 @@ const Planner = (() => {
       }
     }
   }
+  // Stored villages hold their exports packed. Older ones still hold the whole list.
   const readAll = () =>
     new Promise((resolve, reject) => {
       const req = db.transaction("villages").objectStore("villages").getAll();
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
-    });
+    }).then((all) => all.map((v) => ({ ...v, exports: H.unpack(v.exports) })));
   async function load() {
     if (!db)
       db = await new Promise((resolve, reject) => {
@@ -131,6 +120,7 @@ const Planner = (() => {
       next.started = M.checkStarted(next.started).filter((s) => s.start >= next.exports[0].timestamp);
       next.journey = J.record(next.exports, next.plan, catalog, next.journey).journey;
     }
+    const exports = H.pack(next.exports);
     await new Promise((ok, fail) => {
       const tx = db.transaction("villages", "readwrite"),
         store = tx.objectStore("villages"),
@@ -141,7 +131,7 @@ const Planner = (() => {
           return;
         }
         if (remove) store.delete(next.tag);
-        else store.put({ ...next, version: crypto.randomUUID() });
+        else store.put({ ...next, exports, version: crypto.randomUUID() });
       };
       tx.oncomplete = ok;
       tx.onabort = () =>
@@ -154,9 +144,8 @@ const Planner = (() => {
   // finishes sped up by boosts.
   function finishHints(village) {
     const raw = village.exports[0], stamp = raw.timestamp, seated = villageRows({ ...village, started: [] });
-    const ready = M.cooldowns(raw.boosts, stamp).find(([key]) => key === "clocktower_cooldown")?.[1] || 0;
     const timers = [false, true].flatMap(base => B.schedule(seated.filter(r => r.builder === base), [], base, stamp,
-      { boosts: village.boosts, stamp, towerReady: ready }).timers);
+      { boosts: village.boosts, stamp, towerReady: F.towerReady(raw) }).timers);
     const lane = r => +r.worker?.match(/^Builder (\d+)$/)?.[1] || undefined;
     return [
       ...timers.map(r => ({ id: r.id, builder: r.builder, target: r.level + 1, end: r.end, lane: lane(r) })),
@@ -183,8 +172,8 @@ const Planner = (() => {
   }
   const finishedToast = c => `${c.name} finished: ${fmt(c.done)} upgrade${c.done === 1 ? "" : "s"} in ${dayCount(c.start, c.end)}`;
   async function ingest(input) {
-    const backup = input?.format === "clashref-1";
-    const snapshots = backup ? input.exports : [input];
+    const backup = ["clashref-1", "clashref-2"].includes(input?.format);
+    const snapshots = backup ? H.unpack(input.exports) : [input];
     if (!Array.isArray(snapshots) || !snapshots.length) throw Error("Empty backup.");
     snapshots.forEach(M.check);
     const key = snapshots[0].tag;
@@ -204,9 +193,7 @@ const Planner = (() => {
     };
     let hints = [];
     if (prior && next.exports[0].timestamp > prior.exports[0].timestamp) {
-      const before = villageRows(prior);
-      next.seats = M.carrySeats([false, true].flatMap((base) =>
-        [...B.seats(before.filter((r) => r.builder === base), base)]), M.inventory(next.exports[0], catalog));
+      next.seats = F.carry(villageRows(prior), next.exports[0], catalog);
       hints = finishHints(prior);
     }
     next.journey = J.record(next.exports, next.plan, catalog, next.journey, hints).journey;
@@ -413,13 +400,7 @@ const Planner = (() => {
   }
   function price(u, category, goldPass = goldPassAt()) {
     if (!u) return null;
-    const d = discountsFor(category, goldPass),
-      amounts = [u.cost].flat(),
-      resources = [u.resource].flat();
-    const parts = amounts.map((n, i) => [resources[i], Math.round(n * d.cost)]).filter(([, n]) => n > 0);
-    const costs =
-      u.payment === "any" && parts.length ? [[parts.map((p) => p[0]).join(" or "), parts[0][1]]] : parts;
-    const seconds = Number.isFinite(u.seconds) ? Math.round(u.seconds * d.time) : null;
+    const { costs, seconds } = F.price(u, discountsFor(category, goldPass));
     const time = seconds === null ? "Time unknown" : seconds ? fmtDuration(seconds) : "Instant";
     const pass = GOLD_PASS_EXCLUDED.includes(category) ? 0 : goldPass;
     return { costs, seconds, pass, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time,
@@ -440,8 +421,7 @@ const Planner = (() => {
     const day = railWeekday.format(time * 1000);
     return time - Date.now() / 1000 < 6 * 86400 ? `${day} ${railTime.format(time * 1000)}` : `${day}, ${shortDate(time)}`;
   };
-  // The first planned upgrade on the same builder, Laboratory or Pet House.
-  const nextJob = (r) => overviewBoard.lanes.find(l => l.name === r.worker)?.jobs.find(j => !j.live);
+  const nextJob = (r) => F.following(overviewBoard, r);
   // One builder: the upgrade it is on, the one planned after it, and when it is free.
   function jobCard(r) {
     const { now } = overviewBoard, start = r.startedAt || current().timestamp;
@@ -512,17 +492,10 @@ const Planner = (() => {
     return `Next up &nbsp; <b>${esc(next.name)}</b> <strong data-end="${next.end}"></strong>`;
   }
   const emptyPlan = () => '<div class="vp-empty">No upgrades queued.<a href="#/village/upgrades">Choose an upgrade →</a></div>';
-  const towerReady = () => M.cooldowns(current().boosts, current().timestamp)
-    .find(([key]) => key === "clocktower_cooldown")?.[1] || 0;
-  function forecast(list, upcoming, now = Math.floor(Date.now() / 1000)) {
-    return B.schedule(list, upcoming, builder, now, {
-      boosts: active.boosts, stamp: current().timestamp, towerReady: towerReady(),
-      purchases: newCopies(list),
-      needs: g => M.needs(catalog, g),
-      hallNeeds: hall => M.hallNeeds(rows, catalog, builder, hall, current()),
-      costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, goldPassAt(start)),
-    });
-  }
+  const forecast = (list, upcoming, now = Math.floor(Date.now() / 1000)) => F.schedule({
+    raw: current(), rows, plan: active.plan, boosts: active.boosts, builder, catalog,
+    costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, goldPassAt(start)),
+  }, list, upcoming, now);
   function overview() {
     const list = visible(),
       hall = list.find((r) => r.id === (builder ? 1000034 : 1000001));
@@ -609,21 +582,7 @@ const Planner = (() => {
       note(hidden ? "Everything here is at cap." : "No matching upgrades.")) + toggle;
     applyColumns($("#vp-items"), "upgrade");
   }
-  function goals(plan = active.plan) {
-    const hall = rows.find(r => r.id === (builder ? 1000034 : 1000001))?.level || 0;
-    return plan
-      .map((g, i) => ({ ...g, i }))
-      .filter(g => g.builder === builder)
-      .map(g => {
-        const r = rows.find(x => x.id === g.id && x.builder === builder) || M.item(catalog, g.id, builder, 0, hall);
-        return {
-          ...g,
-          r,
-          ...M.progress(rows, g),
-          cost: price(catalog[g.id]?.levels[g.target], r.category, 0),
-        };
-      });
-  }
+  const goals = (plan = active.plan) => F.goals(rows, plan, builder, catalog, (level, category) => price(level, category, 0));
   const shortDate = (time) => finishDate.format(time * 1000);
   const railDate = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"});
   const railWeekday = new Intl.DateTimeFormat(undefined, {weekday: "short"});
@@ -886,7 +845,7 @@ const Planner = (() => {
   }
   function editBoost(i) {
     const boosts = [...(active.boosts || [])], entry = boosts[i];
-    const now = Math.floor(Date.now() / 1000), ready = towerReady();
+    const now = Math.floor(Date.now() / 1000), ready = F.towerReady(current());
     const zone = entry?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const tower = visible().find(r => r.id === 1000039)?.level;
     const types = Object.entries(M.boostTypes).filter(([key, type]) =>
@@ -1824,7 +1783,7 @@ const Planner = (() => {
       const { exports, plan, events = [], boosts = [], goldPass = [], started = [], journey } = active;
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-1", exports, plan, events, boosts, goldPass, started, journey })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-2", exports: H.pack(exports), plan, events, boosts, goldPass, started, journey })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -1843,7 +1802,7 @@ const Planner = (() => {
       filter = "all";
       return;
     }
-    if (act.startsWith("cloud-")) return VillageCloud.action(act, { active, villages, save, toast });
+    if (act.startsWith("cloud-")) return VillageCloud.action(act, { active, villages, save, toast, i });
     if (act === "undo-start") {
       const started = (active.started || []).slice(), [entry] = started.splice(i, 1);
       if (!entry) return;
@@ -1927,7 +1886,7 @@ const Planner = (() => {
     if (writing) return;
     writing = true;
     // Keep controls visibly unavailable until the account refresh completes.
-    const controls = document.querySelectorAll(".vp button[data-v]:enabled, .vp select:enabled, #vp-hook:enabled");
+    const controls = document.querySelectorAll(".vp button[data-v]:enabled, .vp select:enabled");
     const left = $(".vp-scroll")?.scrollLeft;
     const expanded = $(".vp-all")?.open;
     for (const control of controls) control.disabled = true;
@@ -2244,6 +2203,7 @@ const Planner = (() => {
     const b = e.target.closest("button[data-v]");
     if (!b) return;
     if (b.dataset.v === "file") return $("#vp-file").click();
+    if (b.dataset.v === "cloud-hook-edit") return VillageCloud.editHook(+b.dataset.i, { dialog, toast });
     run(() => handle(b.dataset.v, +b.dataset.i));
   });
   document.addEventListener("change", (e) => {
