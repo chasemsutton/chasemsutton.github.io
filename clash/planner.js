@@ -1994,7 +1994,7 @@ const Planner = (() => {
       else delete plan[i].lane;
     } else if (act === "remove") {
       const list = goals();
-      B.project([...visible(), ...newCopies()], list);
+      forecast(visible(), list); // Which level follows which, as the timeline shows it.
       const removed = [i];
       let next = list.find((g) => g.after?.i === i);
       while (next) {

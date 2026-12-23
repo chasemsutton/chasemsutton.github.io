@@ -380,6 +380,24 @@ test("starting the next upgrade frees the finished one, holds its builder and ca
   assert.throws(() => M.checkStarted([{ ...started[0], lane: 7 }]));
 });
 
+test("identical copies go to whichever upgrade can use them soonest", () => {
+  const now = 1760000000, hour = 3600, id = 1000008;
+  const rows = inventory({ tag: "#TEST123", timestamp: now, buildings: [{ data: 1000001, lvl: 17 },
+    { data: 1000015, lvl: 1, cnt: 5 }, { data: id, lvl: 21 }, { data: id, lvl: 19, timer: 6 * hour }, { data: id, lvl: 19 }] }, false);
+  const goal = (target, quantity, lane, source) => ({ id, builder: false, target, quantity, lane, ...(source && { source }) });
+  // Builder 1 finishes a level 20 soon. Builder 2 makes another, then upgrades that one itself.
+  const own = goal(20, 3, 2);
+  for (const plan of [[own, goal(21, 2, 1, 3), goal(21, 3, 2)], [own, goal(21, 2, 2), goal(21, 3, 1, 3)], [own, goal(21, 2, 2), goal(21, 3, 1)]]) {
+    const goals = jobs(rows, plan);
+    B.schedule(rows, goals, false, now);
+    const [first, second] = [1, 2].map(lane => goals.find(g => g.target === 21 && g.lane === lane));
+    assert.equal(first.start, now + 6 * hour);
+    assert.equal(first.after, undefined);
+    assert.equal(second.start, goals[0].end);
+    assert.equal(second.after, goals[0]);
+  }
+});
+
 test("running upgrades keep their builder number across imports", () => {
   const stamp = 1760000000, hour = 3600;
   const raw = (timestamp, buildings) => inventory({ tag: "#TEST123", timestamp,

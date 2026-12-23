@@ -369,29 +369,17 @@ globalThis.BuilderSchedule = (() => {
       // An export without the building says nothing about its level.
       return goal?.end ?? (own.length || goal ? null : 0);
     }
-    // Reserve priority jobs first. Shorter work may still fit before a
-    // reserved job waiting for its prerequisite on another builder.
-    function place(g) {
-      if (g.status !== "Planned" || g.blocked || g.end) return;
-      if (g.after) place(g.after);
-      let ready = Math.max(now, g.ready, g.after?.end || 0);
-      const hall = M.hallId(builder);
-      for (const need of [...(g.hall ? [{ id: hall, level: g.hall }] : []), ...needs(g)]) {
-        const at = arrival(need);
-        if (at === null && need.id === hall || g.after?.blocked) {
-          g.blocked = g.after?.blocked ? "Previous level missing" : "Needs a higher hall in the plan first";
-          return;
-        }
-        if (at === null) (g.missing ||= []).push(need);
-        else ready = Math.max(ready, at);
-      }
+    // Copies of the same item at the same level are interchangeable. Upgrades that could
+    // swap the copy they use are listed together.
+    const kind = g => [g.id, g.target, !!g.geared, g.hall || 0].join();
+    const twins = new Map();
+    for (const g of goals) if (g.status === "Planned" && !g.blocked)
+      (twins.get(kind(g)) || twins.set(kind(g), []).get(kind(g))).push(g);
+    const copyReady = g => Math.max(g.ready || 0, g.after?.end || 0);
+    // The earliest place for an upgrade whose copy comes from `after`.
+    function fit(g, ready, after) {
       const length = g.cost.seconds;
-      if (!length) {
-        g.start = g.end = ready;
-        g.cost = costAt(g, ready);
-        g.worker = "Instant";
-        return;
-      }
+      if (!length) return { start: ready, end: ready, cost: costAt(g, ready), lane: { name: "Instant" } };
       const choices = track(g.r) === "Builder" && workers[g.lane - 1] ? [workers[g.lane - 1]] : slots(g.r);
       const windows = spans(g.r);
       const quote = start => {
@@ -400,7 +388,7 @@ globalThis.BuilderSchedule = (() => {
       };
       // The next level of an upgrade stays with the builder doing the previous one
       // when that builder can start it just as early.
-      const home = choices.find((l) => (l.last?.id === g.id && l.last.level + 2 === g.target) || l.jobs.some((j) => j === g.after ||
+      const home = choices.find((l) => (l.last?.id === g.id && l.last.level + 2 === g.target) || l.jobs.some((j) => j === after ||
         (j.live && j.r.id === g.id && j.target === g.target - 1)));
       let best;
       for (const lane of choices) {
@@ -414,14 +402,44 @@ globalThis.BuilderSchedule = (() => {
         }
         if (!best || start < best.start || (start === best.start && lane === home)) best = { lane, start, ...estimate };
       }
+      return best;
+    }
+    // Reserve priority jobs first. Shorter work may still fit before a
+    // reserved job waiting for its prerequisite on another builder.
+    function place(g) {
+      if (g.status !== "Planned" || g.blocked || g.end) return;
+      if (g.after) place(g.after);
+      let ready = now;
+      const hall = M.hallId(builder);
+      for (const need of [...(g.hall ? [{ id: hall, level: g.hall }] : []), ...needs(g)]) {
+        const at = arrival(need);
+        if (at === null && need.id === hall || g.after?.blocked) {
+          g.blocked = g.after?.blocked ? "Previous level missing" : "Needs a higher hall in the plan first";
+          return;
+        }
+        if (at === null) (g.missing ||= []).push(need);
+        else ready = Math.max(ready, at);
+      }
+      let best = fit(g, Math.max(ready, copyReady(g)), g.after), from = g;
       if (!best) {
         g.blocked = "No builder available";
         return;
       }
+      // Use the copy that lets this start soonest. When several do, take the one ready
+      // last and leave the others for upgrades that could use them earlier.
+      for (const x of twins.get(kind(g))) {
+        if (x === g || x.end || x.blocked || (x.after && !x.after.end)) continue;
+        const at = copyReady(x);
+        if (at === copyReady(from)) continue;
+        const spot = fit(g, Math.max(ready, at), x.after);
+        if (spot.start < best.start || (spot.start === best.start && at > copyReady(from))) [best, from] = [spot, x];
+      }
+      if (from !== g) [g.after, g.ready, from.after, from.ready] = [from.after, from.ready, g.after, g.ready];
       g.start = best.start;
       g.end = best.end;
       g.cost = best.cost;
       g.worker = best.lane.name;
+      if (!best.lane.jobs) return;
       best.lane.jobs.push(g);
       best.lane.jobs.sort((a,b) => a.start - b.start);
     }
