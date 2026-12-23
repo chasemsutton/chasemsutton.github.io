@@ -93,3 +93,26 @@ test("loading a shorter cloud history keeps older local entries, and bad data is
   assert.throws(() => J.check({ log: [{ ...e(10), after: 20 }] }));
   assert.throws(() => J.check({ chapters: [{ builder: false, name: " ", hall: 1, start: 1, end: 2, done: 1, planned: 1 }] }));
 });
+
+test("finishing an upgrade never lowers the share of a hall's levels", () => {
+  const RICOCHET = 1000085, FIRESPITTER = Number(Object.keys(catalog).find(id => catalog[id].name === "Firespitter"));
+  const rows = [{ id: 1000001, level: 17, count: 1 }, { id: CANNON, level: 21, count: 2 }, { id: CANNON, level: 15, count: 1 },
+    { id: FIRESPITTER, level: 0, count: 1 }, { id: KING, level: 60, count: 1 }];
+  const pending = [[FIRESPITTER, 1], [FIRESPITTER, 1], [RICOCHET, 1], [CANNON, 16], [KING, 61], [RICOCHET, 2], [1000001, 18]]
+    .map(([id, target], i) => ({ id, target, end: i + 1 }));
+  const share = at => {
+    const state = J.levelsAt(rows, [], pending, at, catalog);
+    return J.share(state, J.allowed([...state.get(1000001)].findLast(([, n]) => n)[0], false, catalog));
+  };
+  for (let at = 1; at <= 6; at++) assert.ok(share(at) > share(at - 1) || pending[at - 1].id === RICOCHET && share(at) === share(at - 1) , `step ${at}`);
+  assert.ok(share(7) < share(6));
+  // A copy under construction becomes the finished one instead of an extra.
+  assert.deepEqual([...J.levelsAt(rows, [], pending, 2, catalog).get(FIRESPITTER)], [[0, 0], [1, 2]]);
+  assert.equal(J.share(new Map([[CANNON, new Map([[21, 7]])]]), [{ id: CANNON, cap: 21, copies: 7, merge: [] }]), 1);
+});
+
+test("a unit that arrives with a new hall can be upgraded after it", () => {
+  const pending = [{ id: KING, target: 1, end: 5, unlock: true }, { id: KING, target: 2, end: 9 }];
+  assert.equal(J.levelsAt([], [], pending, 4, catalog).get(KING), undefined);
+  assert.equal(J.levelsAt([], [], pending, 9, catalog).get(KING).get(2), 1);
+});

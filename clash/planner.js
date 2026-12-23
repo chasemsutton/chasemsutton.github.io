@@ -1449,12 +1449,15 @@ const Planner = (() => {
       ...planned.map(g => ({ id: g.id, target: g.target, n: 1, state: "plan", planned: true, loot: paced.has(g), blocked: g.blocked,
         end: g.blocked ? Infinity : paced.get(g) ?? Math.max(now + 1, g.end) })),
     ];
+    // Troops, pets and heroes a planned hall opens up arrive at their first level with it.
+    const arrivals = newCopies(visible()).filter(r => r.unlock).map(r => ({ id: r.id, target: r.level, unlock: true,
+      end: r.hall ? units.find(u => u.id === M.hallId(builder) && u.target === r.hall)?.end ?? Infinity : 0 }));
     const step = end - Math.min(start, now) > 60 * 86400 ? 86400 : 21600;
     road = { now, start, end, units, step, schedule, goalCount: list.length,
       from: now - Math.ceil(Math.max(now - start, step) / step) * step,
       to: now + Math.ceil(Math.max(end - now, step) / step) * step,
       total: units.reduce((n, u) => n + u.n, 0), applied: finished.applied,
-      pending: units.filter(u => u.state !== "done").concat(finished.ready.map(e => ({ id: e.id, target: e.target, end: e.end }))) };
+      pending: units.filter(u => u.state !== "done").concat(finished.ready.map(e => ({ id: e.id, target: e.target, end: e.end })), arrivals.filter(e => e.end < Infinity)) };
     const past = laneHistory(done, schedule);
     const names = [...new Set([...schedule.lanes.map(l => l.name), ...[...past].filter(([, jobs]) => jobs.length).map(([name]) => name)])];
     road.lanes = names.map(name => ({ name, jobs: [
@@ -1508,7 +1511,7 @@ const Planner = (() => {
       <div class="vp-road-slider"><input type="range" id="vp-date" aria-label="Date to view" min="${road.from}" max="${road.to}" step="${road.step}" value="${road.now}"></div>
       <div class="vp-road-key"><span class="vp-key vp-key-done">Done</span><span class="vp-key vp-key-live">Upgrading</span><span class="vp-key">Planned</span><small>Drag the slider to see any day. Tap a bar for details.</small></div>
       <div id="vp-road-info" aria-live="polite" hidden></div>
-      <div id="vp-day"></div></section>`;
+      <div id="vp-day">${dayPanel()}</div></section>`;
   }
   function showRoadBar(el) {
     const g = road.bars[+el.dataset.road], info = $("#vp-road-info");
@@ -1550,33 +1553,70 @@ const Planner = (() => {
       if (g.total > 40) pips[0].style.setProperty("--fill", n / g.total * 100 + "%");
       else pips.forEach((pip, i) => pip.className = i < n ? "vp-on" : today && i < n + g.live ? "vp-mid" : "");
     }
-    $("#vp-day").innerHTML = villageOn(at, today);
+    showDay(at, today);
   }
-  function villageOn(at, today) {
-    const hallId = builder ? 1000034 : 1000001, own = visible();
-    const levels = t => J.levelsAt(own, road.applied, road.pending, t, catalog);
-    const top = l => Math.max(0, ...[...(l || [])].filter(([, n]) => n > 0).map(([level]) => level));
-    const state = levels(at), present = today ? state : levels(road.now), hall = top(state.get(hallId));
-    let have = 0, cap = 0;
-    for (const [id, counts] of state) {
-      const max = ["walls", "bbwalls"].includes(categoryId(id)) ? 0 : M.item(catalog, id, builder, 1, hall).cap;
-      for (const [level, n] of counts) { have += Math.min(level, max) * n; cap += max * n; }
+  // The village at one moment. The slider changes it many times a second, so its parts stay
+  // in place and only their contents change. Rebuilding them makes every picture flash.
+  function dayPanel() {
+    const own = visible(), heroes = own.filter((r, i) => ["heroes", "bbheroes"].includes(r.category) && own.findIndex(x => x.id === r.id) === i);
+    const levels = at => J.levelsAt(own, road.applied, road.pending, at, catalog), allowed = new Map();
+    const lanes = road.lanes.filter(l => l.jobs.length), columns = heroes.length > 3 ? Math.ceil(heroes.length / 2) : heroes.length;
+    road.day = { heroes, levels, lanes, present: levels(road.now), chips: new Map(),
+      allowed: hall => allowed.get(hall) || allowed.set(hall, J.allowed(hall, builder, catalog)).get(hall) };
+    return `<div class="vp-day-head"><div><h3></h3><small></small></div><button type="button" data-today aria-label="Back to today">Today</button></div>
+      <div class="vp-day-stats">${"<div><b></b><small></small></div>".repeat(3)}</div>
+      ${heroes.length ? `<div class="vp-day-heroes" style="--all:${heroes.length};--half:${columns}">${heroes.map(r =>
+        `<span title="${esc(r.name)}">${icon(r)}<b></b><em></em></span>`).join("")}</div>` : ""}
+      ${lanes.length ? `<div class="vp-day-busy">${lanes.map(l => `<div title="${esc(l.name)}"></div>`).join("")}</div>` : ""}`;
+  }
+  // One element per upgrade, kept while the page is open so its picture loads once.
+  function dayChip(j) {
+    const { chips } = road.day;
+    if (!chips.has(j)) {
+      const el = document.createElement("span");
+      el.innerHTML = `${icon(j.r)}<span>${esc(j.r.name)} →&nbsp;${j.target}</span>`;
+      for (const image of el.querySelectorAll("img")) {
+        image.onerror = () => image.remove();
+        image.decoding = "sync";
+        image.loading = "eager";
+      }
+      chips.set(j, el);
     }
-    const heroes = own.filter((r, i) => ["heroes", "bbheroes"].includes(r.category) && own.findIndex(x => x.id === r.id) === i);
-    const change = (a, b) => a === b ? "" : `<em>${a > b ? "+" : "−"}${Math.abs(a - b)}</em>`;
-    const busy = road.lanes.flatMap(l => l.jobs.filter(j => j.start < at && j.end > at).map(j => ({ ...j, lane: l.name })));
-    const days = Math.round(Math.abs(at - road.now) / 86400);
-    return `<div class="vp-day-head"><div><h3>${today ? "Your village today" : "Your village on " + new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</h3>
-        <small>${today ? "Drag the slider to look back or ahead" : at > road.now ? days ? `In ${dayCount(0, days * 86400)}` : "Later today" : days ? `${dayCount(0, days * 86400)} ago` : "Earlier today"}</small></div>
-        ${today ? "" : '<button type="button" data-today>Back to today</button>'}</div>
-      <div class="vp-day-stats"><div><b>${hall}</b><small>${builder ? "Builder Hall" : "Town Hall"}</small></div>
-        <div><b>${cap ? Math.floor(have / cap * 100) : 0}%</b><small>of ${builder ? "BH" : "TH"}${hall} max levels</small></div>
-        <div><b>${busy.length}</b><small>upgrading</small></div></div>
-      ${heroes.length ? `<div class="vp-day-heroes">${heroes.map(r => {
-        const level = top(state.get(r.id));
-        return `<span title="${esc(r.name)}">${icon(r)}<b>${level || "–"}</b>${change(level, top(present.get(r.id)))}</span>`;
-      }).join("")}</div>` : ""}
-      ${busy.length ? `<div class="vp-day-busy">${busy.map(j => `<span title="${esc(j.lane)}">${icon(j.r)}${esc(j.r.name)} → ${j.target}</span>`).join("")}</div>` : ""}`;
+    return chips.get(j);
+  }
+  function showDay(at, today) {
+    const { heroes, levels, lanes, present, allowed } = road.day, box = $("#vp-day");
+    const top = l => Math.max(0, ...[...(l || [])].filter(([, n]) => n > 0).map(([level]) => level));
+    const state = levels(at), hall = top(state.get(M.hallId(builder))), days = Math.round(Math.abs(at - road.now) / 86400);
+    // Get the other pictures ready on the first move, before the slider reaches them.
+    if (!today && !road.day.warm) {
+      road.day.warm = true;
+      for (const l of lanes) l.jobs.forEach(dayChip);
+    }
+    const write = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+    write(box.querySelector("h3"), today ? "Your village today" : "Your village on " + new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }));
+    write(box.querySelector(".vp-day-head small"), today ? "Drag the slider to look back or ahead"
+      : at > road.now ? days ? `In ${dayCount(0, days * 86400)}` : "Later today" : days ? `${dayCount(0, days * 86400)} ago` : "Earlier today");
+    box.querySelector("[data-today]").hidden = today;
+    let busy = 0;
+    box.querySelectorAll(".vp-day-busy>div").forEach((slot, i) => {
+      const job = lanes[i].jobs.find(j => (j.start < at || !today && j.start === at) && j.end > at), chip = job && dayChip(job);
+      busy += Number(!!job);
+      if (chip) { if (slot.firstChild !== chip) slot.replaceChildren(chip); }
+      // Exports don't show who was free in the past.
+      else write(slot, at < road.now ? "" : lanes[i].name + " free");
+    });
+    const share = Math.floor(J.share(state, allowed(hall)) * 100 + 1e-9);
+    [[hall, builder ? "Builder Hall" : "Town Hall"], [share + "%", `of ${hallTag(hall)} max levels`], [busy, "upgrading"]].forEach(([value, label], i) => {
+      const el = box.querySelectorAll(".vp-day-stats>div")[i];
+      write(el.firstChild, String(value));
+      write(el.lastChild, label);
+    });
+    box.querySelectorAll(".vp-day-heroes>span").forEach((el, i) => {
+      const level = top(state.get(heroes[i].id)), change = level - top(present.get(heroes[i].id));
+      write(el.querySelector(":scope>b"), String(level || "–"));
+      write(el.querySelector("em"), change ? (change > 0 ? "+" : "−") + Math.abs(change) : "");
+    });
   }
   function roadGoals() {
     const groups = new Map(), final = J.levelsAt(visible(), road.applied, road.pending.filter(u => !u.blocked), Infinity, catalog);

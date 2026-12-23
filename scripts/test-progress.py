@@ -79,6 +79,17 @@ try:
         expect(page.locator(".vp-day-heroes")).to_contain_text("91+1")
         page.evaluate("document.querySelector('#vp-date').value=document.querySelector('#vp-date').max;document.querySelector('#vp-date').dispatchEvent(new Event('input',{bubbles:true}))")
         expect(page.locator("#vp-pct")).to_have_text("100%")
+        # The village summary keeps its pictures and its size at every date, and never loses progress.
+        moves = page.evaluate("""async()=>{const el=document.querySelector('#vp-date'),day=document.querySelector('#vp-day'),
+            kept=[...day.querySelectorAll('.vp-day-heroes img,.vp-day-heroes .vp-icon')],heights=new Set(),shares=[];
+            for(let v=+el.min;v<=+el.max;v+=+el.step){el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));
+              await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+              heights.add(Math.round(day.getBoundingClientRect().height));shares.push(parseInt(day.querySelectorAll('.vp-day-stats b')[1].textContent))}
+            return {kept:kept.length>0&&kept.every(x=>x.isConnected),heights:[...heights],shares}}""")
+        assert moves["kept"] and len(moves["heights"]) == 1 and moves["shares"] == sorted(moves["shares"]), moves
+        slide(4)
+        expect(page.locator(".vp-day-busy")).to_contain_text("Barbarian King → 92")
+        expect(page.locator(".vp-day-busy")).to_contain_text("free")
         slide(-8)
         expect(page.locator("#vp-pct")).to_have_text("0%")
         expect(page.locator(".vp-day-stats")).to_contain_text("1upgrading")

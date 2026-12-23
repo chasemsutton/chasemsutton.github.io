@@ -239,13 +239,39 @@ globalThis.VillageJourney = (() => {
       else ingredients(e.id, n);
     }
     for (const e of pending.filter(e => e.end <= at).sort((a, b) => a.end - b.end || a.target - b.target)) {
-      if (e.target > 1 && !levels(e.id).get(e.target - 1)) continue;
-      if (e.target > 1) add(e.id, e.target - 1, -1);
+      const ready = levels(e.id).get(e.target - 1);
+      if (e.target > 1 && !ready && !e.unlock) continue;
+      // A new building under construction is listed at level 0, its ingredients already used.
+      if (ready) add(e.id, e.target - 1, -1);
       else ingredients(e.id, -1);
       add(e.id, e.target, 1);
     }
     return state;
   }
 
-  return { check, empty, record, replay, join, forSync, weight, tracks, levelsAt, chapterLimit };
+  // What a hall allows: each item's highest level, and its copies where the game limits them.
+  const allowed = (hall, builder, catalog) => Object.entries(catalog).flatMap(([key, unit]) => {
+    const id = +key, cap = M.item(catalog, id, builder, 0, hall).cap;
+    if (!cap || id === M.hallId(builder) || ["walls", "bbwalls"].includes(unit.category)) return [];
+    const copies = unit.limits && (Object.entries(unit.limits).findLast(([level]) => +level <= hall)?.[1] || 0);
+    return copies === 0 ? [] : [{ id, cap, copies, merge: unit.merge || [] }];
+  });
+  // The part of those levels a village has, from 0 to 1. Copies not placed yet count as
+  // level 0 and merged ones keep the levels that went into them, so finishing an upgrade
+  // never lowers it. Only a new hall does, by allowing more.
+  function share(state, allowed) {
+    const total = id => [...(state.get(id) || [])].reduce((n, [, count]) => n + count, 0), merged = new Map();
+    for (const { id, merge } of allowed)
+      for (const input of merge) merged.set(input.id, (merged.get(input.id) || 0) + total(id) * input.count);
+    let have = 0, most = 0;
+    for (const { id, cap, copies } of allowed) {
+      const used = merged.get(id) || 0;
+      for (const [level, n] of state.get(id) || []) have += Math.min(level, cap) * n;
+      have += used * cap;
+      most += Math.max(copies || 0, total(id) + used) * cap;
+    }
+    return most ? have / most : 0;
+  }
+
+  return { check, empty, record, replay, join, forSync, weight, tracks, levelsAt, allowed, share, chapterLimit };
 })();

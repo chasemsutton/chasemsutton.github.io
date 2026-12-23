@@ -663,14 +663,23 @@ body:has(.vp-dialog[open]){overflow:hidden}
 #vp-road-info>div{display:flex;gap:12px;padding-top:5px}
 #vp-road-info>div>b{flex:none}
 #vp-road-info span{color:var(--quiet)}
-#vp-day{padding:16px var(--space) 18px;border-top:1px solid var(--line);background:#1c1f25}
+#vp-day{container-type:inline-size;padding:16px var(--space) 18px;border-top:1px solid var(--line);background:#1c1f25}
 .vp-day-head{display:flex;justify-content:space-between;align-items:start;gap:12px;min-height:42px}
 .vp-day-head h3{margin:0;font-size:17px}
 .vp-day-head button{padding:6px 11px;font-size:13px;flex:none}
 .vp-day-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
 .vp-day-stats b{font-size:24px;line-height:1.1;font-variant-numeric:tabular-nums}
-.vp-day-heroes,.vp-day-busy{display:flex;flex-wrap:wrap;gap:8px 14px}
-.vp-day-heroes span,.vp-day-busy span{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.vp-day-heroes,.vp-day-busy{display:grid;gap:8px 10px}
+/* One row where every hero fits, otherwise two even ones. */
+.vp-day-heroes{grid-template-columns:repeat(var(--half),minmax(0,1fr))}
+.vp-day-busy{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vp-day-heroes>span,.vp-day-busy>div,.vp-day-busy>div>span{display:flex;align-items:center;gap:6px;min-width:0;font-variant-numeric:tabular-nums}
+.vp-day-busy>div{height:32px;line-height:16px;color:#7d818c}
+.vp-day-busy>div>span{color:var(--quiet)}
+@container (width >= 620px){
+  .vp-day-heroes{grid-template-columns:repeat(var(--all),minmax(0,110px))}
+  .vp-day-busy{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 .vp-day-heroes em{font-style:normal;font-size:12px;font-weight:700;color:#7fdcc9}
 .vp-day-busy{margin-top:12px;font-size:13px;color:var(--quiet)}
 #vp-day .vp-icon{width:30px;height:30px;flex:none}
