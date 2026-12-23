@@ -11,7 +11,7 @@
 <title>Clash Reference</title>
 <link rel="stylesheet" href="style.css?v=planner1">
 <link rel="icon" href="crest.svg">
-<link rel="stylesheet" href="planner.css?v=31">
+<link rel="stylesheet" href="planner.css?v=32">
 </head>
 <body>
 <div class="top">
@@ -47,6 +47,10 @@
     <select id="gpSel"><option value="0">None</option><option value="10">10%</option><option value="15">15%</option><option value="20">20%</option></select>
   </label>
   <p class="settings-hint">Lowers upgrade costs and times everywhere except equipment. Resets each month with the pass.</p>
+  <div id="startSetting"><label>When I tap Start
+    <select id="startSel"><option value="now">Started just now</option><option value="planned">Started at the planned time</option></select>
+  </label>
+  <p class="settings-hint">The planned time is when the builder was free and everything the upgrade needed was ready. Your next import sets the real finish time either way.</p></div>
   <div id="eventToggles" class="event-toggles"></div>
   <label class="chk"><input type="checkbox" id="onlyTH"> Limit “To max” totals to my hall</label>
   <label>Usage analytics <select id="analyticsChoice"><option value="" disabled>Not chosen</option><option value="allow">Allow</option><option value="deny">No thanks</option></select></label>
@@ -82,7 +86,7 @@
 <script src="journey.js?v=2"></script>
 <script src="sync.js?v=2"></script>
 <script src="cloud.js?v=14"></script>
-<script src="planner.js?v=37"></script>
+<script src="planner.js?v=38"></script>
 <script src="app.js?v=planner6"></script>
 </body>
 </html>

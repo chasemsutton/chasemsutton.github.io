@@ -466,11 +466,25 @@ const Planner = (() => {
     return time - Date.now() / 1000 < 6 * 86400 ? `${day} ${railTime.format(time * 1000)}` : `${day}, ${shortDate(time)}`;
   };
   const nextJob = (r) => F.following(overviewBoard, r);
+  // Today needs only the time.
+  const clockDate = (time) => new Date(time * 1000).toDateString() === new Date(Date.now()).toDateString() ? railTime.format(time * 1000) : cardDate(time);
+  // Start counts from the tap, or from when the upgrade could first have begun: its builder
+  // was free and the level and buildings it needs were done.
+  const startPlanned = () => localStorage.getItem("cr.startAt") === "planned";
+  function startTime(r, next, lane) {
+    const stamp = current().timestamp, now = Math.max(Math.floor(Date.now() / 1000), stamp);
+    const tapped = { start: now, seconds: next.cost.seconds };
+    if (!startPlanned()) return tapped;
+    const only = goals().filter(g => g.i === next.i).map(g => ({ ...g, lane }));
+    forecast(visible(), only, Math.min(now, Math.max(r.end, stamp)));
+    const [g] = only;
+    return g?.start < now ? { start: g.start, seconds: g.cost.seconds, early: true } : tapped;
+  }
   // A free builder's next upgrade can still wait for its previous level or a building it needs.
   function waitFoot(next) {
     const needs = [{ id: next.id, level: next.target - 1 }, ...M.needs(catalog, next)];
     const on = overviewBoard.lanes.flatMap(l => l.jobs).find(j => j.end === next.start && needs.some(n => n.id === j.r.id && n.level && j.target >= n.level));
-    const time = new Date(next.start * 1000).toDateString() === new Date(Date.now()).toDateString() ? railTime.format(next.start * 1000) : cardDate(next.start);
+    const time = clockDate(next.start);
     return on ? `<div class="vp-job-foot" title="${esc(`${next.r.name} ${next.target} needs ${on.r.name} level ${on.target}`)}"><span>${esc(on.r.name)}</span><span>&nbsp;${on.target} at ${esc(time)}</span></div>`
       : `<div class="vp-job-foot">Can start ${esc(time)}</div>`;
   }
@@ -1836,6 +1850,8 @@ const Planner = (() => {
       </div>
     </div>`);
     $("#vp-settings").onclick = () => showSettings($("#settings").hidden);
+    $("#startSel").value = startPlanned() ? "planned" : "now";
+    $("#startSel").onchange = (e) => localStorage.setItem("cr.startAt", e.target.value);
   }
   function toolbar(tab) {
     if (!active) return "";
@@ -1950,12 +1966,13 @@ const Planner = (() => {
       const r = overviewBoard.cards[i], next = r && nextJob(r);
       if (!next || r.end > overviewBoard.now || next.start > overviewBoard.now) return;
       const lane = +r.worker.match(/^Builder (\d+)$/)?.[1] || undefined;
+      const { start, seconds, early } = startTime(r, next, lane);
       const started = [...(active.started || []), { id: next.id, builder, target: next.target,
-        start: Math.max(Math.floor(Date.now() / 1000), current().timestamp), seconds: next.cost.seconds, lane, geared: !!next.geared,
+        start, seconds, lane, geared: !!next.geared,
         ...(!r.idle && { done: { id: r.id, end: r.workEnd } }) }];
       B.claim(plan, next.i, rows);
       await save({ ...active, plan, started });
-      toast(`${next.r.name} started${lane ? " on " + r.worker : ""}`, started.length - 1);
+      toast(`${next.r.name} started${lane ? " on " + r.worker : ""}${early ? " at " + clockDate(start) : ""}`, started.length - 1);
       return;
     }
     if (act === "gear-plus" || act === "gear-minus") {

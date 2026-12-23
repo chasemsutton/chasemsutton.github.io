@@ -178,6 +178,7 @@ try:
         expect(second.locator("[data-plan-next]")).to_have_count(1)
         first.locator('[data-v="start"]').click()
         expect(first.locator(".vp-job-now")).to_contain_text("Barbarian King")
+        expect(first).to_have_attribute("data-work-start", str(int(page.evaluate("testNow") // 1000)))  # From the tap.
         expect(builders).to_have_count(6)
         page.reload(wait_until="domcontentloaded")
         expect(first.locator(".vp-job-now")).to_contain_text("Barbarian King")
@@ -187,6 +188,15 @@ try:
         page.goto("http://127.0.0.1:8794/#/village")
         page.evaluate("testNow+=40000")  # The shortest timer ends; the card offers Start without a reload.
         expect(first.locator('[data-v="start"]')).to_have_attribute("aria-label", re.compile(r"^Start Barbarian King, [\d,]+ Dark Elixir$"))
+        # Settings can count Start from when the builder became free instead.
+        page.click("#vp-settings")
+        page.select_option("#startSel", "planned")
+        page.click("#vp-settings")
+        first.locator('[data-v="start"]').click()
+        expect(first).to_have_attribute("data-work-start", str(raw["timestamp"] + 30))
+        expect(page.get_by_text(re.compile(r"Barbarian King started on Builder 1 at 12:00\sPM"))).to_be_visible()
+        page.locator('[data-v="undo-start"]').click()
+        expect(first.locator('[data-v="start"]')).to_have_count(1)
         second.locator("[data-plan-next]").click()
         expect(page.locator("dialog[open]")).to_have_count(1)
         # A newer export leaves out whoever finished. They keep a card, with Start if something is planned.
@@ -217,6 +227,21 @@ try:
         expect(first.locator(".vp-job-now")).to_contain_text("Barbarian King")
         expect(first.locator('[data-v="start"]')).to_have_count(0)
         expect(builders).to_have_count(6)
+        # The export showed it not running yet, so the planned time can't be earlier than that.
+        expect(first).to_have_attribute("data-work-start", str(later["timestamp"]))
+        # The next export replaces the guess with the game's timer, on the same builder.
+        page.evaluate("testNow+=120000")
+        real = json.loads(json.dumps(later))
+        real["timestamp"] += 100
+        for b in real["buildings"] + real["pets"]:
+            if "timer" in b:
+                b["timer"] -= 100
+        real["heroes"] = [{"data": 28000000, "lvl": 61, "timer": 123456}]
+        page.goto("http://127.0.0.1:8794/#/village/import")
+        page.fill("#vp-json", json.dumps(real))
+        page.click('[data-v="paste"]')
+        expect(first.locator(".vp-job-now")).to_contain_text("Barbarian King")
+        expect(first).to_have_attribute("data-timer-end", str(real["timestamp"] + 123456))
         # With no earlier export to say what they did last, the card says they are free.
         later["tag"] = "#TEST124"
         page.goto("http://127.0.0.1:8794/#/village/import")
