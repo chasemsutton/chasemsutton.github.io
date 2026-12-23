@@ -31,11 +31,19 @@ const monthSize = 700000,
 const filedPerRun = 3;
 // A device stays signed in this long after its last visit.
 const sessionLife = 30 * 86400;
+const passkeyLimit = 10,
+  deviceCodeLife = 600;
 
 const now = () => Math.floor(Date.now() / 1000);
 const random = () => crypto.randomUUID() + crypto.randomUUID();
 const hash = async (text) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toBase64();
+// Codes people type: no letters that look like digits. Case, spaces and dashes don't matter.
+const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const newCode = (length) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(length)), (n) => alphabet[n % 32]).join("").match(/.{5}/g).join("-");
+const codeHash = (code) =>
+  hash(String(code).toUpperCase().replace(/[^0-9A-Z]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1"));
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
@@ -202,11 +210,11 @@ async function bodyOf(req) {
   }
 }
 
-async function handle(req, env) {
+async function handle(req, env, site) {
   const sql = (s, ...params) => env.DB.prepare(s).bind(...params);
   const path = new URL(req.url).pathname,
     t = now(),
-    rpID = new URL(env.SITE).hostname;
+    rpID = new URL(site).hostname;
   if (req.method === "GET" && path === "/health")
     return { ok: !!(await sql("SELECT 1 FROM accounts LIMIT 0").all()) };
   if (req.method !== "POST") fail(405, "Use POST.");
@@ -214,21 +222,30 @@ async function handle(req, env) {
     fail(429, "Try again in a minute.");
   const body = await bodyOf(req);
   if (!body || typeof body !== "object") fail(400, "Invalid request.");
+  const bearer = req.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1];
+  // Signs in, makes an account, or adds a passkey to the account a code belongs to.
   if (path === "/auth/start") {
     const id = crypto.randomUUID(),
-      kind = body.register ? "create" : "get";
+      code = body.code === undefined ? null : await codeHash(body.code),
+      kind = body.register || code ? "create" : "get";
+    const owner = code
+      ? (await sql("SELECT owner FROM codes WHERE hash=? AND (expires IS NULL OR expires>?)", code, t).first())?.owner
+      : id;
+    if (!owner) fail(400, "That code didn’t work. Check it, or get a new one.");
+    const { results: have } = await sql("SELECT credential id FROM passkeys WHERE owner=? AND site=?", owner, rpID).all();
     const options =
       kind === "create"
         ? await generateRegistrationOptions({
-            rpName: "Clash Reference Preview",
+            rpName: "ClashPlan",
             rpID,
-            userName: "Village " + id.slice(0, 8),
-            userID: new TextEncoder().encode(id),
+            userName: "Village " + owner.slice(0, 8),
+            userID: new TextEncoder().encode(owner),
+            excludeCredentials: have.map(({ id }) => ({ id })),
             supportedAlgorithmIDs: [-7, -257],
             authenticatorSelection: { residentKey: "required", userVerification: "required" },
           })
         : await generateAuthenticationOptions({ rpID, userVerification: "required" });
-    await sql("INSERT INTO challenges VALUES(?,?,?,?)", id, options.challenge, kind, t + 180).run();
+    await sql("INSERT INTO challenges(id,challenge,kind,expires,code) VALUES(?,?,?,?,?)", id, options.challenge, kind, t + 180, code).run();
     return { id, options };
   }
   if (path === "/auth/finish") {
@@ -241,29 +258,43 @@ async function handle(req, env) {
     const response = body.credential;
     const config = {
       response,
-      expectedOrigin: env.SITE,
+      expectedOrigin: site,
       expectedRPID: rpID,
       expectedChallenge: challenge.challenge,
       requireUserVerification: true,
     };
-    let owner;
+    let owner, passkey;
     if (challenge.kind === "create") {
       const result = await verifyRegistrationResponse({ ...config, supportedAlgorithmIDs: [-7, -257] }).catch(
         () => null,
       );
       if (!result?.verified) fail(401, "Registration failed.");
-      const c = result.registrationInfo.credential;
-      owner = body.id;
-      const created = await sql(
-        "INSERT INTO accounts(id,credential,public_key,counter) SELECT ?,?,?,? WHERE (SELECT count(*) FROM accounts)<25",
-        owner,
-        c.id,
-        new Uint8Array(c.publicKey).toBase64(),
-        c.counter,
-      ).run();
-      if (!created.meta.changes) fail(403, "Preview account limit reached.");
+      const c = result.registrationInfo.credential,
+        { code } = challenge;
+      const name = (typeof body.name === "string" && body.name.trim().slice(0, 40)) || "Passkey";
+      const add = (from, ...args) =>
+        sql(
+          `INSERT INTO passkeys(credential,site,name,public_key,counter,created,owner) SELECT ?,?,?,?,?,?,${from} RETURNING owner`,
+          ...[c.id, rpID, name, new Uint8Array(c.publicKey).toBase64(), c.counter, t],
+          ...args,
+        );
+      // A code is used up here and not before, so closing the passkey prompt doesn't cost it.
+      const done = await env.DB.batch(
+        code
+          ? [
+              add("owner FROM codes WHERE hash=? AND (expires IS NULL OR expires>?)", code, t),
+              sql("DELETE FROM codes WHERE hash=?", code),
+            ]
+          : [
+              sql("INSERT INTO accounts(id) SELECT ? WHERE (SELECT count(*) FROM accounts)<25", challenge.id),
+              add("id FROM accounts WHERE id=?", challenge.id),
+            ],
+      );
+      owner = done[code ? 0 : 1].results[0]?.owner;
+      if (!owner) code ? fail(400, "That code was already used or has expired.") : fail(403, "Preview account limit reached.");
+      passkey = c.id;
     } else {
-      const account = await sql("SELECT * FROM accounts WHERE credential=?", response?.id || "").first();
+      const account = await sql("SELECT * FROM passkeys WHERE credential=?", response?.id || "").first();
       if (!account) fail(401, "Unknown passkey.");
       const result = await verifyAuthenticationResponse({
         ...config,
@@ -274,20 +305,24 @@ async function handle(req, env) {
         },
       }).catch(() => null);
       if (!result?.verified) fail(401, "Sign-in failed.");
-      owner = account.id;
+      ({ owner } = account);
+      passkey = account.credential;
       const updated = await sql(
-        "UPDATE accounts SET counter=? WHERE id=? AND counter=?",
+        "UPDATE passkeys SET counter=? WHERE credential=? AND counter=?",
         result.authenticationInfo.newCounter,
-        owner,
+        passkey,
         account.counter,
       ).run();
       if (!updated.meta.changes) fail(409, "Sign in again.");
     }
     const token = random();
-    await sql("INSERT INTO sessions VALUES(?,?,?)", await hash(token), owner, t + sessionLife).run();
+    await env.DB.batch([
+      sql("INSERT INTO sessions(hash,owner,expires,passkey) VALUES(?,?,?,?)", await hash(token), owner, t + sessionLife, passkey),
+      // Someone already signed in here added a passkey. The new session takes over.
+      ...(bearer ? [sql("DELETE FROM sessions WHERE hash=?", await hash(bearer))] : []),
+    ]);
     return { token, owner };
   }
-  const bearer = req.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1];
   if (!bearer) fail(401, "Sign in first.");
   const digest = await hash(bearer),
     upload = path === "/v1/exports";
@@ -295,7 +330,7 @@ async function handle(req, env) {
     upload
       ? sql("SELECT * FROM accounts WHERE upload=?", digest)
       : sql(
-          "SELECT a.* FROM accounts a JOIN sessions s ON s.owner=a.id WHERE s.hash=? AND s.expires>?",
+          "SELECT a.*,s.passkey FROM accounts a JOIN sessions s ON s.owner=a.id WHERE s.hash=? AND s.expires>?",
           digest,
           t,
         )
@@ -338,8 +373,12 @@ async function handle(req, env) {
       const unsent = await sql("SELECT hook,tag,jobs FROM queues WHERE owner=?", owner).all();
       await requeueAll(sql, owner, quiet, t, unsent.results);
     }
+    const passkeys = await sql("SELECT credential id,name,site,created FROM passkeys WHERE owner=? ORDER BY created,rowid", owner).all();
+    const recovery = await sql("SELECT created FROM codes WHERE owner=? AND kind='recovery'", owner).first();
     return {
       owner,
+      passkeys: passkeys.results.map((p) => ({ ...p, current: p.id === account.passkey })),
+      recovery: recovery?.created ?? null,
       zone: account.zone,
       auto: !!account.auto,
       villages: results,
@@ -347,6 +386,27 @@ async function handle(req, env) {
       hooks: hooks.results.map((h) => ({ ...h, settings: JSON.parse(h.settings), paused: !!h.paused })),
       canNotify: !!env.HOOK_KEY,
     };
+  }
+  if (path === "/codes") {
+    const kind = body.recovery ? "recovery" : "device";
+    if (kind === "device" && (await sql("SELECT count(*) n FROM passkeys WHERE owner=?", owner).first()).n >= passkeyLimit)
+      fail(409, `Up to ${passkeyLimit} passkeys. Remove one first.`);
+    const code = newCode(kind === "recovery" ? 25 : 10);
+    // A new one replaces the last.
+    await sql(
+      "INSERT OR REPLACE INTO codes(hash,owner,kind,created,expires) VALUES(?,?,?,?,?)",
+      await codeHash(code),
+      owner,
+      kind,
+      t,
+      kind === "recovery" ? null : t + deviceCodeLife,
+    ).run();
+    return { kind, code };
+  }
+  if (path === "/passkeys/delete") {
+    if (body.id === account.passkey) fail(409, "You’re signed in with this passkey. Sign in with another one to remove it.");
+    await sql("DELETE FROM passkeys WHERE credential=? AND owner=?", String(body.id), owner).run();
+    return { ok: true };
   }
   if (path === "/token") {
     const key = body.revoke ? null : random();
@@ -555,12 +615,15 @@ async function handle(req, env) {
 
 export default {
   async fetch(req, env) {
-    if (env.SITE.startsWith("https://") && new URL(req.url).protocol !== "https:")
+    // The addresses the planner is at, the main one first. It serves the pages too, from `assets`.
+    const sites = env.SITES.split(" "),
+      origin = req.headers.get("Origin");
+    if (sites[0].startsWith("https://") && new URL(req.url).protocol !== "https:")
       return new Response("HTTPS required", { status: 403 });
-    const origin = req.headers.get("Origin");
-    if (origin && origin !== env.SITE) return new Response(null, { status: 403 });
+    if (origin && !sites.includes(origin)) return new Response(null, { status: 403 });
+    const site = origin || sites[0];
     const headers = {
-      "Access-Control-Allow-Origin": env.SITE,
+      "Access-Control-Allow-Origin": site,
       "Access-Control-Allow-Headers": "content-type,authorization",
       "Access-Control-Allow-Methods": "POST,GET,OPTIONS",
       "Access-Control-Max-Age": "7200",
@@ -569,7 +632,7 @@ export default {
     };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
     try {
-      return Response.json(await handle(req, env), { headers });
+      return Response.json(await handle(req, env, site), { headers });
     } catch (e) {
       return Response.json(
         { error: e.status ? e.message : "Service unavailable." },
@@ -583,7 +646,7 @@ export default {
     await fileUploads(env, t);
     if (new Date(event.scheduledTime).getUTCMinutes() % 10 === 0)
       await env.DB.batch(
-        ["sessions", "challenges"].map((table) =>
+        ["sessions", "challenges", "codes"].map((table) =>
           env.DB.prepare("DELETE FROM " + table + " WHERE expires<=?").bind(t),
         ),
       );

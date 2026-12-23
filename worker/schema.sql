@@ -1,12 +1,30 @@
-CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, challenge TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
+-- A passkey prompt that was opened. `code` is the hash of the code it will use up.
+CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, challenge TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL, code TEXT);
 CREATE INDEX IF NOT EXISTS stale_challenges ON challenges(expires);
 -- `zone` is the time zone a person's days end in. While `auto` is on it follows the device they last used.
 CREATE TABLE IF NOT EXISTS accounts(
-  id TEXT PRIMARY KEY, credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, upload TEXT UNIQUE,
-  zone TEXT NOT NULL DEFAULT 'UTC', auto INTEGER NOT NULL DEFAULT 1
+  id TEXT PRIMARY KEY, upload TEXT UNIQUE, zone TEXT NOT NULL DEFAULT 'UTC', auto INTEGER NOT NULL DEFAULT 1
 );
-CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+-- An account can have several passkeys. Each only works at the address (`site`) it was made for.
+CREATE TABLE IF NOT EXISTS passkeys(
+  credential TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, site TEXT NOT NULL,
+  name TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS passkeys_owner ON passkeys(owner);
+-- Hashes of codes that add one passkey to an account: a 'device' code for a few minutes, and a
+-- 'recovery' code that doesn't expire. An account has at most one of each.
+CREATE TABLE IF NOT EXISTS codes(
+  hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+  created INTEGER NOT NULL, expires INTEGER, UNIQUE(owner,kind)
+);
+CREATE INDEX IF NOT EXISTS stale_codes ON codes(expires) WHERE expires IS NOT NULL;
+-- Removing a passkey signs out whoever signed in with it.
+CREATE TABLE IF NOT EXISTS sessions(
+  hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL,
+  passkey TEXT NOT NULL REFERENCES passkeys(credential) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS stale_sessions ON sessions(expires);
+CREATE INDEX IF NOT EXISTS sessions_passkey ON sessions(passkey);
 -- `latest` is the newest export. `plan` holds the plan and its settings. `pending` lists API
 -- uploads that aren't filed into months yet, one JSON object per line, and `filing` when to do it.
 CREATE TABLE IF NOT EXISTS villages(

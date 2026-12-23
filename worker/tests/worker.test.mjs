@@ -22,7 +22,7 @@ function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
   const env = {
-    SITE: site,
+    SITES: site + " https://planner.example",
     HOOK_KEY: crypto.getRandomValues(new Uint8Array(32)).toBase64(),
     DB: {
       prepare: (s) => ({
@@ -36,15 +36,12 @@ function setup() {
     },
   };
   async function session(owner) {
-    db.prepare("INSERT INTO accounts(id,credential,public_key,counter) VALUES(?,?,?,0)").run(
-      owner,
-      owner,
-      "key",
-    );
+    db.prepare("INSERT INTO accounts(id) VALUES(?)").run(owner);
+    db.prepare("INSERT INTO passkeys VALUES(?,?,'planner.example','Phone','key',0,?)").run(owner + "-key", owner, second());
     const digest = new Uint8Array(
       await crypto.subtle.digest("SHA-256", new TextEncoder().encode(owner)),
     ).toBase64();
-    db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(digest, owner, second() + 600);
+    db.prepare("INSERT INTO sessions VALUES(?,?,?,?)").run(digest, owner, second() + 600, owner + "-key");
   }
   async function post(path, body = {}, token = "a", status = 200, origin = site) {
     if (["pull", "sync", "months"].includes(path)) body = { format: 2, ...body };
@@ -125,7 +122,7 @@ test("reject plain HTTP on a live deployment and allow local development", async
   const { env } = setup();
   const request = new Request("http://127.0.0.1:8793/health");
   assert.equal((await worker.fetch(request, env)).status, 403);
-  assert.equal((await worker.fetch(request, { ...env, SITE: "http://localhost:8792" })).status, 200);
+  assert.equal((await worker.fetch(request, { ...env, SITES: "http://localhost:8792" })).status, 200);
 });
 test("sync keeps lane selections and prerequisites and rejects invalid builder slots", async () => {
   const { post, session } = setup();
@@ -524,6 +521,59 @@ test("an upload without changes only moves the export's time", async () => {
   await post("sync", { tag: raw.tag, rev, plan: [], started: [{ id: 1000001, builder: false, target: 13, start: raw.timestamp + 4000, seconds: 5000 }] });
   assert.equal((await post("v1/exports", at(5400), key)).changed, undefined);
   assert.deepEqual([row().pending.split("\n").length, JSON.parse(row().plan).started], [2, []]);
+});
+test("codes add passkeys: one for another device, one for recovery, each used once", async () => {
+  const { post, session, db, env } = setup();
+  await session("a");
+  await session("b");
+  const account = () => post("account"), start = (code, status = 200) => post("auth/start", { code }, "x", status);
+  assert.deepEqual([(await account()).passkeys.map((p) => [p.name, p.site, p.current]), (await account()).recovery], [[["Phone", "planner.example", true]], null]);
+  const { code } = await post("codes");
+  assert.match(code, /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
+  // However it's typed. The new passkey belongs to the same account.
+  const typed = code.toLowerCase().replace("-", " ").replaceAll("0", "o").replaceAll("1", "l"), { options } = await start(typed);
+  assert.equal(Buffer.from(options.user.id, "base64url").toString(), "a");
+  assert.deepEqual([options.rp.id, options.excludeCredentials], ["chasemsutton.github.io", []]);
+  // At an address that already has one, the device is told.
+  const there = await worker.fetch(new Request("https://example.com/auth/start", { method: "POST", headers: { Origin: "https://planner.example", "Content-Type": "application/json" }, body: JSON.stringify({ code }) }), env);
+  assert.equal(there.headers.get("Access-Control-Allow-Origin"), "https://planner.example");
+  const other = (await there.json()).options;
+  assert.deepEqual([other.rp.id, other.excludeCredentials.map((c) => c.id)], ["planner.example", ["a-key"]]);
+  // A new code replaces the last one, and it doesn't stay valid.
+  const next = (await post("codes")).code;
+  for (const wrong of [code, "", null, "AAAAA-AAAAA", {}]) await start(wrong, 400);
+  await start(next);
+  db.exec("UPDATE codes SET expires=1");
+  await start(next, 400);
+  const recovery = (await post("codes", { recovery: true })).code;
+  assert.equal(recovery.length, 29);
+  assert((await account()).recovery >= second() - 5);
+  await worker.scheduled({ scheduledTime: Date.UTC(2026, 0, 1) }, env);
+  assert.deepEqual(db.prepare("SELECT kind,expires FROM codes").all().map((c) => ({ ...c })), [{ kind: "recovery", expires: null }]);
+  await start(recovery);
+  assert(!JSON.stringify(db.prepare("SELECT * FROM codes").all()).includes(recovery.slice(0, 5)), "Only a hash is stored");
+  // A failed passkey leaves the code alone.
+  const { id } = await start(recovery);
+  await post("auth/finish", { id, credential: {} }, "x", 401);
+  await start(recovery);
+});
+test("a removed passkey signs its devices out, but not the one in use or someone else's", async () => {
+  const { post, session, db } = setup();
+  await session("a");
+  await session("b");
+  db.prepare("INSERT INTO passkeys VALUES('old','a','planner.example','Old phone','key',0,1)").run();
+  db.exec("UPDATE sessions SET passkey='old' WHERE owner='b'");
+  db.exec("UPDATE sessions SET owner='a' WHERE owner='b'"); // Someone still signed in on the old phone.
+  assert.equal((await post("account", {}, "b")).passkeys.find((p) => p.current).id, "old");
+  await post("passkeys/delete", { id: "a-key" }, "a", 409);
+  await post("passkeys/delete", { id: "b-key" });
+  await post("passkeys/delete", { id: "old" });
+  assert.deepEqual(db.prepare("SELECT credential FROM passkeys ORDER BY 1").all().map((p) => p.credential), ["a-key", "b-key"]);
+  await post("account", {}, "b", 401);
+  await post("account");
+  for (let i = 0; i < 9; i++) db.prepare("INSERT INTO passkeys VALUES(?,'a','planner.example','x','key',0,1)").run("k" + i);
+  await post("codes", {}, "a", 409);
+  await post("codes", { recovery: true });
 });
 test("days end at midnight in the account's time zone, found by itself or chosen", async () => {
   const { post, session, db, env } = setup();

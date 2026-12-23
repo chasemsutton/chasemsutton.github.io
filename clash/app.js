@@ -19,7 +19,7 @@ const S = {
 };
 let CATS = null, INFO = null; const CACHE = {}, PENDING = {};
 // Offline support and faster repeat visits on the live site only (tests use other hosts).
-const useServiceWorker = typeof navigator !== "undefined" && "serviceWorker" in navigator && /^(?:chasemsutton\.github\.io|clashref\.github\.io|localhost|127\.0\.0\.1)$/.test(location.hostname);
+const useServiceWorker = typeof navigator !== "undefined" && "serviceWorker" in navigator && /^(?:clashref-planner-preview\.clashref\.workers\.dev|chasemsutton\.github\.io|clashref\.github\.io|localhost|127\.0\.0\.1)$/.test(location.hostname);
 const categoryPath = (c) => c.data || ((preview === "true" || preview === "all" || preview === c.id) ? `data/${c.id}.json` : null);
 // "TBA" marks values of the latest update that aren't on the wiki yet.
 const isTBA = (v) => v === "TBA";
@@ -922,8 +922,7 @@ installSearch();
 if (useServiceWorker) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 }
-// The retired site's default entry opens the planner. Keep #/ and deep reference links intact.
-if (!location.hash && !location.search && location.hostname === "chasemsutton.github.io")
-  history.replaceState(null, "", "#/village");
+// The preview's default entry opens the planner. Keep #/ and deep reference links intact.
+if (!location.hash && !location.search && VillageCloud.preview) history.replaceState(null, "", "#/village");
 welcomeTownHall();
 render();

@@ -216,7 +216,7 @@ try:
         assert saved["plan"][-1]["lane"]==5 and saved["plan"][-1]["source"]==1
         tab("cloud")
         click("cloud-register")
-        expect(page.locator(".vp-cloud-list")).to_contain_text("Saved to cloud")
+        expect(page.locator(".vp-cloud-villages")).to_contain_text("Saved to cloud")
         click("cloud-token")
         key=page.locator("#vp-token").inner_text()
         sample["timestamp"]+=1
@@ -280,7 +280,7 @@ try:
         assert post("/v1/exports",sample,key).status==401
         click("cloud-logout")
         click("cloud-login")
-        expect(page.locator(".vp-cloud-list")).to_contain_text("Saved to cloud")
+        expect(page.locator(".vp-cloud-villages")).to_contain_text("Saved to cloud")
         fits()
         click("cloud-delete")
         expect(page.locator('[data-v="cloud-register"]')).to_be_visible()

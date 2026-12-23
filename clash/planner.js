@@ -6,7 +6,7 @@ const Planner = (() => {
     H = VillageHistory,
     J = VillageJourney,
     A = VillageArchive,
-    previewSite = location.hostname === "chasemsutton.github.io";
+    previewSite = VillageCloud.preview;
   let board, zoom = "day", zoomDay, choice = "", picker = null;
   const openSchedules = new Set();
   let overviewBoard, runs = [], road, wholePlan = true;
@@ -2554,6 +2554,7 @@ const Planner = (() => {
     if (!b) return;
     if (b.dataset.v === "file") return $("#vp-file").click();
     if (b.dataset.v === "cloud-hook-edit") return VillageCloud.editHook(+b.dataset.i, { dialog, toast });
+    if (b.dataset.v === "cloud-use-code") return VillageCloud.useCode({ dialog, toast });
     run(() => handle(b.dataset.v, +b.dataset.i));
   });
   document.addEventListener("change", (e) => {

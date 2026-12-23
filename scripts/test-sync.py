@@ -80,7 +80,7 @@ try:
         a.select_option("#vp-switch", "#SYNCTEST")
         a.click(".vp-cloud-strip a")
         a.click('[data-v="cloud-register"]')
-        rows = a.locator(".vp-cloud-list li")
+        rows = a.locator(".vp-cloud-villages li")
         expect(rows).to_have_count(2)
         mine = rows.filter(has_text="#SYNCTEST")
         expect(mine).to_contain_text("Saved to cloud")
@@ -211,16 +211,16 @@ try:
 
         # A village can leave the cloud. Other devices keep their copy.
         tab(b, "cloud")
-        expect(b.locator(".vp-cloud-list")).to_contain_text("War base")
+        expect(b.locator(".vp-cloud-villages")).to_contain_text("War base")
         snap(b, "sync-page-wide")
-        toggle = b.locator(".vp-cloud-list li", has_text="#SYNCTEST").locator("input")
+        toggle = b.locator(".vp-cloud-villages li", has_text="#SYNCTEST").locator("input")
         answers["accept"] = False
         toggle.click()
         expect(toggle).to_be_checked()
         answers["accept"] = True
         toggle.click()
         expect(toggle).not_to_be_checked()
-        expect(b.locator(".vp-cloud-list")).to_contain_text("Saved on this device")
+        expect(b.locator(".vp-cloud-villages")).to_contain_text("Saved on this device")
         tab(a, "cloud")
         look(a)
         expect(mine.locator("input")).not_to_be_checked()

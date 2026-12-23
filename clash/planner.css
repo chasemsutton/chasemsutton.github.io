@@ -180,6 +180,7 @@ body:not(.vp-mode) .plan-setting{display:none}
 .vp-login{max-width:460px;margin:8vh auto 28px;padding:48px 34px 28px;text-align:center;background:linear-gradient(#19182155,#1b1d24e6 42%,#21242b 64%),url(ridge.svg) 75% top/auto 235px no-repeat,var(--panel)}
 .vp-login img{margin:auto}
 .vp-login h1{margin:4px 0 14px}
+.vp-login .vp-buttons>*{flex:1}
 .vp-guest{padding-top:16px;border-top:1px solid var(--line);font-size:14px}
 .vp-single{max-width:660px}
 

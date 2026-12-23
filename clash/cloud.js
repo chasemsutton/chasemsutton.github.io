@@ -1,13 +1,13 @@
 "use strict";
 const VillageCloud = (() => {
   // Explicit origin binding. Never accept an API host from a link or backup.
-  const PREVIEW_API = "https://clashref-planner-preview.clashref.workers.dev";
-  const endpoint =
-    location.origin === "http://localhost:8792"
-      ? "http://127.0.0.1:8793"
-      : location.origin === "https://chasemsutton.github.io"
-        ? PREVIEW_API
-        : "";
+  // The Worker serves the planner and its API at one address. The old address still works.
+  const home = "https://clashref-planner-preview.clashref.workers.dev", oldHome = "https://chasemsutton.github.io";
+  const preview = [home, oldHome].includes(location.origin), kept = (key) => localStorage.getItem(key);
+  // Nothing is kept at the old address, so go on to the new one.
+  if (location.origin === oldHome && (kept("cr.moved") || !kept("cr.cloud") && [null, "#DEMO"].includes(kept("cr.current"))))
+    location.replace(home + "/" + location.hash);
+  const endpoint = preview ? home : location.origin === "http://localhost:8792" ? "http://127.0.0.1:8793" : "";
   const M = VillageModel, S = VillageSync, H = VillageHistory, J = VillageJourney, A = VillageArchive, demoTag = "#DEMO";
   // Stay signed in on this device until you sign out or a month passes without a visit.
   const remembered = "cr.cloud", unwanted = "cr.cloudSkip";
@@ -16,7 +16,8 @@ const VillageCloud = (() => {
   let auth = endpoint ? recall(remembered, null) : null,
     account = null,
     issued = "",
-    signing = null;
+    signing = null,
+    shown = {};
   function sign(next) {
     auth = next;
     account = null;
@@ -290,10 +291,17 @@ const VillageCloud = (() => {
   }
 
   // Shown above a page when something needs a decision.
-  function strip(v, tab) {
+  const line = (text, buttons) => `<section class="vp-cloud-strip"><p>${text}</p><div class="vp-buttons">${buttons}</div></section>`;
+  const strip = (v, tab) => moving() + choice(v, tab);
+  function moving() {
+    if (location.origin !== oldHome) return "";
+    return line(`<b>ClashPlan has a new address.</b> ${auth ? "Get a code here, open the new address, choose <b>Use a code</b> there and make a passkey. Your villages and plans come along."
+      : "Download a backup of each village under Import here, then import it there."}`,
+      (auth ? btn("code", "Get a code", "vp-primary") : "") + `<a href="${home}/#/village/cloud" target="_blank" rel="noopener">Open new address ↗</a>` + btn("moved", "I’m done here"));
+  }
+  function choice(v, tab) {
     if (!endpoint || !v || v.tag === demoTag || tab === "import" || tab === "cloud") return "";
     const i = host.villages().indexOf(v);
-    const line = (text, buttons) => `<section class="vp-cloud-strip"><p>${text}</p><div class="vp-buttons">${buttons}</div></section>`;
     if (auth && conflicts.has(v.tag) && !stays(v)) return line("<b>This plan changed on two devices.</b> Which one do you want to keep? Exports from both are kept.",
       btn("keep-device", "This device’s", "", i) + btn("keep-cloud", "The other one", "", i));
     if (auth || v.localOnly || tab !== "overview") return "";
@@ -312,7 +320,7 @@ const VillageCloud = (() => {
     });
     return box("Cloud saves", `<p>On for every village. Changes save by themselves and show up on your other devices. Turn one off to keep it on this device only.</p>
       ${trouble ? `<p class="vp-hook-problem">${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p>` : ""}
-      <ul class="vp-cloud-list">${rows.join("")}${away.map((v) => `<li>${named(v, "In the cloud, not on this device")}${btn("load", "Load", "", v.i)}</li>`).join("")}</ul>
+      <ul class="vp-cloud-list vp-cloud-villages">${rows.join("")}${away.map((v) => `<li>${named(v, "In the cloud, not on this device")}${btn("load", "Load", "", v.i)}</li>`).join("")}</ul>
       ${list.length ? "" : '<a href="#/village/import">Import a village →</a>'}
       <p class="vp-muted">${account.villages.length} of 5 villages · Your whole history is kept · You stay signed in on this device</p>
       <div class="vp-buttons">${btn("refresh", "Sync now")}${btn("logout", "Sign out")}</div>`);
@@ -345,6 +353,68 @@ const VillageCloud = (() => {
   }
   // Removing a village from this browser shouldn't bring it straight back.
   const forget = (tag) => auth && remember(unwanted, [...new Set([...recall(unwanted, []), tag])]);
+
+  // ---- signing in ----
+  // `body` says how: { register } makes an account, { code } adds a passkey to the account the
+  // code belongs to, and neither signs in with a passkey made before.
+  async function enter(body) {
+    if (!window.PublicKeyCredential?.parseRequestOptionsFromJSON)
+      throw Error("Use a current browser with passkey support.");
+    const { options, id } = await call("/auth/start", body), create = !!(body.register || body.code);
+    const publicKey = create
+      ? PublicKeyCredential.parseCreationOptionsFromJSON(options)
+      : PublicKeyCredential.parseRequestOptionsFromJSON(options);
+    const credential = await navigator.credentials[create ? "create" : "get"]({ publicKey }).catch((e) => {
+      throw e.name === "InvalidStateError" ? Error("This device already has a passkey for your account.")
+        : e.name === "NotAllowedError" ? Error("The passkey prompt was closed or took too long. Try again.") : e;
+    });
+    const empty = !host.villages().length;
+    sign(await call("/auth/finish", { id, credential: credential.toJSON(), name: device() }));
+    await sync({ now: true });
+    location.hash = empty && host.villages().length ? "#/village" : "#/village/cloud";
+  }
+  // What to call a passkey made here.
+  function device() {
+    const ua = navigator.userAgent;
+    if (/Mac/.test(ua) && navigator.maxTouchPoints > 1) return /iPhone/.test(ua) ? "iPhone" : "iPad";
+    return [["iPhone", /iPhone/], ["iPad", /iPad/], ["Android", /Android/], ["Chromebook", /CrOS/], ["Windows", /Windows/], ["Mac", /Mac/], ["Linux", /Linux/]]
+      .find(([, about]) => about.test(ua))?.[0] || "Passkey";
+  }
+  function useCode({ dialog, toast }) {
+    const form = $("form", dialog("Use a code", `<form class="vp-event-form vp-hook-form">
+        <label>Code<input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="60" placeholder="XXXXX-XXXXX"></label>
+        <p class="vp-muted">On a device that’s signed in, open Sync and choose <b>Get a code for another device</b>. A recovery code works too. You’ll make a passkey here next.</p>
+        <p role="alert" class="vp-warning" hidden></p>
+        <div class="vp-buttons"><button class="vp-primary">Continue</button></div></form>`));
+    const box = form.closest("dialog"), warning = $(".vp-warning", form), button = $("button", form);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      button.disabled = true;
+      warning.hidden = true;
+      try {
+        await enter({ code: form.elements.code.value });
+        box.close();
+        await render();
+        toast("Signed in. Next time, use the passkey you just made.");
+      } catch (e) {
+        warning.textContent = e.message;
+        warning.hidden = false;
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
+  const madeOn = (t) => new Date(t * 1000).toLocaleDateString(undefined, { dateStyle: "medium" });
+  const reveal = (kind, about) => shown.kind !== kind ? "" : `<p>${about}</p><code id="vp-code">${esc(shown.code)}</code>`;
+  const copy = (kind) => shown.kind === kind ? btn("copy", "Copy code", "vp-primary") : "";
+  const passkeys = () => box("Passkeys", `<p>Any of these signs in to this account.</p>
+      <ul class="vp-cloud-list">${account.passkeys.map((p, i) => `<li><span>${esc(p.name)}<small>${p.current ? "You signed in with this one · " : ""}Added ${madeOn(p.created)}${p.site === location.hostname ? "" : ` · Only works at ${esc(p.site)}`}</small></span>${p.current ? "" : btn("passkey-remove", "Remove", "", i)}</li>`).join("")}</ul>
+      ${reveal("device", "On the other device, choose <b>Use a code</b> and enter this within 10 minutes. Whoever enters it can use your account.")}
+      <div class="vp-buttons">${copy("device")}${btn("code", shown.kind === "device" ? "Get a new code" : "Get a code for another device")}${btn("passkey-add", "Add one here")}</div>`) +
+    box("Recovery code", `${reveal("recovery", "Save this somewhere other than this device. It appears only once.") || (account.recovery
+        ? `<p class="vp-muted">Made ${madeOn(account.recovery)}. It works once, under <b>Use a code</b> on the sign-in page.</p>`
+        : "<p>If you lose every passkey, a recovery code is the only way back into this account.</p>")}
+      <div class="vp-buttons">${copy("recovery")}${shown.kind === "recovery" ? "" : btn("recovery", account.recovery ? "Replace recovery code" : "Create recovery code", account.recovery ? "" : "vp-primary")}</div>`);
 
   // ---- notifications ----
   const choices = {
@@ -465,7 +535,7 @@ const VillageCloud = (() => {
         <img src="crest.svg" width="68" height="77" alt="">
         <h1>${active ? "Turn on cloud saves" : "Your village awaits"}</h1>
         ${btn("login", "Sign in with passkey", "vp-primary")}
-        ${btn("register", "Create account")}
+        <div class="vp-buttons">${btn("register", "Create account")}${btn("use-code", "Use a code")}</div>
         <p class="vp-muted">Your villages and plans save by themselves and follow you to your other devices. You can also get notifications and upload exports automatically. You stay signed in on this device.</p>
         ${active
           ? '<a href="#/village">Back to my village →</a>'
@@ -475,7 +545,7 @@ const VillageCloud = (() => {
       return box("Cloud saves", trouble
         ? `<p>${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p><div class="vp-buttons">${btn("refresh", "Try again", "vp-primary")}${btn("logout", "Sign out")}</div>`
         : "<p>Connecting…</p>");
-    return (active ? "" : "<h1>Sync</h1>") + '<div class="vp-columns"><div>' + saves() +
+    return (active ? "" : "<h1>Sync</h1>") + '<div class="vp-columns"><div>' + saves() + passkeys() +
       '</div><div>' + notifications() +
       box(
         "Upload API",
@@ -517,26 +587,35 @@ const VillageCloud = (() => {
     return data;
   }
   async function action(act, { toast, i }) {
-    if (act !== "cloud-hook-test") issued = "", signing = null;
+    if (act === "cloud-copy") return navigator.clipboard.writeText(shown.code).then(() => toast("Code copied"));
+    if (act !== "cloud-hook-test") issued = "", signing = null, shown = {};
+    if (act === "cloud-moved") {
+      if (!confirm("Always open the new address from now on? Villages that were only kept here can’t be reached after this.")) return;
+      localStorage.setItem("cr.moved", "1");
+      return location.replace(home + "/#/village");
+    }
     if (act === "cloud-local") {
       const v = host.villages()[i], away = months(v).reduce((n, m) => n + count(v, m) - here(v, m).count, 0);
       if (away && !confirm(`${away} of this village’s exports are only in the cloud. Sign in first if you want them here too. Keep it on this device without them?`)) return;
       return host.mark(v.tag, (stored) => ({ localOnly: true, ...unlink(stored) }));
     }
     if (act === "cloud-register" || act === "cloud-login") {
-      const register = act === "cloud-register";
-      if (!window.PublicKeyCredential?.parseRequestOptionsFromJSON)
-        throw Error("Use a current browser with passkey support.");
-      const { options, id } = await call("/auth/start", { register });
-      const publicKey = register
-        ? PublicKeyCredential.parseCreationOptionsFromJSON(options)
-        : PublicKeyCredential.parseRequestOptionsFromJSON(options);
-      const credential = await navigator.credentials[register ? "create" : "get"]({ publicKey });
-      const empty = !host.villages().length;
-      sign(await call("/auth/finish", { id, credential: credential.toJSON() }));
-      await sync({ now: true });
-      location.hash = empty && host.villages().length ? "#/village" : "#/village/cloud";
-      return;
+      return enter({ register: act === "cloud-register" });
+    }
+    if (act === "cloud-passkey-add") {
+      await enter({ code: (await call("/codes")).code });
+      return toast("Passkey added");
+    }
+    if (act === "cloud-code" || act === "cloud-recovery") {
+      const recovery = act === "cloud-recovery";
+      if (recovery && account?.recovery && !confirm("Replace your recovery code? The old one stops working.")) return;
+      shown = await call("/codes", { recovery });
+      location.hash = "#/village/cloud";
+    }
+    if (act === "cloud-passkey-remove") {
+      const { id, name } = account.passkeys[i];
+      if (!confirm(`Remove the passkey “${name}”? Devices that signed in with it are signed out.`)) return;
+      await call("/passkeys/delete", { id });
     }
     if (act === "cloud-logout" || act === "cloud-delete") {
       if (act === "cloud-delete" && !confirm("Permanently delete this account and all cloud data? Villages on this device stay.")) return;
@@ -584,5 +663,5 @@ const VillageCloud = (() => {
     }
     account = await call("/account");
   }
-  return { panel, action, editHook, start, changed, visit, toggle, strip, state, forget, months, count, open, zone, chosen, detected, placeOf, setZone, signedIn: () => !!auth, available: Boolean(endpoint) };
+  return { panel, action, editHook, useCode, preview, start, changed, visit, toggle, strip, state, forget, months, count, open, zone, chosen, detected, placeOf, setZone, signedIn: () => !!auth, available: Boolean(endpoint) };
 })();
