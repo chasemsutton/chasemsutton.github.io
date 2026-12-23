@@ -64,6 +64,8 @@ Scheduled boosts change running and queued upgrade estimates in the planner. The
 
 Use **+ Unlock** in the Gold Pass panel to schedule 10%, 15% or 20% savings once or every month. Monthly unlocks use the chosen day and time in their saved time zone. Short months use the final day. Tiers reset at 08:00 UTC on the first, and the highest tier unlocked that season sets the cost and duration for each new upgrade at its scheduled start. Imported upgrades keep their exported timers. Gold Pass schedules travel in backups and Sync. Villages without a schedule use the Gold Pass setting from Reference for the current season.
 
+`clash/events.js` lists game events with their dates, discounts and the categories they cover, such as Hammer Jam. Planned upgrades that start during one get its price and length automatically, on top of the Gold Pass, and so do notifications. Upcoming events show on the Overview, in Edit plan and on the timeline as soon as they are listed. The banner appears once an event starts. In Reference, an event counts by itself for people with a village here and can be switched off in Settings → Clash Ref. Everyone else applies it from the banner. The main reference keeps its own copy of the list in its `index.html`, so change both.
+
 Copies of an item at the same level are interchangeable, so a planned upgrade uses whichever one lets it start soonest: a Cannon 21 on Builder 1 can follow the Cannon 20 finishing there today, even if it was queued with another copy.
 
 Equipment has a separate list. Consecutive levels of the same item share one card with summed ore costs. Hold the card for half a second to reorder it, or focus it and press an arrow key. Other upgrades includes instant and blocked entries. Removing a prerequisite asks before removing linked future levels. Invalid higher-level Builder Base camp goals are discarded when read.
@@ -93,6 +95,8 @@ From the repository root, run `python scripts/test-planner.py` with Python Playw
 
 `python scripts/test-overview.py` independently checks the two-column overview, local-midnight timer colors, live helper readiness, the next upgrade with Start and Undo, grouped equipment, category sizing under scrolling, and offline helper portraits. It requires no Worker.
 
+`python scripts/test-events.py` checks event prices in the plan, timeline, overview and Reference before and during an event. It requires no Worker.
+
 `python scripts/test-progress.py` checks progress, the date slider, goals, the timeline's past, dragging, history, finished plans and backups. It requires no Worker.
 
 `python scripts/test-picker.py` checks hero sections, two-row rails, rarity colors, current/cap badges, game-style costs, fully queued Cannon copies, timeline icons, calendar-date alignment, the resources panel, bar details and the picker’s level controls at phone and desktop sizes. It requires no Worker and uses synthetic data.
@@ -117,7 +121,7 @@ A day ends at midnight in the account's time zone. Each visit reports the device
 
 POST raw game JSON to `/v1/exports` using `Content-Type: application/json` and `Authorization: Bearer <upload token>`. Generate or revoke that upload-only token in Settings → Sync. It cannot read the account or modify the plan. Uploads do not confirm ownership of an in-game tag. Villages are isolated by account.
 
-Notifications are opt-in and set up in Settings → Sync. An account can have five destinations, each a Discord webhook or another public https address, with its own choice of events, village and quiet hours. `worker/notifications.js` builds each destination's list of upcoming messages when a village or destination is saved, using the same scheduler as the timeline, so a message can name the free builder and the next planned upgrade with its cost. Hammer Jam style discounts switched on in Settings are not sent to the Worker. A shared minute cron sends what is due.
+Notifications are opt-in and set up in Settings → Sync. An account can have five destinations, each a Discord webhook or another public https address, with its own choice of events, village and quiet hours. `worker/notifications.js` builds each destination's list of upcoming messages when a village or destination is saved, using the same scheduler as the timeline, so a message can name the free builder and the next planned upgrade with its cost. Prices and lengths count Hammer Jam style events, with days in the account’s time zone. A shared minute cron sends what is due.
 
 Discord gets one message for everything due. Other addresses get one JSON POST per alert with `type`, `timestamp`, `text` and `data` (`village` is the tag and `name` the nickname, if there is one), signed as Standard Webhooks describes with a key shown once. A retried alert keeps its `webhook-id`. Private hosts, IP addresses, logins in the address and redirects are refused. Workers reject `redirect: "error"` without a compatibility flag, so requests use `manual` and count a redirect as a failure. Each alert is tried four times. Three lost alerts in a row, a 410, or a Discord webhook that no longer exists pauses the destination until a test succeeds or it is saved again. Addresses and signing keys are encrypted with HOOK_KEY. Alerts over an hour late are dropped. Delivery can be delayed, or repeated after an interruption.
 

@@ -49,10 +49,9 @@ let inPlan = false;
 const thSel = $("#thSel");
 for (let i = 1; i <= MAX_TH; i++) thSel.insertAdjacentHTML("beforeend", `<option value="${i}">Town Hall ${i}</option>`);
 // With a village in ClashPlan, the Town Hall and Gold Pass follow it until one is picked here.
-// Returns whether that changed anything.
+// Returns whether anything is different from the last time.
 function followPlan() {
   const plan = Planner.now(), th = !!plan && !localStorage.getItem("cr.thOwn"), gp = !!plan && savedPass() === null;
-  const before = S.th + "|" + S.gp;
   if (th && S.th !== plan.th) { S.th = plan.th; S.lvl = {}; localStorage.setItem("cr.th", S.th); }
   S.gp = gp ? plan.gp : loadGoldPass();
   for (const select of [thSel, gpSel]) {
@@ -64,7 +63,9 @@ function followPlan() {
   gpSel.value = gp ? "plan" : S.gp;
   $("#thHint").textContent = th ? `Town Hall ${S.th} right now.` : "";
   $("#gpHint").textContent = gp ? `Uses the Gold Pass unlocks planned in ClashPlan, ${S.gp ? S.gp + "%" : "none"} right now.` : "Resets each month with the pass.";
-  return before !== S.th + "|" + S.gp;
+  const state = [S.th, S.gp, ...DISCOUNT_EVENTS.map(eventOn)].join(), changed = state !== S.drawn;
+  S.drawn = state;
+  return changed;
 }
 function syncSettings() { const changed = followPlan(); $("#onlyTH").checked = S.only; $("#thBadge").textContent = S.th; syncDiscountControls(); return changed; }
 function selectTownHall(level) { S.th = level; S.lvl = {}; localStorage.setItem("cr.th", S.th); syncSettings(); render(); }
@@ -626,7 +627,7 @@ async function render() {
   } catch (e) { app.innerHTML = `<p class="loading">Couldn't load data (${esc(e.message)}). Pull to refresh.</p>`; }
   finally { if (changedPage) restorePageScroll(scrollKey, version); if (CATS) prefetchAll(); }
 }
-// ---- events: schedule lives in <script id="events"> in index.html ----
+// ---- events: the schedule lives in events.js ----
 // Each event shows its banner (and discount estimate) only from start to end, so an
 // ended event disappears by itself. Date-only values use the visitor's local day.
 function eventTime(value, end) {
@@ -638,8 +639,7 @@ function eventTime(value, end) {
 function activeEvents(list, now = Date.now()) {
   return (Array.isArray(list) ? list : []).filter((e) => e && eventTime(e.start, false) <= now && now <= eventTime(e.end, true));
 }
-const EVENTS = (() => { try { return JSON.parse($("#events")?.textContent || "[]"); } catch { return []; } })();
-const ACTIVE_EVENTS = activeEvents(EVENTS);
+const ACTIVE_EVENTS = activeEvents(GAME_EVENTS);
 // ---- discounts: the visitor's Gold Pass boost plus any running event they switch on ----
 // data/ always holds normal values; discounts are applied only when drawing. Discounts
 // multiply (Hammer Jam's 50% with a 20% Gold Pass boost = 0.5 x 0.8, so 60% off).
@@ -657,6 +657,9 @@ function loadEventChoices() {
 }
 S.gp = loadGoldPass();
 S.events = loadEventChoices();
+// An event counts by itself with a village in ClashPlan, as it does in the plan, until it's
+// switched off ("-" and its name). Everyone else switches it on.
+const eventOn = (e) => S.events.has(e.name) || (!!Planner.now() && !S.events.has("-" + e.name));
 function eventOff(e) {
   const c = e.costMultiplier ?? 1, t = e.timeMultiplier ?? 1, pct = (m) => `${Math.round((1 - m) * 100)}% off`;
   return c === t ? pct(c) : t === 1 ? `${pct(c)} costs` : c === 1 ? `${pct(t)} times` : `${pct(c)} costs, ${pct(t)} times`;
@@ -665,7 +668,7 @@ function discountsFor(catId, goldPass = S.gp) {
   const list = [];
   if (goldPass && !GOLD_PASS_EXCLUDED.includes(catId)) list.push({label: `Gold Pass ${goldPass}%`, cost: 1 - goldPass / 100, time: 1 - goldPass / 100});
   for (const e of DISCOUNT_EVENTS) {
-    if (S.events.has(e.name) && (e.categories || []).includes(catId)) list.push({label: `${e.name} ${eventOff(e)}`, cost: e.costMultiplier ?? 1, time: e.timeMultiplier ?? 1});
+    if (eventOn(e) && (e.categories || []).includes(catId)) list.push({label: `${e.name} ${eventOff(e)}`, cost: e.costMultiplier ?? 1, time: e.timeMultiplier ?? 1});
   }
   return {list, cost: list.reduce((m, d) => m * d.cost, 1), time: list.reduce((m, d) => m * d.time, 1)};
 }
@@ -703,7 +706,7 @@ function discountSummary(catId) {
   const d = discountsFor(catId);
   if (d.list.length) return `Green values include ${d.list.map((x) => x.label).join(" + ")}. Change this in ${settingsPlace()}.`;
   const waiting = DISCOUNT_EVENTS.find((e) => (e.categories || []).includes(catId));
-  if (waiting) return `Normal values. ${waiting.name} is on: apply its ${eventOff(waiting)} from the banner or settings.`;
+  if (waiting) return `Normal values. ${waiting.name} is on: apply its ${eventOff(waiting)} ${inPlan ? "in " + settingsPlace() : "from the banner or settings"}.`;
   if (catId === "helpers") return "Helper upgrades cost Gems and are instant. Gold Pass boosts don't apply.";
   if (S.gp && GOLD_PASS_EXCLUDED.includes(catId)) return "Normal values. Gold Pass boosts don't apply to equipment.";
   return "Normal values. Set your Gold Pass boost in " + settingsPlace() + ".";
@@ -711,16 +714,16 @@ function discountSummary(catId) {
 const gpSel = $("#gpSel"), eventToggles = $("#eventToggles"), hja = $("#hja");
 function saveChoice(key, value) { try { localStorage.setItem(key, value); } catch {} }
 function setGoldPass(pct) { S.gp = GOLD_PASS_STEPS.includes(pct) ? pct : 0; saveChoice("cr.gp", JSON.stringify({pct: S.gp, season: seasonKey()})); render(); }
-function setEventDiscount(name, on) { if (on) S.events.add(name); else S.events.delete(name); saveChoice("cr.events", JSON.stringify([...S.events])); render(); }
+function setEventDiscount(name, on) { S.events.delete((on ? "-" : "") + name); S.events.add((on ? "" : "-") + name); saveChoice("cr.events", JSON.stringify([...S.events])); render(); }
 eventToggles.innerHTML = DISCOUNT_EVENTS.map((e, i) => `<label class="chk"><input type="checkbox" data-event="${i}"> Apply ${esc(e.name)} (${esc(eventOff(e))})</label>`).join("");
 hja.innerHTML = DISCOUNT_EVENTS.map((e, i) => `<button type="button" class="hja-btn" data-event="${i}" aria-pressed="false"></button>`).join("");
 gpSel.onchange = () => { if (gpSel.value !== "plan") return setGoldPass(+gpSel.value); localStorage.removeItem("cr.gp"); render(); };
 eventToggles.onchange = (ev) => { const i = ev.target?.dataset?.event; if (i !== undefined) setEventDiscount(DISCOUNT_EVENTS[+i].name, ev.target.checked); };
-hja.onclick = (ev) => { const b = ev.target?.closest?.("button[data-event]"); if (b) { const e = DISCOUNT_EVENTS[+b.dataset.event]; setEventDiscount(e.name, !S.events.has(e.name)); } };
+hja.onclick = (ev) => { const b = ev.target?.closest?.("button[data-event]"); if (b) { const e = DISCOUNT_EVENTS[+b.dataset.event]; setEventDiscount(e.name, !eventOn(e)); } };
 function syncDiscountControls() {
-  eventToggles.querySelectorAll("input[data-event]").forEach((c) => (c.checked = S.events.has(DISCOUNT_EVENTS[+c.dataset.event].name)));
+  eventToggles.querySelectorAll("input[data-event]").forEach((c) => (c.checked = eventOn(DISCOUNT_EVENTS[+c.dataset.event])));
   hja.querySelectorAll("button[data-event]").forEach((b) => {
-    const e = DISCOUNT_EVENTS[+b.dataset.event], on = S.events.has(e.name), named = DISCOUNT_EVENTS.length > 1 ? " " + e.name : "";
+    const e = DISCOUNT_EVENTS[+b.dataset.event], on = eventOn(e), named = DISCOUNT_EVENTS.length > 1 ? " " + e.name : "";
     b.textContent = on ? `Applied${named} ✓` : `Apply${named}`;
     b.setAttribute("aria-pressed", String(on));
     b.setAttribute("aria-label", `${on ? "Stop applying" : "Apply"} ${e.name} ${eventOff(e)}`);

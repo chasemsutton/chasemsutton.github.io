@@ -11,7 +11,7 @@
 <title>Clash Reference</title>
 <link rel="stylesheet" href="style.css?v=planner2">
 <link rel="icon" href="crest.svg">
-<link rel="stylesheet" href="planner.css?v=36">
+<link rel="stylesheet" href="planner.css?v=37">
 </head>
 <body>
 <div class="top">
@@ -21,19 +21,6 @@
   <h1 id="title">Clash Reference</h1>
   <button id="settingsBtn" class="gear" aria-label="Settings" aria-controls="settings" aria-expanded="false">TH<span id="thBadge"></span></button>
 </header>
-<!-- Event schedule: app.js shows each banner only between its start and end (inclusive).
-     Dates as YYYY-MM-DD use the visitor's local day; add a time (2026-11-15T08:00:00Z) for an exact cut-off.
-     costMultiplier/timeMultiplier (e.g. 0.5 = 50% off) are the share paid; "categories" lists the category ids
-     (data/categories.json) the discount covers. Visitors switch an event's discount on from the banner or settings.
-     Omit all three for events that don't discount.
-     Edit only this list for events. See CHECK_FOR_CHANGES.md section 5. Check with: node scripts/test-events.cjs -->
-<script type="application/json" id="events">
-[
-  {"name": "Hammer Jam", "start": "2026-11-01", "end": "2026-11-15", "costMultiplier": 0.5, "timeMultiplier": 0.5,
-   "categories": ["elixir", "dark", "super", "espells", "dspells", "siege", "heroes", "pets", "squads", "defenses", "traps", "army", "resource", "walls", "townhall"],
-   "banner": "Hammer Jam (Nov 1–15): 50% off upgrade costs & times in the Home Village."}
-]
-</script>
 <div class="hj" id="hj" hidden><span class="hjt" id="hjt"></span><span class="hja" id="hja"></span><button class="hjc" id="hjc" type="button" aria-label="Show full note" aria-expanded="false" hidden>&#9662;</button></div>
 <div id="gsearch" class="gsearch" role="search" hidden>
   <input id="gq" type="search" placeholder="Search everything (try aq, rc, xbow)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" role="combobox" aria-label="Search troops, spells, heroes and buildings" aria-autocomplete="list" aria-controls="gresults" aria-expanded="false">
@@ -94,12 +81,13 @@
 <script src="village-model.js?v=20"></script>
 <script src="history.js?v=4"></script>
 <script src="schedule.js?v=17"></script>
-<script src="forecast.js?v=3"></script>
+<script src="events.js?v=1"></script>
+<script src="forecast.js?v=4"></script>
 <script src="journey.js?v=3"></script>
 <script src="archive.js?v=2"></script>
 <script src="sync.js?v=3"></script>
 <script src="cloud.js?v=19"></script>
-<script src="planner.js?v=44"></script>
-<script src="app.js?v=planner8"></script>
+<script src="planner.js?v=45"></script>
+<script src="app.js?v=planner9"></script>
 </body>
 </html>

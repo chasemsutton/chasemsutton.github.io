@@ -165,7 +165,7 @@ export async function fileUploads(env, t) {
 // Rebuild what each destination will hear about one village. A later save wins.
 async function requeue(sql, owner, { tag, rev, raw, saved, rows }, hooks, t, unsent = []) {
   if (!hooks.length) return;
-  const alerts = upcoming(raw, saved, t, rows);
+  const alerts = upcoming(raw, saved, t, rows, JSON.parse(hooks[0].settings).zone);
   for (const { id, settings } of hooks) {
     const old = unsent.find((q) => q.hook === id);
     const jobs = queue(alerts, raw, JSON.parse(settings), t, old ? JSON.parse(old.jobs) : []);

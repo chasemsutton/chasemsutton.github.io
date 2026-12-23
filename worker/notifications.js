@@ -1,5 +1,6 @@
 import "../clash/village-model.js";
 import "../clash/schedule.js";
+import "../clash/events.js";
 import "../clash/forecast.js";
 import catalog from "../clash/data/planner.json" with { type: "json" };
 
@@ -87,17 +88,16 @@ export function checkSettings(input) {
 
 // ---- what will happen ----
 // Everything the village's export and plan say is coming up, before anyone's choices.
-export function upcoming(raw, saved, now, list) {
+// `zone` is where an event's days start and end.
+export function upcoming(raw, saved, now, list, zone = "UTC") {
   const rows = F.inventory(raw, catalog, saved, list),
     alerts = [];
   if (rows.filter((r) => r.end).length > 64) return alerts;
-  const savings = saved.goldPass?.length
+  const pass = saved.goldPass?.length
     ? B.goldPassDiscount(saved.goldPass)
     : (at) => (saved.pass?.season === B.goldPassSeason(at) ? saved.pass.pct : 0);
-  const costAt = (g, start) => {
-    const pct = F.noPass.includes(g.r.category) ? 0 : savings(start);
-    return F.price(catalog[g.id]?.levels[g.target], { cost: 1 - pct / 100, time: 1 - pct / 100 });
-  };
+  const sales = F.sales(GAME_EVENTS, zone);
+  const costAt = (g, start) => F.price(catalog[g.id]?.levels[g.target], F.savings(g.r.category, start, pass, sales));
   for (const builder of [false, true]) {
     const list = rows.filter((r) => r.builder === builder),
       base = builder ? "builder" : "home";

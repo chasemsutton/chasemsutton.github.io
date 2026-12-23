@@ -504,13 +504,27 @@ const Planner = (() => {
     }
     return B.goldPassSeason(time) === B.goldPassSeason(Date.now() / 1000) ? loadGoldPass() : 0;
   }
-  function price(u, category, goldPass = goldPassAt()) {
+  const sales = F.sales(GAME_EVENTS);
+  // What an upgrade costs if it starts at `at`. Null gives the normal price.
+  function price(u, category, at = Date.now() / 1000) {
     if (!u) return null;
-    const { costs, seconds } = F.price(u, discountsFor(category, goldPass));
+    const off = at === null ? { from: [] } : F.savings(category, at, goldPassAt, sales);
+    const { costs, seconds } = F.price(u, off);
     const time = seconds === null ? "Time unknown" : seconds ? fmtDuration(seconds) : "Instant";
-    const pass = GOLD_PASS_EXCLUDED.includes(category) ? 0 : goldPass;
-    return { costs, seconds, pass, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time,
-      ...(pass ? [`Gold Pass ${pass}%`] : [])].join(" · ") };
+    return { costs, seconds, from: off.from, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time, ...off.from].join(" · ") };
+  }
+  // This base's discount events that are on or still to come.
+  const salesAhead = () => sales.filter(s => s.end > Date.now() / 1000 && s.categories.some(c => c.startsWith("bb") === builder));
+  function salePanel(list) {
+    const percent = n => Math.round(100 - n * 100) + "% off";
+    return salesAhead().map(s => {
+      const last = railDate.format((s.end - 1) * 1000), count = list.filter(g => g.start && F.covers(s, g.r.category, g.start)).length;
+      const off = s.cost === s.time ? percent(s.cost) + " cost and time"
+        : [s.cost < 1 && percent(s.cost) + " cost", s.time < 1 && percent(s.time) + " time"].filter(Boolean).join(" · ");
+      return `<section class="vp-panel vp-sale"><div class="vp-line"><span><strong>${esc(s.name)}</strong>
+        <small>${s.start > Date.now() / 1000 ? `${railDate.format(s.start * 1000)} – ${last}` : `On now, through ${last}`} · ${off}</small></span>
+        <small>${count ? `${fmt(count)} planned upgrade${count === 1 ? "" : "s"} start${count === 1 ? "s" : ""} during it` : "Nothing planned starts during it"}</small></div></section>`;
+    }).join("");
   }
   const chevron = '<svg class="vp-job-arrow" width="9" height="14" viewBox="0 0 9 14" aria-hidden="true"><path d="M1.5 1.5 7 7l-5.5 5.5"/></svg>';
   // The weekday is enough within a week; later finishes add the date.
@@ -569,7 +583,9 @@ const Planner = (() => {
   // One builder: the upgrade it is on, the one planned after it, and when it is free.
   function jobCard(r) {
     const { now } = overviewBoard, start = r.startedAt || current().timestamp;
-    const duration = r.startedAt ? 0 : price(catalog[r.id]?.levels[r.level + 1], r.category, 0)?.seconds;
+    // Exports don't say when it started. Its price around then gives the length it probably had.
+    const length = at => price(catalog[r.id]?.levels[r.level + 1], r.category, at)?.seconds, about = r.startedAt ? 0 : length(start);
+    const duration = about && length(r.workEnd - about);
     const next = nextJob(r), ready = r.end <= now, i = overviewBoard.cards.indexOf(r);
     const waiting = ready && next && next.start > now;
     // The price sits under the next upgrade, then moves onto Start once it can begin.
@@ -639,7 +655,7 @@ const Planner = (() => {
   const emptyPlan = () => '<div class="vp-empty">No upgrades queued.<a href="#/village/plan/edit" data-add>Add upgrades →</a></div>';
   const forecast = (list, upcoming, now = Math.floor(Date.now() / 1000)) => F.schedule({
     raw: current(), rows, plan: active.plan, boosts: active.boosts, builder, catalog,
-    costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, goldPassAt(start)),
+    costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, start),
   }, list, upcoming, now);
   function overview() {
     const list = visible(),
@@ -665,7 +681,7 @@ const Planner = (() => {
       <span class="vp-portrait">${hall.image ? img(hall.image, "", "lv") : ""}<img src="crest.svg" alt=""></span>
     </section>
     <div class="vp-columns">
-      <div>${timerCard(cards) || queue}${boostPanel(overviewBoard)}${goldPassPanel()}${timerCard(cooldowns(list), true)}</div>
+      <div>${timerCard(cards) || queue}${salePanel(upcoming)}${boostPanel(overviewBoard)}${goldPassPanel()}${timerCard(cooldowns(list), true)}</div>
       <div>${cards.length ? queue : ""}
         <section class="vp-panel">${heading("Level progress", `<small>${max} / ${sum(known)} at cap</small>`)}
           ${[...new Set(known.map((r) => r.group))].map((k) => {
@@ -678,7 +694,7 @@ const Planner = (() => {
       </div>
     </div>`;
   }
-  const goals = (plan = active.plan) => F.goals(rows, plan, builder, catalog, (level, category) => price(level, category, 0));
+  const goals = (plan = active.plan) => F.goals(rows, plan, builder, catalog, (level, category) => price(level, category, null));
   const shortDate = (time) => finishDate.format(time * 1000);
   const railDate = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"});
   const railWeekday = new Intl.DateTimeFormat(undefined, {weekday: "short"});
@@ -1201,8 +1217,11 @@ const Planner = (() => {
     const events = eventsForBase().filter(e => e.end > now);
     const { from, past } = board;
     const position = (start,end) => `left:calc(var(--day) * ${(Math.max(start,from)-from)/86400});width:calc(var(--day) * ${(end-Math.max(start,from))/86400})`;
-    const bands = events.map(e => `<span class="vp-band" style="${position(e.start,e.end)}"></span>`).join("");
-    const names = events.map(e => `<button data-event="${e.i}" title="${esc(e.name)} · ${shortDate(e.start)} – ${shortDate(e.end)}" style="${position(e.start,e.end)}">${esc(e.name)}</button>`).join("");
+    const deals = salesAhead();
+    const bands = events.map(e => `<span class="vp-band" style="${position(e.start,e.end)}"></span>`).join("")
+      + deals.map(s => `<span class="vp-band vp-deal" style="${position(s.start,s.end)}"></span>`).join("");
+    const names = events.map(e => `<button data-event="${e.i}" title="${esc(e.name)} · ${shortDate(e.start)} – ${shortDate(e.end)}" style="${position(e.start,e.end)}">${esc(e.name)}</button>`).join("")
+      + deals.map(s => `<span class="vp-deal" title="${esc(s.name)} · ${shortDate(s.start)} – ${shortDate(s.end)}" style="${position(s.start,s.end)}">${esc(s.name)}</span>`).join("");
     let conflicts = 0;
     const lines = lanes.map((lane, i) => {
       const free = lane.jobs.at(-1)?.end;
@@ -1258,7 +1277,7 @@ const Planner = (() => {
     for (const source of document.querySelectorAll(".vp [data-drag]"))
       source.addEventListener("touchmove", preventHeldScroll, { passive:false, signal:chartEvents.signal });
     const canvas = scroll.firstElementChild, axis = $(".vp-axis>div+div",scroll);
-    const labels = [...scroll.querySelectorAll(".vp-names button")];
+    const labels = [...scroll.querySelectorAll(".vp-names>div+div>*")];
     let width, day, step, px, extent, first, origin;
     const stamp = i => {
       const date = new Date(origin);
@@ -1306,7 +1325,7 @@ const Planner = (() => {
       if (step >= 86400) anchor.setHours(0,0,0,0);
       else anchor.setHours(Math.floor(anchor.getHours()/(step/3600))*(step/3600),0,0,0);
       origin = anchor.getTime();
-      extent = Math.max(target + width*4, (Math.max(board.end,...eventsForBase().map(e => e.end))-board.from)/86400*day + width);
+      extent = Math.max(target + width*4, (Math.max(board.end,...[...eventsForBase(), ...salesAhead()].map(e => e.end))-board.from)/86400*day + width);
       canvas.style.setProperty("--chart",extent+"px");
       canvas.style.setProperty("--day",day+"px");
       canvas.style.setProperty("--tick",px+"px");
@@ -1427,7 +1446,7 @@ const Planner = (() => {
     showCard(block, `${artwork(g.r, g.target - 1, false)}
       <div><strong>${isMerge(g) ? "Merge " : ""}${esc(g.r.name)} <em>→</em> ${g.target}</strong>
         <small title="${shortDate(g.start)} – ${shortDate(g.end)}">${when}</small>
-        ${g.live ? "<small>In progress</small>" : `<span class="vp-cost-line">${gameCost(g.cost)}${g.cost.pass ? `<small>Gold Pass ${g.cost.pass}%</small>` : ""}</span>`}</div>
+        ${g.live ? "<small>In progress</small>" : `<span class="vp-cost-line">${gameCost(g.cost)}${g.cost.from.map(s => `<small>${esc(s)}</small>`).join("")}</span>`}</div>
       ${g.live ? g.r.startedAt ? button("undo-start", "Undo start", g.r.started) : ""
         : lane ? `<span class="vp-over vp-assign"><span aria-hidden="true"><b>B<span class="vp-long">uilder </span>${lane}</b>${glyph('<path d="m7 10 5 5 5-5"/>', 14)}</span><select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select></span>` : ""}
       <span class="vp-tools-row"><button class="vp-tool" data-add-after="${g.r.id}-${g.target}" aria-label="Add an upgrade${lane ? ` to Builder ${lane}` : ""}" title="Add an upgrade${lane ? ` to Builder ${lane}` : ""}">${plusIcon}</button>
@@ -1478,12 +1497,12 @@ const Planner = (() => {
     gatherChoices();
     return `<h1 class="vp-sr">Edit plan</h1>
       <div class="vp-planner">${timeline()}${dock()}</div>
-      <div class="vp-columns">${resourcePanel()}<div>${boostPanel(board)}${goldPassPanel()}</div></div>
+      <div class="vp-columns">${resourcePanel()}<div>${salePanel(list)}${boostPanel(board)}${goldPassPanel()}</div></div>
       ${gearQueue()}
       ${others.length ? `<details class="vp-panel vp-all"><summary>Other upgrades (${others.length})</summary>
         ${others.map(g => goalRow(g,true)).join("")}</details>` : ""}
       ${note(`Tap a bar for details, or hold it for half a second to move it. Pinch to zoom, and scroll sideways for ${board.from < board.now ? "finished upgrades and " : ""}later dates. Red bars need something that isn’t ready at the planned start.`)}
-      ${note(`Dates and costs are a forecast from your ${dates(current().timestamp)} export. Costs use the Gold Pass savings at each upgrade’s start. Builder numbers are planning slots. Import again to confirm progress.`)}`;
+      ${note(`Dates and costs are a forecast from your ${dates(current().timestamp)} export. Costs and times count the Gold Pass and events on at each upgrade’s start. Builder numbers are planning slots. Import again to confirm progress.`)}`;
   }
   /* My plan → Progress: what the plan has done, what it is doing and what is left. */
   const planView = () => ["progress", "edit"].find(v => v === location.hash.split("/")[3]);
@@ -2528,7 +2547,7 @@ const Planner = (() => {
       scroll.scrollIntoView({block:"center"});
       return;
     }
-    const event = e.target.closest("[data-event]");
+    const event = e.target.closest(".vp [data-event]");
     if (event) return editEvent(+event.dataset.event);
     const scale = e.target.closest("[data-zoom]");
     if (scale) {

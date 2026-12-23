@@ -28,6 +28,8 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 /* An event banner goes above the title, so the title and search share a row. */
 .vp-ref .top>#vp-header{order:-2}
 .vp-ref .top>#hj{order:-1}
+/* The plan and its prices already count the event. */
+:is(.vp-mode,.vp-ref) .hja{display:none}
 .vp-ref .top>.bar{grid-column:2;display:flex;gap:4px;min-height:56px;padding:6px 16px 6px 0;background:none;border:0;box-shadow:none}
 .vp-ref .top>.gsearch{grid-column:3;padding:6px 0;background:none;border:0}
 .vp-ref .bar h1{text-align:left;font:800 22px/1.2 "Segoe UI",system-ui,sans-serif;letter-spacing:-.4px;text-transform:none;color:var(--text)}
@@ -556,8 +558,13 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-track>div+div{position:relative;margin-inline:var(--pad)}
 .vp-axis span{position:absolute;top:50%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;line-height:1.2}
 .vp-axis span small{display:inline;font-size:inherit;font-weight:inherit}
-.vp-names button{position:absolute;max-width:260px;min-width:96px;padding:3px 8px;background:#393552;border:1px solid #7767b5;color:#e0d9ff;font-size:12px;text-overflow:ellipsis;overflow:hidden;text-align:left;white-space:nowrap;border-radius:6px}
+.vp-names>div+div>*{position:absolute;max-width:260px;min-width:96px;padding:3px 8px;background:#393552;border:1px solid #7767b5;color:#e0d9ff;font-size:12px;text-overflow:ellipsis;overflow:hidden;text-align:left;white-space:nowrap;border-radius:6px}
 .vp-band{position:absolute;inset-block:0;background:#ad95ff1c;border-inline:2px dotted #baacffad;pointer-events:none}
+.vp-band.vp-deal{background:#ffbd5314;border-color:#ffbd5380}
+.vp-names .vp-deal{max-width:none;background:#4a3712;border-color:#a87a26;color:#ffdf9f}
+.vp-sale .vp-line{border:0;gap:14px}
+.vp-sale .vp-line>span{flex:1}
+.vp-sale .vp-line>small{max-width:45%;text-align:right}
 .vp button.vp-conflict{box-shadow:none;background:linear-gradient(120deg,#e1535d,#b82641);color:white}
 .vp-warning{color:#ff939e}
 .vp-merge-warning{background:#e1535d14}

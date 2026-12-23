@@ -41,6 +41,31 @@ globalThis.VillageForecast = (() => {
       seconds: Number.isFinite(level.seconds) ? Math.round(level.seconds * time) : null,
     };
   }
+  // Events that make upgrades cheaper or faster, as times. A date without a time is that whole
+  // day in `zone`, or on this device.
+  function sales(list, zone) {
+    const moment = (value, days) => {
+      const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)?.slice(1).map(Number);
+      if (!date) return Date.parse(value) / 1000;
+      const [y, m, d] = [date[0], date[1] - 1, date[2] + days];
+      return zone ? B.wallToUnix(Date.UTC(y, m, d) / 1000, B.wallClock(zone)) : new Date(y, m, d).getTime() / 1000;
+    };
+    return list.filter(e => e.costMultiplier < 1 || e.timeMultiplier < 1).map(e => ({
+      name: e.name, categories: e.categories || [], cost: e.costMultiplier ?? 1, time: e.timeMultiplier ?? 1,
+      start: moment(e.start, 0), end: moment(e.end, 1),
+    }));
+  }
+  const covers = (sale, category, time) => time >= sale.start && time < sale.end && sale.categories.includes(category);
+  // What an upgrade that starts at `time` saves. `pass` is the Gold Pass boost by then.
+  // They multiply: 50% off with a 20% boost is 60% off.
+  function savings(category, time, pass, sales) {
+    const boost = noPass.includes(category) ? 0 : pass(time), on = sales.filter(s => covers(s, category, time));
+    return {
+      cost: on.reduce((n, s) => n * s.cost, 1 - boost / 100),
+      time: on.reduce((n, s) => n * s.time, 1 - boost / 100),
+      from: [...(boost ? [`Gold Pass ${boost}%`] : []), ...on.map(s => s.name)],
+    };
+  }
   // One base's planned upgrades with their status. `i` is the place in the saved plan.
   function goals(rows, plan, builder, catalog, costOf = price) {
     const hall = rows.find(r => r.id === M.hallId(builder))?.level || 0;
@@ -69,5 +94,5 @@ globalThis.VillageForecast = (() => {
   // The first planned upgrade on the same builder, Laboratory or Pet House.
   const following = (board, r) => board.lanes.find(l => l.name === r.worker)?.jobs.find(j => !j.live);
 
-  return { noPass, inventory, carry, hints, price, goals, copies, towerReady, schedule, following };
+  return { inventory, carry, hints, price, sales, covers, savings, goals, copies, towerReady, schedule, following };
 })();
