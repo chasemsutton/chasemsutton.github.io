@@ -664,25 +664,37 @@ body:has(.vp-dialog[open]){overflow:hidden}
 #vp-road-info>div>b{flex:none}
 #vp-road-info span{color:var(--quiet)}
 #vp-day{container-type:inline-size;padding:16px var(--space) 18px;border-top:1px solid var(--line);background:#1c1f25}
-.vp-day-head{display:flex;justify-content:space-between;align-items:start;gap:12px;min-height:42px}
-.vp-day-head h3{margin:0;font-size:17px}
-.vp-day-head button{padding:6px 11px;font-size:13px;flex:none}
+.vp-day-head{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:42px}
+.vp-day-head h3{margin:0;flex:1;min-width:0}
+.vp .vp-day-head [data-day-toggle]{position:relative;width:100%;padding:0 0 0 20px;border:0;border-radius:4px;background:none;text-align:left}
+[data-day-toggle]:before{content:"";position:absolute;left:3px;top:7px;width:7px;height:7px;border:solid var(--gold);border-width:0 2px 2px 0;transform:rotate(45deg)}
+[data-day-toggle][aria-expanded=false]:before{transform:rotate(-45deg)}
+[data-day-toggle] b{display:block;font-size:17px;font-weight:700}
+.vp-day-head [data-today]{padding:6px 11px;font-size:13px;flex:none}
 .vp-day-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
 .vp-day-stats b{font-size:24px;line-height:1.1;font-variant-numeric:tabular-nums}
-.vp-day-heroes,.vp-day-busy{display:grid;gap:8px 10px}
-/* One row where every hero fits, otherwise two even ones. */
-.vp-day-heroes{grid-template-columns:repeat(var(--half),minmax(0,1fr))}
-.vp-day-busy{grid-template-columns:repeat(2,minmax(0,1fr))}
-.vp-day-heroes>span,.vp-day-busy>div,.vp-day-busy>div>span{display:flex;align-items:center;gap:6px;min-width:0;font-variant-numeric:tabular-nums}
-.vp-day-busy>div{height:32px;line-height:16px;color:#7d818c}
-.vp-day-busy>div>span{color:var(--quiet)}
+.vp-day-heroes{display:grid;grid-template-columns:repeat(var(--all),minmax(0,50px));justify-content:space-between;gap:8px}
+.vp-day-heroes>span{position:relative}
+.vp-day-heroes .vp-art{border-radius:9px}
+.vp-day-heroes .vp-art-image{padding:1px}
+.vp-day-heroes .vp-levels{left:2px;right:2px;bottom:2px}
+.vp .vp-day-heroes .vp-level{min-width:18px;height:18px;padding:0 2px;border-width:1.5px;border-radius:4px;font-size:12px}
+.vp-day-heroes em{position:absolute;top:3px;right:4px;font:800 12px/1 "Segoe UI",sans-serif;color:#8ff5df;text-shadow:0 1px 2px #000,0 0 3px #000,0 0 3px #000}
+.vp-day-busy{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:12px}
+.vp-day-busy>div{display:flex;align-items:center;justify-content:center;height:50px;border:1px dashed #3a3f4a;border-radius:8px;overflow:hidden;color:#7d818c;font-size:13px}
+.vp-day-busy>div:empty{border-color:transparent}
+.vp-day-busy>div:has(>.vp-bar-content){border:0}
+.vp-day-busy .vp-bar-content{display:grid;grid-template-columns:38px minmax(0,1fr);align-content:center;gap:2px 8px;width:100%;height:100%;padding:0 6px;background:linear-gradient(115deg,#ffcc70,#f5ac46);color:#392408}
+.vp-day-busy .vp-bar-content>.vp-art{grid-row:span 2}
+.vp-day-busy .vp-bar-content>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:17px}
+.vp-day-busy .vp-bar-content>span:last-child{display:flex;align-items:center;gap:5px;height:21px}
+.vp .vp-day-busy .vp-level-target{height:20px;min-width:22px;font-size:13px;border-width:1.5px;border-radius:5px}
+.vp-day-busy .vp-bar-arrow{line-height:20px}
+@container (width < 310px){.vp .vp-day-heroes .vp-level{height:15px;min-width:15px;padding:0 1px;border-width:1px;font-size:10px}}
 @container (width >= 620px){
-  .vp-day-heroes{grid-template-columns:repeat(var(--all),minmax(0,110px))}
+  .vp-day-heroes{justify-content:start;gap:12px}
   .vp-day-busy{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
-.vp-day-heroes em{font-style:normal;font-size:12px;font-weight:700;color:#7fdcc9}
-.vp-day-busy{margin-top:12px;font-size:13px;color:var(--quiet)}
-#vp-day .vp-icon{width:30px;height:30px;flex:none}
 .vp-goal{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:4px 12px;padding:11px var(--space);border-top:1px solid var(--line)}
 .vp-goal .vp-art{width:36px;height:36px;grid-row:span 2}
 .vp-goal .vp-art-image,.vp-chapters .vp-art-image{padding:2px}

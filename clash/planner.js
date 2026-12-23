@@ -1560,21 +1560,23 @@ const Planner = (() => {
   function dayPanel() {
     const own = visible(), heroes = own.filter((r, i) => ["heroes", "bbheroes"].includes(r.category) && own.findIndex(x => x.id === r.id) === i);
     const levels = at => J.levelsAt(own, road.applied, road.pending, at, catalog), allowed = new Map();
-    const lanes = road.lanes.filter(l => l.jobs.length), columns = heroes.length > 3 ? Math.ceil(heroes.length / 2) : heroes.length;
+    const lanes = road.lanes.filter(l => l.jobs.length), open = !localStorage.getItem("cr.dayClosed");
     road.day = { heroes, levels, lanes, present: levels(road.now), chips: new Map(),
       allowed: hall => allowed.get(hall) || allowed.set(hall, J.allowed(hall, builder, catalog)).get(hall) };
-    return `<div class="vp-day-head"><div><h3></h3><small></small></div><button type="button" data-today aria-label="Back to today">Today</button></div>
-      <div class="vp-day-stats">${"<div><b></b><small></small></div>".repeat(3)}</div>
-      ${heroes.length ? `<div class="vp-day-heroes" style="--all:${heroes.length};--half:${columns}">${heroes.map(r =>
-        `<span title="${esc(r.name)}">${icon(r)}<b></b><em></em></span>`).join("")}</div>` : ""}
-      ${lanes.length ? `<div class="vp-day-busy">${lanes.map(l => `<div title="${esc(l.name)}"></div>`).join("")}</div>` : ""}`;
+    return `<div class="vp-day-head"><h3><button type="button" data-day-toggle aria-expanded="${open}" aria-controls="vp-day-body"><b></b><small></small></button></h3><button type="button" data-today aria-label="Back to today">Today</button></div>
+      <div id="vp-day-body" ${open ? "" : "hidden"}><div class="vp-day-stats">${"<div><b></b><small></small></div>".repeat(3)}</div>
+      ${heroes.length ? `<div class="vp-day-heroes" style="--all:${heroes.length}">${heroes.map(r =>
+        `<span title="${esc(r.name)}">${artwork(r, r.level, false)}<em></em></span>`).join("")}</div>` : ""}
+      ${lanes.length ? `<div class="vp-day-busy">${lanes.map(l => `<div title="${esc(l.name)}"></div>`).join("")}</div>` : ""}</div>`;
   }
   // One element per upgrade, kept while the page is open so its picture loads once.
   function dayChip(j) {
     const { chips } = road.day;
     if (!chips.has(j)) {
-      const el = document.createElement("span");
-      el.innerHTML = `${icon(j.r)}<span>${esc(j.r.name)} →&nbsp;${j.target}</span>`;
+      const el = document.createElement("div");
+      el.className = "vp-bar-content";
+      el.innerHTML = `${artwork(j.r, j.target - 1, false)}<b>${esc(j.r.name)}</b><span><span class="vp-bar-arrow" aria-hidden="true">→</span>${
+        levelSquare(j.target, `vp-level-target ${capColor(j.r, j.target)}`, "After upgrade")}</span>`;
       for (const image of el.querySelectorAll("img")) {
         image.onerror = () => image.remove();
         image.decoding = "sync";
@@ -1588,16 +1590,17 @@ const Planner = (() => {
     const { heroes, levels, lanes, present, allowed } = road.day, box = $("#vp-day");
     const top = l => Math.max(0, ...[...(l || [])].filter(([, n]) => n > 0).map(([level]) => level));
     const state = levels(at), hall = top(state.get(M.hallId(builder))), days = Math.round(Math.abs(at - road.now) / 86400);
+    const write = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+    write(box.querySelector("h3 b"), today ? "Your village today" : "Your village on " + new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }));
+    write(box.querySelector("h3 small"), today ? "Drag the slider to look back or ahead"
+      : at > road.now ? days ? `In ${dayCount(0, days * 86400)}` : "Later today" : days ? `${dayCount(0, days * 86400)} ago` : "Earlier today");
+    box.querySelector("[data-today]").hidden = today;
+    if ($("#vp-day-body").hidden) return;
     // Get the other pictures ready on the first move, before the slider reaches them.
     if (!today && !road.day.warm) {
       road.day.warm = true;
       for (const l of lanes) l.jobs.forEach(dayChip);
     }
-    const write = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-    write(box.querySelector("h3"), today ? "Your village today" : "Your village on " + new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }));
-    write(box.querySelector(".vp-day-head small"), today ? "Drag the slider to look back or ahead"
-      : at > road.now ? days ? `In ${dayCount(0, days * 86400)}` : "Later today" : days ? `${dayCount(0, days * 86400)} ago` : "Earlier today");
-    box.querySelector("[data-today]").hidden = today;
     let busy = 0;
     box.querySelectorAll(".vp-day-busy>div").forEach((slot, i) => {
       const job = lanes[i].jobs.find(j => (j.start < at || !today && j.start === at) && j.end > at), chip = job && dayChip(job);
@@ -1614,7 +1617,7 @@ const Planner = (() => {
     });
     box.querySelectorAll(".vp-day-heroes>span").forEach((el, i) => {
       const level = top(state.get(heroes[i].id)), change = level - top(present.get(heroes[i].id));
-      write(el.querySelector(":scope>b"), String(level || "–"));
+      write(el.querySelector(".vp-level"), String(level || "–"));
       write(el.querySelector("em"), change ? (change > 0 ? "+" : "−") + Math.abs(change) : "");
     });
   }
@@ -2270,6 +2273,15 @@ const Planner = (() => {
     if (past) return inspectPast(past);
     const bar = e.target.closest("[data-road]");
     if (bar) return showRoadBar(bar);
+    const dayToggle = e.target.closest("[data-day-toggle]");
+    if (dayToggle) {
+      const body = $("#vp-day-body");
+      body.hidden = !body.hidden;
+      dayToggle.setAttribute("aria-expanded", String(!body.hidden));
+      if (body.hidden) localStorage.setItem("cr.dayClosed", "1");
+      else localStorage.removeItem("cr.dayClosed");
+      return scrub(+$("#vp-date").value);
+    }
     const roadRange = e.target.closest("[data-road-range]");
     if (roadRange) {
       wholePlan = roadRange.dataset.roadRange === "all";

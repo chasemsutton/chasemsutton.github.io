@@ -81,15 +81,34 @@ try:
         expect(page.locator("#vp-pct")).to_have_text("100%")
         # The village summary keeps its pictures and its size at every date, and never loses progress.
         moves = page.evaluate("""async()=>{const el=document.querySelector('#vp-date'),day=document.querySelector('#vp-day'),
-            kept=[...day.querySelectorAll('.vp-day-heroes img,.vp-day-heroes .vp-icon')],heights=new Set(),shares=[];
+            kept=[...day.querySelectorAll('.vp-day-heroes img,.vp-day-heroes .vp-art')],heights=new Set(),shares=[];
             for(let v=+el.min;v<=+el.max;v+=+el.step){el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));
               await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
               heights.add(Math.round(day.getBoundingClientRect().height));shares.push(parseInt(day.querySelectorAll('.vp-day-stats b')[1].textContent))}
             return {kept:kept.length>0&&kept.every(x=>x.isConnected),heights:[...heights],shares}}""")
         assert moves["kept"] and len(moves["heights"]) == 1 and moves["shares"] == sorted(moves["shares"]), moves
         slide(4)
-        expect(page.locator(".vp-day-busy")).to_contain_text("Barbarian King → 92")
+        king_bar = page.locator(".vp-day-busy .vp-bar-content").filter(has_text="Barbarian King")
+        expect(king_bar.locator(".vp-art .vp-level")).to_have_text("91")
+        expect(king_bar.locator(".vp-level-target")).to_have_text("92")
         expect(page.locator(".vp-day-busy")).to_contain_text("free")
+        # Collapsed, the goals move up and still follow the slider. The choice survives a reload.
+        gap = lambda: page.evaluate("document.querySelector('.vp-goals').getBoundingClientRect().top-document.querySelector('#vp-date').getBoundingClientRect().top")
+        before, toggle = gap(), page.locator("[data-day-toggle]")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(page.locator("#vp-day-body")).to_be_hidden()
+        assert gap() < before - 150, (before, gap())
+        slide(-8)
+        expect(cannon.locator(".vp-pips .vp-on")).to_have_count(0)
+        expect(toggle).to_contain_text("8 days ago")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#vp-day-body")).to_be_hidden()
+        slide(4)
+        toggle.click()
+        expect(page.locator("#vp-day-body")).to_be_visible()
+        expect(page.locator(".vp-day-heroes")).to_contain_text("91+1")
+        expect(king_bar.locator(".vp-level-target")).to_have_text("92")
         slide(-8)
         expect(page.locator("#vp-pct")).to_have_text("0%")
         expect(page.locator(".vp-day-stats")).to_contain_text("1upgrading")
