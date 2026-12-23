@@ -36,7 +36,7 @@ try:
         raw = page.evaluate("VillageModel.demo()")
         raw["tag"] = "#TEST123"
         raw["buildings"] = [{"data": 1000001, "lvl": 17}, {"data": 1000015, "lvl": 1, "cnt": 5},
-                            {"data": 1000064, "lvl": 1}] + [
+                            {"data": 1000064, "lvl": 1}, {"data": 1000007, "lvl": 11}, {"data": 1000068, "lvl": 4}] + [
             {"data": 1000008, "lvl": 15, "timer": n} for n in [180000, 144000, 36000, 7200, 600, 30]]
         raw["heroes"] = [{"data": 28000000, "lvl": 61}]
         raw["pets"] = [{"data": 73000003, "lvl": 6, "timer": 500}]
@@ -189,8 +189,44 @@ try:
         expect(first.locator('[data-v="start"]')).to_have_attribute("aria-label", re.compile(r"^Start Barbarian King, [\d,]+ Dark Elixir$"))
         second.locator("[data-plan-next]").click()
         expect(page.locator("dialog[open]")).to_have_count(1)
+        # A newer export leaves out whoever finished. They keep a card, with Start if something is planned.
+        # It is dated 20 seconds ahead of this device's clock.
+        page.evaluate("testNow+=60000")
+        later = json.loads(json.dumps(raw))
+        later["timestamp"] += 120
+        cannons = [{**b, "timer": b["timer"] - 120} for b in later["buildings"] if b.get("timer", 0) > 120]
+        later["buildings"] = [b for b in later["buildings"] if "timer" not in b] + cannons + [
+            {"data": 1000008, "lvl": 16}]
+        later["units"] = [{**u, "lvl": u["lvl"] + 1, "timer": 0} if u.get("timer") else u for u in later["units"]]
+        for u in later["units"]:
+            if u.get("timer") == 0:
+                del u["timer"]
+        later["pets"][0]["timer"] -= 120
+        page.goto("http://127.0.0.1:8794/#/village/import")
+        page.fill("#vp-json", json.dumps(later))
+        page.click('[data-v="paste"]')
+        expect(page.locator('[data-timers="upgrades"] .vp-title em')).to_have_text("6")  # Running ones only.
+        expect(builders).to_have_count(6)
+        expect(builders.first).to_contain_text("Builder 1")
+        expect(first.locator(".vp-job-now")).to_contain_text("Cannon")
+        expect(first.locator(".vp-time-left")).to_have_text("Ready")
+        expect(research).to_have_count(2)
+        expect(research.nth(0)).to_contain_text("Laboratory")
+        expect(research.nth(0).locator(".vp-job-go")).to_have_text("Plan next upgrade")
+        first.locator('[data-v="start"]').click()
+        expect(first.locator(".vp-job-now")).to_contain_text("Barbarian King")
+        expect(first.locator('[data-v="start"]')).to_have_count(0)
+        expect(builders).to_have_count(6)
+        # With no earlier export to say what they did last, the card says they are free.
+        later["tag"] = "#TEST124"
+        page.goto("http://127.0.0.1:8794/#/village/import")
+        page.fill("#vp-json", json.dumps(later))
+        page.click('[data-v="paste"]')
+        expect(page.locator(".vp-hero [data-rename]")).to_have_text("#TEST124")
+        expect(builders.filter(has_text="Free")).to_have_count(1)
+        expect(research.nth(0).locator(".vp-job-now")).to_have_text("Free")
         assert not errors, errors
         browser.close()
-        print("Overview: six builders in three rows; research below; local-day colors; live progress; individual helpers; grouped equipment; picker scrolling; offline portraits; up next, Start and Undo passed")
+        print("Overview: six builders in three rows; research below; local-day colors; live progress; individual helpers; grouped equipment; picker scrolling; offline portraits; up next, Start and Undo; idle builders and Lab keep a card passed")
 finally:
     server.shutdown()

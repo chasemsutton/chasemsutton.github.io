@@ -139,11 +139,14 @@ globalThis.VillageModel = (() => {
   }
   function carrySeats(before, rows) {
     const seats = [], used = new Set();
-    for (const [old, lane] of before) {
-      const r = rows.filter(r => r.end && !used.has(r) && r.id === old.id && r.builder === old.builder && r.level === old.level)
-        .sort((a,b) => Math.abs(a.end - old.end) - Math.abs(b.end - old.end))[0];
-      if (!r) continue;
-      used.add(r);
+    // The closest finish times go first, so a finished upgrade can't take the number of an
+    // identical one that is still running.
+    const pairs = [...before].flatMap(([old, lane]) =>
+      rows.filter(r => r.end && r.id === old.id && r.builder === old.builder && r.level === old.level)
+        .map(r => ({ old, lane, r, gap: Math.abs(r.end - old.end) }))).sort((a,b) => a.gap - b.gap);
+    for (const { old, lane, r } of pairs) {
+      if (used.has(old) || used.has(r)) continue;
+      used.add(old).add(r);
       seats.push({ id: r.id, builder: r.builder, end: r.end, lane });
     }
     return seats;

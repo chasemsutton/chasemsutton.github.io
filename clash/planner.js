@@ -466,11 +466,36 @@ const Planner = (() => {
     return time - Date.now() / 1000 < 6 * 86400 ? `${day} ${railTime.format(time * 1000)}` : `${day}, ${shortDate(time)}`;
   };
   const nextJob = (r) => F.following(overviewBoard, r);
+  // Exports leave out whoever has nothing running. They keep a card with the last upgrade
+  // they finished, as long as something is planned for them or could be.
+  function idleJobs(schedule) {
+    const built = (id, level = 1) => rows.find(r => r.id === id && r.builder === builder && r.level >= level);
+    const huts = built(1000015) || M.item(catalog, 1000015, false, 1, 1);
+    const places = new Map([...Array.from({ length: schedule.count }, (_, i) => ["Builder " + (i + 1), huts]),
+      ...(builder ? [["Star Lab", built(1000046)]] : [["Laboratory", built(1000007)], ["Pet House", built(1000068)]])]);
+    const possible = new Set(schedule.options.filter(p => catalog[p.r.id]?.levels[p.level + 1]?.seconds > 0 &&
+      M.needs(catalog, { id: p.r.id, builder, target: p.level + 1 }).every(n => built(n.id, n.level))).map(p => B.track(p.r)));
+    const idle = [...places].filter(([worker, place]) => place && !schedule.timers.some(r => r.worker === worker) &&
+      (F.following(schedule, { worker }) || possible.has(worker.replace(/ \d$/, ""))));
+    if (!idle.length) return [];
+    const past = laneHistory(finishedSoFar(schedule.timers).list, schedule);
+    return idle.map(([worker, place]) => {
+      const last = past.get(worker)?.at(-1)?.e;
+      // An export can be a few seconds ahead of this device's clock.
+      const end = Math.min(last?.end || 0, schedule.now);
+      return { ...(last ? { ...entryItem(last), level: last.target - 1 } : { place }), worker, idle: true, end, workEnd: end };
+    });
+  }
+  function lookAhead(list, upcoming) {
+    overviewBoard = forecast(list, upcoming);
+    overviewBoard.timers.sort((a,b) => a.end - b.end);
+    overviewBoard.cards = [...overviewBoard.timers, ...idleJobs(overviewBoard)].sort((a,b) => a.end - b.end);
+  }
   // One builder: the upgrade it is on, the one planned after it, and when it is free.
   function jobCard(r) {
     const { now } = overviewBoard, start = r.startedAt || current().timestamp;
     const duration = r.startedAt ? 0 : price(catalog[r.id]?.levels[r.level + 1], r.category, 0)?.seconds;
-    const next = nextJob(r), ready = r.end <= now, i = overviewBoard.timers.indexOf(r);
+    const next = nextJob(r), ready = r.end <= now, i = overviewBoard.cards.indexOf(r);
     const waiting = ready && next && next.start > now;
     // The price sits under the next upgrade, then moves onto Start once it can begin.
     const startable = ready && next && !waiting, cost = next?.cost?.costs?.length ? gameCost(next.cost) : "";
@@ -483,13 +508,14 @@ const Planner = (() => {
         data-work-start="${start}" data-work-end="${r.workEnd}" data-category="${esc(r.category || "")}" ${ready ? "data-free" : ""} ${waiting ? `data-wait="${next.start}"` : ""}>
       <div class="vp-job-head"><strong class="vp-time-left" data-end="${r.end}"></strong>${r.worker ? `<span class="vp-job-who">${esc(r.worker)}</span>` : ""}</div>
       <div class="vp-job-flow">
-        <div class="vp-job-now" title="${esc(r.name)} → ${r.level + 1}">${artwork(r, ready ? r.level + 1 : r.level, false)}<small>${name(r)}</small></div>
+        ${r.place ? `<div class="vp-job-now" title="${esc(r.worker)} is free"><span class="vp-art">${img(r.place.image, "", "vp-art-image")}</span><small>Free</small></div>`
+          : `<div class="vp-job-now" title="${esc(r.name)} → ${r.level + 1}">${artwork(r, ready ? r.level + 1 : r.level, false)}<small>${name(r)}</small></div>`}
         ${chevron}
         ${next ? `<div class="vp-job-next" title="Next: ${esc(next.r.name)} → ${next.target}">${artwork(next.r, next.target - 1, false)}<small>${name(next.r)}</small>${startable ? "" : cost}</div>`
           : `<div class="vp-job-next">${plan('<b aria-hidden="true">+</b><small>Plan next</small>', "vp-job-plan")}</div>`}
       </div>
       ${foot}
-      <progress max="1" value="0" aria-label="${esc(r.name)} upgrade progress"></progress>
+      <progress max="1" value="0" aria-label="${esc(r.name || r.worker)} upgrade progress"></progress>
     </article>`;
   }
   function timerCard(items, cooldown = false) {
@@ -505,11 +531,11 @@ const Planner = (() => {
         <progress max="1" value="0" aria-label="${esc(r.name)} cooldown progress"></progress>
       </article>`;
     }
-    const workers = items.filter(r => B.track(r) === "Builder"),
-      research = items.filter(r => B.track(r) !== "Builder");
-    return `<section class="vp-panel vp-timers" data-timers="${cooldown ? "cooldowns" : "upgrades"}">${heading(cooldown ? "Cooldowns" : "Upgrades in progress", counter(items))}
+    const crew = r => r.place ? r.worker.startsWith("Builder") : B.track(r) === "Builder";
+    const workers = items.filter(crew), research = items.filter(r => !crew(r));
+    return `<section class="vp-panel vp-timers" data-timers="${cooldown ? "cooldowns" : "upgrades"}">${heading(cooldown ? "Cooldowns" : "Upgrades in progress", counter(cooldown ? items : items.filter(r => r.end > overviewBoard.now)))}
       ${cooldown ? `<div class="vp-timer-grid">${items.map(card).join("")}</div>` :
-        `<div class="vp-timer-grid vp-builders">${workers.map(card).join("")}</div>${research.length ? `<div class="vp-timer-grid vp-research">${research.sort((a,b) => Number(B.track(a) === "Pet House") - Number(B.track(b) === "Pet House")).map(card).join("")}</div>` : ""}`}
+        `<div class="vp-timer-grid vp-builders">${workers.map(card).join("")}</div>${research.length ? `<div class="vp-timer-grid vp-research">${research.sort((a,b) => Number(a.worker === "Pet House") - Number(b.worker === "Pet House")).map(card).join("")}</div>` : ""}`}
       ${note(cooldown ? "Availability estimated from your last export. Import again to confirm." : "Expected times from your last export, scheduled boosts and upgrades you started here. Import again to confirm.")}</section>`;
   }
   function cooldowns(list) {
@@ -547,8 +573,8 @@ const Planner = (() => {
     const known = list.filter((r) => r.cap),
       max = sum(known.filter((r) => r.level >= r.cap));
     const upcoming = goals();
-    overviewBoard = forecast(list, upcoming);
-    const timers = overviewBoard.timers.sort((a,b) => a.end - b.end);
+    lookAhead(list, upcoming);
+    const { timers, cards } = overviewBoard;
     const equipment = B.equipment(upcoming), grouped = new Set(equipment.flatMap(c => c.indices)),
       planned = [...upcoming.filter(g => g.start && !grouped.has(g.i)),
         ...equipment.map(c => ({ ...c, start: upcoming.find(g => g.i === c.indices[0]).start }))]
@@ -564,8 +590,8 @@ const Planner = (() => {
       <span class="vp-portrait">${hall.image ? img(hall.image, "", "lv") : ""}<img src="crest.svg" alt=""></span>
     </section>
     <div class="vp-columns">
-      <div>${timerCard(timers) || queue}${boostPanel(overviewBoard)}${goldPassPanel()}${timerCard(cooldowns(list), true)}</div>
-      <div>${timers.length ? queue : ""}
+      <div>${timerCard(cards) || queue}${boostPanel(overviewBoard)}${goldPassPanel()}${timerCard(cooldowns(list), true)}</div>
+      <div>${cards.length ? queue : ""}
         <section class="vp-panel">${heading("Level progress", `<small>${max} / ${sum(known)} at cap</small>`)}
           ${[...new Set(known.map((r) => r.group))].map((k) => {
             const items = known.filter((r) => r.group === k),
@@ -1775,8 +1801,8 @@ const Planner = (() => {
     }
     // A finished upgrade frees its builder: offer the next one without a reload.
     if (changed && !writing) {
-      overviewBoard = forecast(visible(), goals());
-      $('[data-timers="upgrades"]').outerHTML = timerCard(overviewBoard.timers.sort((a,b) => a.end - b.end));
+      lookAhead(visible(), goals());
+      $('[data-timers="upgrades"]').outerHTML = timerCard(overviewBoard.cards);
       tick();
     }
   }
@@ -1913,12 +1939,12 @@ const Planner = (() => {
     }
     const plan = structuredClone(active.plan);
     if (act === "start") {
-      const r = overviewBoard.timers[i], next = r && nextJob(r);
+      const r = overviewBoard.cards[i], next = r && nextJob(r);
       if (!next || r.end > overviewBoard.now || next.start > overviewBoard.now) return;
       const lane = +r.worker.match(/^Builder (\d+)$/)?.[1] || undefined;
       const started = [...(active.started || []), { id: next.id, builder, target: next.target,
-        start: Math.floor(Date.now() / 1000), seconds: next.cost.seconds, lane, geared: !!next.geared,
-        done: { id: r.id, end: r.workEnd } }];
+        start: Math.max(Math.floor(Date.now() / 1000), current().timestamp), seconds: next.cost.seconds, lane, geared: !!next.geared,
+        ...(!r.idle && { done: { id: r.id, end: r.workEnd } }) }];
       B.claim(plan, next.i, rows);
       await save({ ...active, plan, started });
       toast(`${next.r.name} started${lane ? " on " + r.worker : ""}`, started.length - 1);
@@ -2232,7 +2258,7 @@ const Planner = (() => {
     }
     const upNext = e.target.closest("[data-plan-next]");
     if (upNext) {
-      planNext = { worker: overviewBoard.timers[+upNext.dataset.planNext].worker || "Builder" };
+      planNext = { worker: overviewBoard.cards[+upNext.dataset.planNext].worker || "Builder" };
       location.hash = "#/village/plan/edit";
       return;
     }

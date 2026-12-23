@@ -391,4 +391,9 @@ test("running upgrades keep their builder number across imports", () => {
   assert.deepEqual(seats, [{ id: 1000009, builder: false, end: stamp + 9 * hour, lane: 2 }]);
   after.find(r => r.id === 1000009).lane = 2;
   assert.deepEqual([...B.seats(after, false)].map(([r, n]) => [r.id, n]), [[1000009, 2], [1000012, 1]]);
+  // Three identical upgrades: the finished one leaves the other two where they were.
+  const camps = raw(stamp, [1, 9, 50].map(n => ({ data: 1000000, lvl: 9, timer: n * hour })));
+  const left = raw(stamp + 2 * hour, [{ data: 1000000, lvl: 10 }, ...[48, 6].map(n => ({ data: 1000000, lvl: 9, timer: n * hour }))]);
+  assert.deepEqual(M.carrySeats([...B.seats(camps, false)], left).map(s => [s.lane, s.end]).sort(),
+    [[2, stamp + 8 * hour], [3, stamp + 50 * hour]]);
 });
