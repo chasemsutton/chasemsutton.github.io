@@ -37,14 +37,12 @@ test("random histories rebuild exactly, whichever way they are saved", () => {
     const packed = JSON.parse(text(H.pack(list)));
     assert.equal(text(H.unpack(packed)), text(list));
     let one = null;
-    for (const x of list.slice().reverse()) one = H.merge(one, [x], 400, () => {});
+    for (const x of list.slice().reverse()) one = one ? H.merge(one, [x]) : H.pack([x]);
     assert.equal(text(one), text(packed));
-    // Missing pieces from the middle and the end are filled in; the oldest drop off at the limit.
-    const part = H.pack(list.filter((_, i) => i % 3));
-    assert.equal(text(H.unpack(H.merge(part, packed, 400, () => {}))), text(list));
-    assert.equal(text(H.unpack(H.merge(part, packed, 5, () => {}))), text(list.slice(0, 5)));
-    const full = H.pack(list.slice(0, 5));
-    assert.deepEqual(H.merge(full, packed, 5, assert.fail), full);
+    // Missing pieces from anywhere are filled in, and nothing is packed twice.
+    for (const keep of [(_, i) => i % 3, (_, i) => !(i % 4), (_, i) => i > 6, (_, i) => i < 6, (_, i) => i === 5])
+      assert.equal(text(H.merge(H.pack(list.filter(keep)), packed)), text(packed));
+    assert.equal(H.merge(packed, H.pack(list.slice(3, 7))), packed);
   }
 });
 test("odd keys are plain data and damaged histories are refused", () => {

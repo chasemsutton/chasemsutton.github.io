@@ -5,6 +5,7 @@ const Planner = (() => {
     F = VillageForecast,
     H = VillageHistory,
     J = VillageJourney,
+    A = VillageArchive,
     previewSite = location.hostname === "chasemsutton.github.io";
   let board, zoom = "day", zoomDay, choice = "", picker = null;
   const openSchedules = new Set();
@@ -14,12 +15,11 @@ const Planner = (() => {
     active,
     villages = [],
     rows = [],
-    builder = false,
-    compare = 1;
+    builder = false;
   let error = "",
     loading,
     writing = false;
-  const current = () => active?.exports[0];
+  const current = () => active?.latest;
   const page = () => location.hash.split("/")[2] || "overview";
   const dates = (t) =>
     new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -65,14 +65,11 @@ const Planner = (() => {
     clearTimeout(el.timer);
     el.timer = setTimeout(() => (el.hidden = true), undo != null ? 10000 : 5000);
   }
-  const villageRows = (village) => F.inventory(village.exports[0], catalog, village);
+  const villageRows = (village) => F.inventory(village.latest, catalog, village);
   function select(key, apply = false) {
     active = villages.find((v) => v.tag === key) || villages[0];
     rows = active ? villageRows(active) : [];
-    // Finished upgrades come from the saved exports, so older villages have a past too.
-    runs = [];
-    if (active) ({ runs, journey: active.journey } = J.record(active.exports, active.plan, catalog, active.journey));
-    compare = 1;
+    runs = active?.journey.running || [];
     if (active) {
       localStorage.setItem("cr.current", active.tag);
       if (apply) {
@@ -85,24 +82,82 @@ const Planner = (() => {
       }
     }
   }
-  // Stored villages hold their exports packed. Older ones still hold the whole list.
-  const readAll = () =>
-    new Promise((resolve, reject) => {
-      const req = db.transaction("villages").objectStore("villages").getAll();
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    }).then((all) => all.map((v) => ({ ...v, exports: H.unpack(v.exports) })));
+  // Browser storage. `villages` holds the newest export, the plan and what is running.
+  // `months` holds everything older, a record per village and month: { tag, month, log, exports }.
+  const monthsOf = (tag, from = 0) => IDBKeyRange.bound([tag, from], [tag, Infinity]);
+  const answer = (req) => new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  // The finished upgrades pages show without anyone digging, see VillageArchive.windowStart.
+  async function recentLog(v, changed = new Map()) {
+    const from = A.windowStart(v), stored = await answer(db.transaction("months").objectStore("months").getAll(monthsOf(v.tag, from)));
+    const logs = new Map([...stored.map((m) => [m.month, m.log]), ...[...changed].filter(([m, { log }]) => m >= from && log).map(([m, { log }]) => [m, log])]);
+    return [...logs].sort(([a], [b]) => a - b).flatMap(([, log]) => log);
+  }
+  const readAll = async () => Promise.all((await answer(db.transaction("villages").objectStore("villages").getAll()))
+    .map(async (v) => ({ ...v, journey: { ...v.journey, log: await recentLog(v) } })));
+  const anyVersion = Symbol();
+  // Saves a village and the months that changed together. `change` turns the stored copy into
+  // the new one, or null to remove it. A month without `exports` keeps the ones it has.
+  async function store(tag, version, change, months = new Map()) {
+    const files = await Promise.all([...months].map(async ([month, { log, exports, partial, ...about }]) => ({ month, log,
+      exports: exports && await A.seal(exports), about: { ...(exports !== undefined && { count: exports ? H.times(exports).length : 0 }), ...about } })));
+    let next;
+    await new Promise((ok, fail) => {
+      const tx = db.transaction(["villages", "months"], "readwrite"), filed = tx.objectStore("months"),
+        village = tx.objectStore("villages"), read = village.get(tag);
+      read.onsuccess = () => {
+        if (version !== anyVersion && read.result?.version !== version) return tx.abort();
+        next = change(read.result);
+        if (!next) {
+          village.delete(tag);
+          filed.delete(monthsOf(tag));
+          return;
+        }
+        next.months = { ...next.months };
+        for (const { month, log, exports, about } of files) {
+          next.months[month] = { count: 0, seen: 0, ...next.months[month], ...about };
+          const at = [tag, month], put = (old) => filed.put({ tag, month, log: log ?? old?.log ?? [], exports: exports === undefined ? old?.exports ?? null : exports });
+          if (log && exports !== undefined) put();
+          else filed.get(at).onsuccess = (e) => put(e.target.result);
+        }
+        const { log, ...journey } = next.journey;
+        village.put({ ...next, journey });
+      };
+      tx.oncomplete = ok;
+      tx.onabort = () =>
+        fail(Object.assign(Error(tx.error?.message || "This village changed in another tab. Reload before editing."), { stale: !tx.error }));
+    });
+    return next;
+  }
+  // Until December 2026 a village held every export in one list. File them by month.
+  async function fileOld(v) {
+    const { exports, ...rest } = v, { latest, first, journey, months } = A.convert(v, catalog), sent = new Set(v.cloud?.times);
+    journey.starts = journey.starts.map((t, i) => t || (rest.plan?.some((g) => g.builder === !!i) ? first : 0));
+    for (const m of months.values()) m.unsent = !m.exports || H.times(m.exports).some((t) => !sent.has(t));
+    if (rest.cloud) rest.cloud = { ...rest.cloud, times: undefined, months: {} };
+    await store(v.tag, v.version, () => ({ ...rest, latest, journey }), months);
+  }
+  const openStorage = () => new Promise((resolve, reject) => {
+    const req = indexedDB.open("clashref-planner-v1", 2);
+    req.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion < 1) req.result.createObjectStore("villages", { keyPath: "tag" });
+      req.result.createObjectStore("months", { keyPath: ["tag", "month"] });
+    };
+    req.onsuccess = () => {
+      // Never hold up an update made in another tab.
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
+    req.onblocked = () => reject(Error("ClashPlan was updated. Close its other tabs first."));
+    req.onerror = () => reject(Error("Browser storage unavailable. Allow site data and reload."));
+  });
   async function load() {
-    if (!db)
-      db = await new Promise((resolve, reject) => {
-        const req = indexedDB.open("clashref-planner-v1", 1);
-        req.onupgradeneeded = () => req.result.createObjectStore("villages", { keyPath: "tag" });
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(Error("Browser storage unavailable. Allow site data and reload."));
-      });
-    const [all, lookup] = await Promise.all([readAll(), fetch("data/planner.json?v=4").then((r) => r.json())]);
-    villages = all.map((v) => ({ ...v, plan: M.checkPlan(v.plan) }));
-    catalog = lookup;
+    db ||= await openStorage();
+    catalog ||= await fetch("data/planner.json?v=4").then((r) => r.json());
+    for (const v of await answer(db.transaction("villages").objectStore("villages").getAll())) if (v.exports) await fileOld(v);
+    villages = (await readAll()).map((v) => ({ ...v, plan: M.checkPlan(v.plan) }));
     select(localStorage.getItem("cr.current"));
     VillageCloud.start(cloudHost);
   }
@@ -115,47 +170,37 @@ const Planner = (() => {
       .then(() => {
         if (catalog) error = "";
       }));
-  // `cloud` and `localOnly` describe the stored copy, so an edit never overwrites them.
-  async function write(next, remove = false, meta) {
-    if (!remove) {
-      next.plan = M.checkPlan(next.plan);
-      next.name = M.checkName(next.name);
-      next.events = M.checkEvents(next.events);
-      next.boosts = M.checkBoosts(next.boosts);
-      next.goldPass = M.checkGoldPass(next.goldPass);
-      next.seats = M.checkSeats(next.seats);
-      // A newer export already includes these.
-      next.started = M.checkStarted(next.started).filter((s) => s.start >= next.exports[0].timestamp);
-      next.journey = J.record(next.exports, next.plan, catalog, next.journey).journey;
-    }
-    const exports = H.pack(next.exports), version = crypto.randomUUID();
-    await new Promise((ok, fail) => {
-      const tx = db.transaction("villages", "readwrite"),
-        store = tx.objectStore("villages"),
-        read = store.get(next.tag);
-      read.onsuccess = () => {
-        if (read.result?.version !== next.version) {
-          tx.abort();
-          return;
-        }
-        if (remove) store.delete(next.tag);
-        else store.put({ ...next, exports, cloud: read.result?.cloud, localOnly: read.result?.localOnly, ...meta?.(version), version });
-      };
-      tx.oncomplete = ok;
-      tx.onabort = () =>
-        fail(Object.assign(Error(tx.error?.message || "This village changed in another tab. Reload before editing."), { stale: !tx.error }));
-    });
+  // `cloud`, `localOnly` and `months` describe the stored copy, so an edit never overwrites them.
+  async function write(next, { months, meta } = {}) {
+    next.plan = M.checkPlan(next.plan);
+    next.name = M.checkName(next.name);
+    next.events = M.checkEvents(next.events);
+    next.boosts = M.checkBoosts(next.boosts);
+    next.goldPass = M.checkGoldPass(next.goldPass);
+    next.seats = M.checkSeats(next.seats);
+    // A newer export already includes these.
+    next.started = M.checkStarted(next.started).filter((s) => s.start >= next.latest.timestamp);
+    next.journey = J.check(next.journey);
+    const version = crypto.randomUUID();
+    await store(next.tag, next.version, (old) => ({ ...next, cloud: old?.cloud, localOnly: old?.localOnly, months: old?.months, ...meta?.(version), version }), months);
     villages = await readAll();
   }
-  async function save(next, remove = false, apply = false) {
-    await write(next, remove);
+  async function save(next, { months, apply = false } = {}) {
+    await write(next, { months });
     select(next.tag, apply);
+    VillageCloud.changed();
+  }
+  async function removeVillage({ tag, version }) {
+    await store(tag, version, () => null);
+    villages = await readAll();
+    select(tag, true);
     VillageCloud.changed();
   }
   // What cloud saves need from the planner. They run in the background, so they only
   // replace what's on screen while nothing is being edited.
   const cloudHost = {
     villages: () => villages,
+    catalog: () => catalog,
     toast,
     idle: () => !writing && !document.querySelector(".vp dialog[open], .vp-lifted, #vp-inspect:not([hidden])") &&
       !document.activeElement?.matches("textarea, input:not([type=checkbox], [type=range])"),
@@ -170,42 +215,36 @@ const Planner = (() => {
       }
       return all;
     },
+    // Changes what a stored village says about its cloud copy.
     async mark(tag, change) {
-      await new Promise((ok, fail) => {
-        const tx = db.transaction("villages", "readwrite"), store = tx.objectStore("villages"), read = store.get(tag);
-        read.onsuccess = () => { if (read.result) store.put({ ...read.result, ...change }); };
-        tx.oncomplete = ok;
-        tx.onabort = () => fail(tx.error);
-      });
-      const v = villages.find((x) => x.tag === tag);
-      if (v) Object.assign(v, change);
+      const next = await store(tag, anyVersion, (old) => old ? { ...old, ...change(old) } : null);
+      cloudHost.note(next);
     },
-    async receive(next, cloud, clean) {
+    note(next) {
+      const v = next && villages.find((x) => x.tag === next.tag);
+      if (v) Object.assign(v, { cloud: next.cloud, localOnly: next.localOnly, months: next.months });
+    },
+    // A village's months on this device, opened.
+    async files(tag, list) {
+      const stored = db.transaction("months").objectStore("months");
+      const found = (await Promise.all(list.map((m) => answer(stored.get([tag, m]))))).filter(Boolean);
+      return new Map(await Promise.all(found.map(async ({ month, log, exports }) => [month, { log, exports: exports && await A.open(exports) }])));
+    },
+    // Keep downloaded months, unless the village changed meanwhile.
+    async keep(v, months) {
+      if (months.size) await store(v.tag, v.version, (old) => old, months).then(cloudHost.note, (e) => { if (!e.stale) throw e; });
+    },
+    async receive(next, cloud, clean, months) {
       const prior = villages.find((v) => v.tag === next.tag);
-      next.journey = J.check(next.journey);
-      let finished = [];
-      if (prior && next.exports[0].timestamp > prior.exports[0].timestamp) {
-        next.journey = J.record(next.exports, next.plan, catalog, next.journey, finishHints(prior)).journey;
-        finished = finishPlans(next);
-      }
-      await write(next, false, (version) => ({ cloud: { ...cloud, version: clean && !finished.length ? version : "" } }));
+      next.journey = { ...J.check(next.journey), log: await recentLog(next, months) };
+      const finished = prior && next.latest.timestamp > prior.latest.timestamp ? finishPlans(next) : [];
+      await write(next, { months, meta: (version) => ({ cloud: { ...cloud, version: clean && !finished.length ? version : "" } }) });
       select(active?.tag ?? next.tag, !active);
       if (finished.length) toast(finished.map(finishedToast).join(" · "));
     },
   };
-  // What the export can't say about upgrades it replaces: builder numbers, starts and
-  // finishes sped up by boosts.
-  function finishHints(village) {
-    const raw = village.exports[0], stamp = raw.timestamp, seated = villageRows({ ...village, started: [] });
-    const timers = [false, true].flatMap(base => B.schedule(seated.filter(r => r.builder === base), [], base, stamp,
-      { boosts: village.boosts, stamp, towerReady: F.towerReady(raw) }).timers);
-    const lane = r => +r.worker?.match(/^Builder (\d+)$/)?.[1] || undefined;
-    return [
-      ...timers.map(r => ({ id: r.id, builder: r.builder, target: r.level + 1, end: r.end, lane: lane(r) })),
-      ...(village.started || []).map(s => ({ id: s.id, builder: s.builder, target: s.target,
-        start: s.start, end: s.start + s.seconds, lane: s.lane })),
-    ];
-  }
+  // Where VillageArchive.add finds a village's months. Older ones may still be in the cloud.
+  const shelf = (v) => ({ list: () => VillageCloud.months(v), open: (list, whole) => whole ? VillageCloud.open(v, list) : cloudHost.files(v.tag, list) });
   // A plan with everything finished moves to the finished plans.
   function finishPlans(next) {
     const list = villageRows(next), finished = [];
@@ -213,7 +252,7 @@ const Planner = (() => {
       const goals = next.plan.filter(g => g.builder === base), hall = list.find(r => r.id === (base ? 1000034 : 1000001));
       if (!goals.length || !hall || goals.some(g => M.progress(list, g).status !== "Complete")) continue;
       const start = planStart(next, base), log = next.journey.log.filter(e => e.builder === base && e.end > start);
-      const end = Math.max(start, log.filter(e => e.planned).at(-1)?.end || next.exports[0].timestamp);
+      const end = Math.max(start, log.filter(e => e.planned).at(-1)?.end || next.latest.timestamp);
       const chapter = { builder: base, name: `${hall.name} ${hall.level} plan`, hall: hall.level, start, end,
         done: entryCount(log.filter(e => e.end <= end)), planned: goals.length };
       next.plan = next.plan.filter(g => g.builder !== base);
@@ -224,36 +263,51 @@ const Planner = (() => {
     return finished;
   }
   const finishedToast = c => `${c.name} finished: ${fmt(c.done)} upgrade${c.done === 1 ? "" : "s"} in ${dayCount(c.start, c.end)}`;
+  // Reads an export or a backup: { tag, incoming months, journey }.
+  function parse(input) {
+    if (input?.format === "clashref-3") {
+      const { tag, months, journey } = input;
+      if (!Array.isArray(months) || !months.length) throw Error("Empty backup.");
+      const incoming = new Map(months.map((m) => [m?.month, A.check(m?.month, m, tag)]));
+      return { backup: true, tag, incoming, journey: J.check(journey) };
+    }
+    const backup = ["clashref-1", "clashref-2"].includes(input?.format), exports = backup ? H.unpack(input.exports) : [input];
+    if (!exports.length) throw Error("Empty backup.");
+    exports.forEach(M.check);
+    const { tag } = exports[0];
+    if (exports.some((x) => x.tag !== tag)) throw Error("Backups must contain one village.");
+    if (!backup) return { tag, incoming: A.file(exports) };
+    const { journey, months } = A.convert({ exports: M.merge(exports), plan: M.checkPlan(input.plan), journey: input.journey }, catalog);
+    return { backup, tag, incoming: months, journey };
+  }
   async function ingest(input) {
-    const backup = ["clashref-1", "clashref-2"].includes(input?.format);
-    const snapshots = backup ? H.unpack(input.exports) : [input];
-    if (!Array.isArray(snapshots) || !snapshots.length) throw Error("Empty backup.");
-    snapshots.forEach(M.check);
-    const key = snapshots[0].tag;
-    if (snapshots.some((x) => x.tag !== key)) throw Error("Backups must contain one village.");
-    const prior = villages.find((v) => v.tag === key);
+    const { backup, tag, incoming, journey } = parse(input), prior = villages.find((v) => v.tag === tag);
     if (backup && prior && !confirm("Merge this history and replace the local plan for " + M.villageName(prior) + "?")) return;
     const next = {
       ...prior,
-      tag: key,
+      tag,
       name: (backup && M.checkName(input.name)) || prior?.name,
       plan: backup ? M.checkPlan(input.plan) : prior?.plan || [],
       events: backup && input.events !== undefined ? M.checkEvents(input.events) : prior?.events || [],
       boosts: backup && input.boosts !== undefined ? M.checkBoosts(input.boosts) : prior?.boosts || [],
       goldPass: backup && input.goldPass !== undefined ? M.checkGoldPass(input.goldPass) : prior?.goldPass || [],
       started: backup && input.started !== undefined ? M.checkStarted(input.started) : prior?.started || [],
-      exports: M.merge(snapshots, prior?.exports || []),
-      journey: J.join(prior?.journey, backup ? input.journey : undefined),
     };
-    let hints = [];
-    if (prior && next.exports[0].timestamp > prior.exports[0].timestamp) {
-      next.seats = F.carry(villageRows(prior), next.exports[0], catalog);
-      hints = finishHints(prior);
-    }
-    next.journey = J.record(next.exports, next.plan, catalog, next.journey, hints).journey;
+    const [newest, first] = [Math.max, Math.min].map((pick) => pick(...[...incoming.values()].flatMap((m) => m.exports ? [H.times(m.exports)[0], H.times(m.exports).at(-1)] : [])));
+    const newer = prior && newest > prior.latest.timestamp;
+    const { added, latest, journey: record, months } = await A.add(
+      { latest: prior?.latest, plan: next.plan, journey: { ...(backup && input.journey ? journey : prior?.journey), running: prior?.journey.running || [] } },
+      incoming, shelf(prior || { tag }), catalog, { hints: newer ? F.hints(prior.latest, catalog, prior) : [], running: journey?.running });
+    if (!latest) throw Error("Empty backup.");
+    // A plan without a start date counts from the first export that came with it.
+    record.starts = record.starts.map((t, i) => t || (next.plan.some((g) => g.builder === !!i) ? first : 0));
+    Object.assign(next, { latest, journey: record });
+    next.journey.log = await recentLog(next, months);
+    if (newer) next.seats = F.carry(villageRows(prior), latest, catalog);
     const finished = finishPlans(next);
-    const duplicate = prior && prior.exports.length === next.exports.length;
-    await save(next, false, true);
+    for (const m of months.values()) m.unsent = true;
+    await save(next, { months, apply: true });
+    const duplicate = prior && !added, key = tag;
     builder = false;
     location.hash = "#/village";
     toast(
@@ -276,7 +330,7 @@ const Planner = (() => {
     ready().then(() => {
       if (active && $("#vp-summary"))
         $("#vp-summary").textContent =
-          title() + " · " + active.plan.length + " in plan · " + active.exports.length + " exports";
+          title() + " · " + active.plan.length + " in plan · " + fmt(exportCount(active)) + " exports";
     });
   }
   async function category() {
@@ -890,7 +944,8 @@ const Planner = (() => {
       ($("[data-v=queue]",box) || done).focus({ preventScroll: true });
     };
     field.oninput = () => { current = "All"; sub = ""; filterOptions(); };
-    field.onkeydown = e => { if (e.key === "Enter") $("[data-v=queue]",box)?.focus(); };
+    // Without preventDefault the same press could also tap Add.
+    field.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("[data-v=queue]",box)?.focus(); } };
     box.onchange = e => { if (e.target.id === "vp-through") setThrough(+e.target.value); };
     box.onclick = e => {
       const b = e.target.closest("button");
@@ -1436,8 +1491,7 @@ const Planner = (() => {
   const hasProgress = () => active.plan.some(g => g.builder === builder) || active.journey.chapters.some(c => c.builder === builder);
   const planTabs = view => `<nav class="vp-base vp-plan-tabs" aria-label="My plan">${[["progress", "Progress"], ["edit", "Edit plan"]].map(([key, label]) =>
     `<a href="#/village/plan/${key}" ${view === key ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
-  // Plans made before start dates were saved count from the first export.
-  const planStart = (village, base) => village.journey.starts[Number(base)] || village.exports.at(-1).timestamp;
+  const planStart = (village, base) => village.journey.starts[Number(base)] || village.latest.timestamp;
   const categoryId = id => catalog[id]?.category || "";
   const entryCount = list => list.reduce((n, e) => n + J.weight(e, categoryId(e.id)), 0);
   const entrySeconds = e => catalog[e.id]?.levels[e.target]?.seconds || 0;
@@ -1682,24 +1736,35 @@ const Planner = (() => {
         ${planned.length > shown ? `<details><summary>Show ${planned.length - shown} more</summary>${planned.slice(shown).map(row).join("")}</details>` : ""}</section>
       ${extra.length ? `<section class="vp-panel vp-goals"><details><summary><strong>Not in your plan (${extra.length})</strong><small>Counted in your progress</small></summary>${extra.map(row).join("")}</details></section>` : ""}`;
   }
+  function chapterItems(c, log) {
+    const items = new Map();
+    for (const e of log.filter(e => e.builder === c.builder && e.end > c.start && e.end <= c.end)) {
+      const item = items.get(e.id) || { n: 0, target: 0, e };
+      item.n += e.n || 1;
+      item.target = Math.max(item.target, e.target);
+      items.set(e.id, item);
+    }
+    return [...items.values()].sort((a, b) => b.n - a.n).map(x => {
+      const r = entryItem({ ...x.e, target: x.target });
+      return `<span>${artwork(r, x.target, false)}<b>${esc(r.name)}</b><small>${fmt(x.n)} upgrade${x.n === 1 ? "" : "s"}</small></span>`;
+    }).join("");
+  }
+  // A plan from long ago reads its months once it's opened.
+  async function fillChapter(box) {
+    const c = active.journey.chapters[+box.dataset.chapterItems];
+    delete box.dataset.chapterItems;
+    const files = await tryMonths(VillageCloud.months(active).filter(m => m >= A.monthOf(c.start) && m <= A.monthOf(c.end)));
+    box.innerHTML = chapterItems(c, files.flatMap(f => f.log)) || missingNote(files) || "Nothing recorded.";
+  }
   function chapterList() {
     const chapters = active.journey.chapters.map((c, i) => ({ ...c, i })).filter(c => c.builder === builder).reverse();
     if (!chapters.length) return "";
     return `<section class="vp-panel vp-chapters">${heading("Finished plans", counter(chapters))}${chapters.map(c => {
-      const items = new Map();
-      for (const e of active.journey.log.filter(e => e.builder === builder && e.end > c.start && e.end <= c.end)) {
-        const item = items.get(e.id) || { n: 0, target: 0, e };
-        item.n += e.n || 1;
-        item.target = Math.max(item.target, e.target);
-        items.set(e.id, item);
-      }
+      const recent = A.monthOf(c.start) >= A.windowStart(active);
       const hall = M.item(catalog, builder ? 1000034 : 1000001, builder, c.hall, c.hall);
       return `<details><summary>${artwork(hall, c.hall, false)}<span><strong>${esc(c.name)}</strong>
           <small>✓ ${fmt(c.done)} upgrade${c.done === 1 ? "" : "s"} · ${dayCount(c.start, c.end)}</small><small>${railDate.format(c.start * 1000)} – ${new Date(c.end * 1000).toLocaleDateString(undefined, { dateStyle: "medium" })}</small></span></summary>
-        <div class="vp-chapter-items">${[...items.values()].sort((a, b) => b.n - a.n).map(x => {
-          const r = entryItem({ ...x.e, target: x.target });
-          return `<span>${artwork(r, x.target, false)}<b>${esc(r.name)}</b><small>${fmt(x.n)} upgrade${x.n === 1 ? "" : "s"}</small></span>`;
-        }).join("")}</div><button type="button" data-chapter="${c.i}">Rename or delete</button></details>`;
+        <div class="vp-chapter-items" ${recent ? "" : `data-chapter-items="${c.i}"`}>${recent ? chapterItems(c, active.journey.log) : "Loading…"}</div><button type="button" data-chapter="${c.i}">Rename or delete</button></details>`;
     }).join("")}</section>`;
   }
   function editChapter(i) {
@@ -1732,31 +1797,121 @@ const Planner = (() => {
       ${note(`Counts everything finished since the plan started, planned or not. A batch of unplanned walls counts once. ${
         road.units.some(u => u.loot) ? "Walls, equipment and helpers have no timer, so they’re spread evenly up to the finish date. " : ""}Builder rows are estimates, since exports don’t say who did what.`)}`;
   }
-  function finishedPanel() {
-    const { timers } = forecast(visible(), []);
+  /* History. Months stay closed, and unread, until someone looks into them. */
+  let dug = null;
+  // What has been opened of this village. A new export starts over but keeps the same months open.
+  const digging = () => dug?.version === active.version ? dug
+    : (dug = { tag: active.tag, version: active.version, files: new Map(), against: "previous",
+      open: dug?.tag === active.tag ? dug.open : new Set(["exports" + exportMonths()[0]]) });
+  async function openMonths(list) {
+    const { files } = digging(), missing = list.filter(m => !files.has(m)), latest = current();
+    if (missing.length) {
+      const found = VillageCloud.open(active, missing);
+      for (const m of missing) files.set(m, found.then(all => {
+        const file = all.get(m) || { log: [], exports: null };
+        if (m === A.monthOf(latest.timestamp)) file.exports = H.merge(file.exports || [latest], [latest]);
+        // Try again next time for one that couldn't be loaded.
+        if (file.partial) files.delete(m);
+        return file;
+      }, e => { files.delete(m); throw e; }));
+    }
+    return Promise.all(list.map(m => files.get(m)));
+  }
+  const tryMonths = list => openMonths(list).catch(() => list.map(() => ({ log: [], exports: null, unread: true })));
+  const exportCount = v => VillageCloud.months(v).reduce((n, m) => n + VillageCloud.count(v, m), 0);
+  const exportMonths = () => VillageCloud.months(active).filter(m => VillageCloud.count(active, m));
+  const monthName = m => new Date(Math.floor(m / 100), m % 100 - 1, 15).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const missingNote = files => files.some(f => f.unread) ? note("This part of the history couldn’t be read.") : files.some(f => f.partial) ? note(VillageCloud.signedIn()
+    ? "Some of this is only in the cloud, which can’t be reached right now." : "Some of this is only in the cloud. Sign in under Sync to load it.") : "";
+  // This year's months, with earlier years folded up.
+  function monthList(months, kind, side = () => "") {
+    const row = m => `<details class="vp-month" data-month="${m}" data-kind="${kind}" ${digging().open.has(kind + m) ? "open" : ""}><summary>${monthName(m)}<small>${side([m])}</small></summary><div>${note("Loading…")}</div></details>`;
+    const years = new Map();
+    for (const m of months) years.set(Math.floor(m / 100), [...years.get(Math.floor(m / 100)) || [], m]);
+    return [...years].map(([year, list], i) => i ? `<details class="vp-year" data-year="${kind + year}" ${digging().open.has(kind + year) ? "open" : ""}><summary>${year}<small>${side(list)}</small></summary>${list.map(row).join("")}</details>`
+      : list.map(row).join("")).join("");
+  }
+  async function fillMonth(box) {
+    if (box.dataset.full) return;
+    box.dataset.full = "1";
+    const [file] = await tryMonths([+box.dataset.month]);
+    if (file.partial || file.unread) delete box.dataset.full;
+    box.lastElementChild.innerHTML = (box.dataset.kind === "exports" ? exportDays(file)
+      : finishedRows(finishedGroups(file.log.filter(e => e.builder === builder).reverse())) || note("Nothing finished this month.")) + missingNote([file]);
+  }
+  function exportDays({ exports }) {
+    const days = new Map();
+    for (const t of exports ? H.times(exports) : []) {
+      const day = new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+      days.set(day, [...days.get(day) || [], t]);
+    }
+    const clock = t => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return [...days].map(([day, times]) => `<div class="vp-day-exports"><b>${day}</b><div>${times.map(t => t === current().timestamp
+      ? `<span>${clock(t)} · Latest</span>` : `<button type="button" data-compare="${t}" aria-pressed="${digging().against === t}">${clock(t)}</button>`).join("")}</div></div>`).join("");
+  }
+  // Copies finished together share a row.
+  function finishedGroups(log) {
     const same = new Map();
-    for (const e of finishedSoFar(timers).list.reverse()) {
+    for (const e of log) {
       const key = [e.id, e.target, e.after, e.end, !!e.planned].join(), first = same.get(key);
       if (first) first.n += e.n || 1;
       else same.set(key, { ...e, n: e.n || 1 });
     }
-    const list = [...same.values()];
-    const line = e => { const r = entryItem(e); return `<div class="vp-row">${icon(r)}<div><strong>${name(r)} → ${e.target}${e.n > 1 ? ` ×${fmt(e.n)}` : ""}</strong>
-      <small>${esc(finishedWhen(e))}</small></div>${e.planned ? '<small class="vp-planned-tag">Planned</small>' : ""}</div>`; };
-    return `<section class="vp-panel vp-finished">${heading("Finished upgrades", counter(list))}
-      ${list.slice(0, 8).map(line).join("") || note("Finished upgrades appear here after your next import.")}
-      ${list.length > 8 ? `<details><summary>Show ${fmt(Math.min(list.length, 300) - 8)} more</summary>${list.slice(8, 300).map(line).join("")}</details>` : ""}</section>`;
+    return [...same.values()];
+  }
+  const finishedRows = list => list.map(e => { const r = entryItem(e); return `<div class="vp-row">${icon(r)}<div><strong>${name(r)} → ${e.target}${e.n > 1 ? ` ×${fmt(e.n)}` : ""}</strong>
+      <small>${esc(finishedWhen(e))}</small></div>${e.planned ? '<small class="vp-planned-tag">Planned</small>' : ""}</div>`; }).join("");
+  function finishedPanel() {
+    const { timers } = forecast(visible(), []), most = 300;
+    const list = finishedGroups(finishedSoFar(timers).list.reverse()), from = A.windowStart(active);
+    const older = VillageCloud.months(active).filter(m => list.length > most ? m <= A.monthOf(list[most].end) : m < from);
+    return `<section class="vp-panel vp-finished">${heading("Finished upgrades", older.length ? "" : counter(list))}
+      ${finishedRows(list.slice(0, 8)) || note("Finished upgrades appear here after your next import.")}
+      ${list.length > 8 ? `<details><summary>Show ${fmt(Math.min(list.length, most) - 8)} more</summary>${finishedRows(list.slice(8, most))}</details>` : ""}
+      ${older.length ? `<details class="vp-year" data-year="earlier" ${digging().open.has("earlier") ? "open" : ""}><summary>Earlier months</summary>${monthList(older, "finished")}</details>` : ""}</section>`;
+  }
+  const lookBack = { previous: "Previous export", 1: "1 day earlier", 7: "1 week earlier", 30: "1 month earlier", 91: "3 months earlier",
+    182: "6 months earlier", 365: "1 year earlier", 730: "2 years earlier", first: "First export" };
+  // The export to compare with: a time, or the last one from at least that many days earlier.
+  async function findExport(against) {
+    const latest = current().timestamp, months = exportMonths();
+    const at = typeof against === "number" ? against : against === "previous" ? latest - 1 : against === "first" ? 0 : latest - against * 86400;
+    let file;
+    for (const m of months.filter(m => m <= A.monthOf(at)).concat(months.at(-1))) {
+      [file] = await tryMonths([m]);
+      const i = file.exports ? H.times(file.exports).findIndex(t => t <= at) : -1;
+      if (i >= 0) return H.unpack(H.newest(file.exports, i + 1))[i];
+    }
+    const oldest = file?.exports && H.unpack(file.exports).at(-1);
+    return oldest?.timestamp < latest ? oldest : null;
   }
   function history() {
-    const all = active.exports;
-    const saved = `<section class="vp-panel">${heading("Saved exports", counter(all))}
-      <div class="vp-line">${dates(all[0].timestamp)}<small>Latest</small></div>
-      ${all.slice(1).map((x, i) => `<button data-compare="${i+1}" class="vp-line" aria-pressed="${compare === i+1}">${dates(x.timestamp)}<small>${compare === i+1 ? "Selected" : "Compare"}</small></button>`).join("")}
-      </section>`;
-    if (all.length < 2)
-      return `<h1>History</h1>${finishedPanel()}${saved}${note("Import a second export for this player to compare levels.")}`;
-    const before = M.inventory(all[compare], catalog).filter((r) => r.builder === builder),
-      after = M.inventory(current(), catalog).filter((r) => r.builder === builder);
+    const months = exportMonths(), total = exportCount(active), { against } = digging();
+    const some = n => `${fmt(n)} export${n === 1 ? "" : "s"}`, first = months.at(-1);
+    const saved = `<section class="vp-panel vp-saved">${heading("Saved exports", `<em>${fmt(total)}</em>`)}
+      ${monthList(months, "exports", list => some(list.reduce((n, m) => n + VillageCloud.count(active, m), 0)))}</section>`;
+    if (total < 2) return `<h1>History</h1>${finishedPanel()}${saved}${note("Import a second export for this player to compare levels.")}`;
+    const choices = Object.entries(lookBack).sort(([a], [b]) => (a === "first") - (b === "first") || (b === "previous") - (a === "previous") || a - b)
+      .filter(([days]) => !(days > 0) || A.monthOf(current().timestamp - days * 86400) >= first);
+    return `<h1>History</h1><div class="vp-columns"><div>${finishedPanel()}<div class="vp-panel">${heading("Village changes")}
+      <label class="vp-compare">Compare the latest export with<select id="vp-compare">${choices.map(([key, label]) =>
+        `<option value="${key}" ${against === key ? "selected" : ""}>${label}</option>`).join("")}<option id="vp-compare-one" hidden></option></select></label>
+      <div id="vp-changes">${note("Loading…")}</div></div></div><div>${saved}</div></div>`;
+  }
+  async function showChanges() {
+    const box = $("#vp-changes");
+    if (!box) return;
+    const { against } = digging();
+    const older = await findExport(against);
+    if (!box.isConnected || digging().against !== against) return;
+    // One picked from the list isn't among the choices, so it gets its own.
+    const one = $("#vp-compare-one"), select = $("#vp-compare");
+    one.hidden = typeof against !== "number";
+    if (!one.hidden) one.value = against, one.textContent = dates(against);
+    select.value = against;
+    for (const el of document.querySelectorAll("[data-compare]")) el.setAttribute("aria-pressed", +el.dataset.compare === older?.timestamp);
+    if (!older) { box.innerHTML = note(VillageCloud.signedIn() ? "Older exports can’t be reached right now." : "Older exports are in the cloud. Sign in under Sync to load them."); return; }
+    const [before, after] = [older, current()].map(raw => M.inventory(raw, catalog).filter(r => r.builder === builder));
     const levels = (list, id) => {
       const counts = new Map();
       for (const r of list.filter((r) => r.id === id))
@@ -1771,15 +1926,12 @@ const Planner = (() => {
     const changed = [...new Map([...before, ...after].map((r) => [r.id, r])).values()].filter(
       (r) => levels(before, r.id) !== levels(after, r.id),
     );
-    return `<h1>History</h1><div class="vp-columns"><div>${finishedPanel()}<div class="vp-panel">${heading("Village changes")}
-      <label class="vp-compare">Compare the latest export with<select id="vp-compare">${all
-        .slice(1)
-        .map(
-          (x, i) =>
-            `<option value="${i + 1}" ${compare === i + 1 ? "selected" : ""}>${dates(x.timestamp)}</option>`,
-        )
-        .join("")}</select></label>
-      ${changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("") || note("No level or quantity changes between these exports.")}</div></div><div>${saved}</div></div>`;
+    box.innerHTML = note(`Since ${dates(older.timestamp)}`) + (changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("")
+      || note("No level or quantity changes between these exports."));
+  }
+  function compareWith(against) {
+    digging().against = against;
+    return showChanges();
   }
   function importer() {
     return `${active ? "" : "<h1>Import</h1>"}<div class="${active ? "vp-columns" : "vp-single"}"><div class="vp-panel vp-box">${heading("Import village")}
@@ -1790,7 +1942,7 @@ const Planner = (() => {
       ${active ? "" : button("demo", "Try a sample village →", "", "vp-sample")}</div>
       ${
         active
-          ? `<div class="vp-panel vp-box">${heading(esc(title()), `<small>${active.name ? esc(active.tag) + " · " : ""}${active.exports.length} export${active.exports.length === 1 ? "" : "s"} saved</small>`)}
+          ? `<div class="vp-panel vp-box">${heading(esc(title()), `<small>${active.name ? esc(active.tag) + " · " : ""}${fmt(exportCount(active))} export${exportCount(active) === 1 ? "" : "s"} saved</small>`)}
       <div class="vp-buttons">${active.tag === "#DEMO" ? "" : `<button type="button" data-rename>${active.name ? "Change nickname" : "Add a nickname"}</button>`}${button("backup", "Download backup")}${button("delete", "Remove from device", "", "vp-danger")}</div></div>`
           : ""
       }</div>`;
@@ -1905,6 +2057,8 @@ const Planner = (() => {
     layoutChart();
     if (page() === "plan" && openPicker()) picker.update();
     if ($("#vp-date")) scrub();
+    showChanges();
+    for (const box of document.querySelectorAll(".vp-month[open]")) fillMonth(box);
     // Coming from an overview card, pick straight away for that builder.
     if (planNext && $("#vp-pick")) {
       selectedLane = +planNext.worker?.match(/^Builder (\d+)$/)?.[1] || null;
@@ -1931,10 +2085,13 @@ const Planner = (() => {
     }
     if (act === "paste") return ingest(JSON.parse($("#vp-json").value.trim()));
     if (act === "backup") {
-      const { name, exports, plan, events = [], boosts = [], goldPass = [], started = [], journey } = active;
+      const { tag, name, plan, events = [], boosts = [], goldPass = [], started = [], journey: { log, ...journey } } = active;
+      const list = VillageCloud.months(active), files = await openMonths(list);
+      if (files.some((f) => f.partial) && !confirm("Some older exports are only in the cloud and can’t be reached right now. Download a backup without them?")) return;
+      const months = files.map(({ log, exports }, n) => ({ month: list[n], log, exports })).filter((m) => m.exports || m.log.length);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: "clashref-2", name, exports: H.pack(exports), plan, events, boosts, goldPass, started, journey })], { type: "application/json" }),
+        new Blob([JSON.stringify({ format: "clashref-3", tag, name, plan, events, boosts, goldPass, started, journey, months })], { type: "application/json" }),
       );
       a.download = `clashref-${active.tag.slice(1)}-${current().timestamp}.json`;
       a.click();
@@ -1944,7 +2101,7 @@ const Planner = (() => {
     if (act === "delete") {
       if (confirm(`Remove ${title()} and all its exports and plans from this browser?${active.cloud ? " Its cloud copy stays in your account." : ""}`)) {
         VillageCloud.forget(active.tag);
-        await save(active, true, true);
+        await removeVillage(active);
       }
       return;
     }
@@ -2237,8 +2394,13 @@ const Planner = (() => {
   });
   window.addEventListener("blur", stopDrag);
   document.addEventListener("toggle", ({ target }) => {
-    const key = target.dataset?.schedule;
-    if (!key || !target.isConnected) return;
+    if (!target.isConnected) return;
+    const { month, year, kind, schedule: key } = target.dataset || {};
+    if (month || year) digging().open[target.open ? "add" : "delete"](month ? kind + month : year);
+    if (month && target.open) fillMonth(target);
+    const items = target.open && target.querySelector("[data-chapter-items]");
+    if (items) fillChapter(items);
+    if (!key) return;
     if (target.open) openSchedules.add(key);
     else openSchedules.delete(key);
   }, true);
@@ -2355,8 +2517,7 @@ const Planner = (() => {
     }
     const snapshot = e.target.closest("[data-compare]");
     if (snapshot) {
-      compare = +snapshot.dataset.compare;
-      show().then(() => window.scrollTo(0, 0));
+      compareWith(+snapshot.dataset.compare).then(() => $("#vp-changes")?.closest(".vp-panel").scrollIntoView({ block: "start", behavior: "smooth" }));
       return;
     }
     if (e.target.closest("[data-rename]")) return rename();
@@ -2379,14 +2540,13 @@ const Planner = (() => {
       render();
     }
     if (t.id === "vp-compare") {
-      compare = +t.value;
-      show();
+      compareWith(Number.isInteger(+t.value) && +t.value > 1000 ? +t.value : t.value);
     }
     if (t.id === "vp-file" && t.files.length) {
       const file = t.files[0];
       t.value = "";
       run(async () => {
-        if (file.size > 32000000) throw Error("File exceeds 32 MB.");
+        if (file.size > 64000000) throw Error("File exceeds 64 MB.");
         await ingest(JSON.parse(await file.text()));
       });
     }

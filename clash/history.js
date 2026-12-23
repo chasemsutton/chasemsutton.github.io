@@ -104,15 +104,9 @@ globalThis.VillageHistory = (() => {
     }));
   }
 
-  // Saving a village again shouldn't repack exports that didn't change.
-  const known = new WeakMap();
   // Exports newest first, as VillageModel.merge returns them.
-  function pack(exports) {
-    if (!known.has(exports)) known.set(exports,
-      { format: 1, latest: exports[0], earlier: exports.slice(1).map((raw, i) => difference(exports[i], raw)) });
-    return known.get(exports);
-  }
-  // Older villages, backups and cloud copies hold a plain list of whole exports.
+  const pack = exports => ({ format: 1, latest: exports[0], earlier: exports.slice(1).map((raw, i) => difference(exports[i], raw)) });
+  // Older backups hold a plain list of whole exports.
   const whole = packed => Array.isArray(packed);
   function valid(packed) {
     if (!whole(packed) && (packed?.format !== 1 || !plain(packed.latest) || !integer(packed.latest.timestamp, 1, Infinity) ||
@@ -123,34 +117,36 @@ globalThis.VillageHistory = (() => {
     if (whole(valid(packed))) return packed;
     const out = [packed.latest];
     for (const change of packed.earlier) out.push(restore(out.at(-1), change));
-    known.set(out, packed);
     return out;
   }
   const latest = packed => whole(valid(packed)) ? packed[0] : packed.latest;
   const times = packed => whole(valid(packed)) ? packed.map(x => x?.timestamp) : [packed.latest.timestamp, ...packed.earlier.map(x => x?.t)];
   const newest = (packed, limit) => whole(packed) ? packed.slice(0, limit) : { ...packed, earlier: packed.earlier.slice(0, limit - 1) };
 
-  // Add exports to a stored history, keeping the newest `limit`. Exports it already has
-  // are left alone, so the usual upload costs one comparison.
-  function merge(stored, incoming, limit, check) {
-    if (stored && !whole(stored)) {
-      const old = times(stored), have = new Set(old), first = old.length < limit ? 0 : old.at(-1);
-      const wanted = t => !have.has(t) && !(t < first);
-      // Older entries can only be rebuilt through the newer ones before them.
-      const last = times(incoming).findLastIndex(wanted);
-      const fresh = (whole(incoming) ? incoming : unpack(newest(incoming, Math.max(1, last + 1)))).filter(x => wanted(x?.timestamp));
-      fresh.forEach(check);
-      if (fresh.every(x => x.timestamp > stored.latest.timestamp)) {
-        for (const raw of fresh.sort((a, b) => a.timestamp - b.timestamp))
-          if (raw.timestamp > stored.latest.timestamp)
-            stored = { format: 1, latest: raw, earlier: [difference(raw, stored.latest), ...stored.earlier] };
-        return newest(stored, limit);
+  // Add exports to a packed history. Only the differences around a new export are worked
+  // out again, so the usual one costs a single comparison however long the history is.
+  function merge(stored, incoming) {
+    if (whole(stored)) stored = pack(stored);
+    const have = new Set(times(stored)), last = times(incoming).findLastIndex(t => !have.has(t));
+    if (last < 0) return stored;
+    // Older entries can only be rebuilt through the newer ones before them.
+    const fresh = VillageModel.merge(unpack(newest(incoming, last + 1)).filter(x => !have.has(x.timestamp)));
+    const earlier = [];
+    let latest, prev, raw = stored.latest, at = 0;
+    const add = (next, change = prev && difference(prev, next)) => {
+      if (prev) earlier.push(change);
+      else latest = next;
+      prev = next;
+    };
+    for (const x of fresh) {
+      for (let linked = false; raw?.timestamp > x.timestamp; linked = true) {
+        add(raw, linked ? stored.earlier[at - 1] : undefined);
+        raw = at < stored.earlier.length ? restore(raw, stored.earlier[at++]) : null;
       }
-      return pack(VillageModel.merge(fresh, unpack(stored)).slice(0, limit));
+      add(x);
     }
-    const all = unpack(incoming);
-    all.forEach(check);
-    return newest(pack(stored || whole(incoming) ? VillageModel.merge(all, stored || []) : all), limit);
+    if (raw) add(raw);
+    return { format: 1, latest, earlier: [...earlier, ...stored.earlier.slice(at)] };
   }
   return { pack, unpack, latest, times, newest, merge };
 })();

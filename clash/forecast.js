@@ -18,6 +18,19 @@ globalThis.VillageForecast = (() => {
   const carry = (rows, raw, catalog) => M.carrySeats([false, true].flatMap(builder =>
     [...B.seats(rows.filter(r => r.builder === builder), builder)]), M.inventory(raw, catalog));
 
+  // What a newer export can't say about the upgrades it replaces: builder numbers, starts
+  // and finishes sped up by boosts.
+  function hints(raw, catalog, { seats, started = [], boosts }) {
+    const rows = inventory(raw, catalog, { seats }), stamp = raw.timestamp;
+    const timers = [false, true].flatMap(builder => B.schedule(rows.filter(r => r.builder === builder), [], builder, stamp,
+      { boosts, stamp, towerReady: towerReady(raw) }).timers);
+    const lane = r => +r.worker?.match(/^Builder (\d+)$/)?.[1] || undefined;
+    return [
+      ...timers.map(r => ({ id: r.id, builder: r.builder, target: r.level + 1, end: r.end, lane: lane(r) })),
+      ...started.map(s => ({ id: s.id, builder: s.builder, target: s.target, start: s.start, end: s.start + s.seconds, lane: s.lane })),
+    ];
+  }
+
   function price(level, { cost = 1, time = 1 } = {}) {
     if (!level) return null;
     const amounts = [level.cost].flat(), resources = [level.resource].flat();
@@ -55,5 +68,5 @@ globalThis.VillageForecast = (() => {
   // The first planned upgrade on the same builder, Laboratory or Pet House.
   const following = (board, r) => board.lanes.find(l => l.name === r.worker)?.jobs.find(j => !j.live);
 
-  return { noPass, inventory, carry, price, goals, copies, towerReady, schedule, following };
+  return { noPass, inventory, carry, hints, price, goals, copies, towerReady, schedule, following };
 })();

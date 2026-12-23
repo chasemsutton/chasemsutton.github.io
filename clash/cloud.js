@@ -8,7 +8,7 @@ const VillageCloud = (() => {
       : location.origin === "https://chasemsutton.github.io"
         ? PREVIEW_API
         : "";
-  const M = VillageModel, S = VillageSync, demoTag = "#DEMO";
+  const M = VillageModel, S = VillageSync, H = VillageHistory, J = VillageJourney, A = VillageArchive, demoTag = "#DEMO";
   // Stay signed in on this device until you sign out or a month passes without a visit.
   const remembered = "cr.cloud", unwanted = "cr.cloudSkip";
   const recall = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
@@ -29,7 +29,9 @@ const VillageCloud = (() => {
 
   // ---- cloud saves ----
   // Every village saves by itself unless it is kept on this device. `cloud` on a stored
-  // village remembers the cloud revision, what it held and which local version matches it.
+  // village remembers the cloud revision, what it held, its months as [revision, exports]
+  // and which local version matches it. `months` describes this device's copy of each month:
+  // how many exports it has, the cloud revision it includes and whether some are `unsent`.
   const conflicts = new Set();
   let host, trouble = "", timer = 0, busy = null, again = "", checked = 0, crowded = false;
   const stays = (v) => v.localOnly || (v.cloud && v.cloud.owner !== auth?.owner);
@@ -48,16 +50,68 @@ const VillageCloud = (() => {
       if (text && el.textContent !== text) el.textContent = text;
     }
   }
-  async function fetchVillage(tag) {
-    const data = await call("/pull", { tag });
-    const exports = VillageHistory.unpack(data.exports);
-    exports.forEach(M.check);
-    return { ...data, exports };
+
+  // ---- history, one month at a time ----
+  const inCloud = (v, m) => v.cloud?.months?.[m] || [0, 0], here = (v, m) => v.months?.[m] || { count: 0, seen: 0 };
+  // Newest first. Some may only be in the cloud, or have newer exports there.
+  const months = (v) => [...new Set([v.months, v.cloud?.months].flatMap((list) => Object.keys(list || {}).map(Number)))].sort((a, b) => b - a);
+  const behind = (v, m) => inCloud(v, m)[0] > (here(v, m).seen || 0);
+  const count = (v, m) => Math.max(here(v, m).count, behind(v, m) ? inCloud(v, m)[1] : 0);
+  async function download(tag, list) {
+    const found = new Map();
+    for (let i = 0; i < list.length; i += 12)
+      for (const m of (await call("/months", { format: 2, tag, months: list.slice(i, i + 12) })).months)
+        found.set(m.month, { ...A.check(m.month, { log: await A.open(m.log), exports: m.exports && await A.open(m.exports) }, tag), seen: m.rev });
+    return found;
   }
+  // Open months of a village, first downloading and keeping what only the cloud has. A month
+  // that couldn't be brought up to date is marked `partial`.
+  async function open(v, list) {
+    const files = await host.files(v.tag, list), late = list.filter((m) => behind(v, m));
+    if (!late.length) return files;
+    const found = auth && !stays(v) ? await download(v.tag, late).catch(() => new Map()) : new Map();
+    for (const m of late) {
+      const mine = files.get(m), theirs = found.get(m);
+      if (!theirs) files.set(m, { log: [], exports: null, ...mine, partial: true });
+      else if (here(v, m).unsent && mine) found.set(m, { ...theirs, log: mine.log,
+        exports: mine.exports && theirs.exports ? H.merge(theirs.exports, mine.exports) : mine.exports || theirs.exports });
+    }
+    for (const [m, file] of found) files.set(m, file);
+    await host.keep(v, found);
+    return files;
+  }
+  // Before a cloud copy goes away, this device needs all of it.
+  async function gather(v) {
+    const late = months(v).filter((m) => behind(v, m));
+    for (let i = 0; i < late.length; i += 12)
+      if ([...(await open(v, late.slice(i, i + 12))).values()].some((file) => file.partial))
+        throw Error(`Couldn’t download all of ${M.villageName(v)}’s history, so nothing was removed. Try again in a minute.`);
+  }
+  // Leaving the cloud. If this village goes back, everything counts as new to it.
+  const unlink = (v) => ({ cloud: undefined, months: Object.fromEntries(Object.entries(v.months || {}).map(([m, { count }]) => [m, { count, seen: 0, unsent: true }])) });
+
   async function pull(v, tag, now, keep) {
-    const remote = await fetchVillage(tag);
+    const remote = await call("/pull", { format: 2, tag }), index = Object.fromEntries(remote.months.map(([m, ...about]) => [m, about]));
+    if (M.check(remote.latest).tag !== tag) throw Error("Damaged cloud village.");
+    remote.journey = J.check(remote.journey);
+    let files = new Map();
+    for (const [m, log] of remote.logs) files.set(m, { log: A.check(m, { log: await A.open(log) }, tag).log });
     const result = v ? S.reconcile(v, remote, keep)
-      : { next: { tag, exports: remote.exports, ...S.edits(remote), seats: remote.seats || [], journey: remote.journey }, clean: true };
+      : { next: { tag, latest: remote.latest, ...S.edits(remote), seats: remote.seats || [], journey: remote.journey }, clean: true };
+    // Exports the cloud doesn't have, or no longer has if it was emptied from another device.
+    const fresh = v && remote.rev < (v.cloud?.rev || 0);
+    const unsent = v ? months(v).filter((m) => here(v, m).count && (here(v, m).unsent || fresh || !index[m])) : [];
+    if (result && unsent.length) {
+      if (!fresh && !Object.entries(index).some(([m, [rev]]) => rev > (here(v, m).seen || 0))) files = new Map(); // Nothing new there.
+      else {
+        const { next } = result, base = { latest: remote.latest, plan: next.plan, journey: { ...next.journey, running: remote.journey.running } };
+        const store = { list: () => Object.keys(index).map(Number), open: (list) => download(tag, list.filter((m) => index[m])) };
+        const all = await A.add(base, await host.files(tag, unsent), store, host.catalog(), { running: J.check(v.journey).running });
+        Object.assign(next, { latest: all.latest, journey: all.journey });
+        for (const m of unsent) files.set(m, { ...files.get(m), unsent: false, ...(fresh && { seen: 0 }) });
+        for (const [m, file] of all.months) files.set(m, { ...file, seen: index[m]?.[0] || 0, unsent: true });
+      }
+    }
     // An edit may have started while this loaded.
     if (!now && !host.idle()) throw Object.assign(Error("Busy."), { stale: true });
     if (!result) {
@@ -65,22 +119,43 @@ const VillageCloud = (() => {
       return host.refresh();
     }
     conflicts.delete(tag);
-    await host.receive(result.next, { owner: auth.owner, rev: remote.rev, base: S.edits(remote), times: VillageHistory.times(remote.exports) }, result.clean);
+    await host.receive(result.next, { owner: auth.owner, rev: remote.rev, base: S.edits(remote), months: index }, result.clean && !unsent.length, files);
     if (!now) await host.refresh();
   }
+  // Uploads the edits, with the months that have something new. A long history takes several rounds.
   async function push(v, there) {
-    const { times, exports } = S.upload(v.exports, there && v.cloud?.times), base = S.edits(v), rev = there?.rev || 0;
-    const result = await call("/sync", {
-      tag: v.tag, rev, exports, ...base,
-      seats: v.seats || [],
-      journey: VillageJourney.forSync(v.journey),
-      // The Gold Pass chosen on the site prices plans without their own unlock dates.
-      pass: loadGoldPass(),
-    });
-    if (there) there.rev = result.rev;
-    else account.villages.push(there = { tag: v.tag, rev: result.rev });
-    there.name = base.name;
-    await host.mark(v.tag, { localOnly: false, cloud: { owner: auth.owner, rev: result.rev, base, times, version: v.version } });
+    const base = S.edits(v), { chapters, starts, running } = J.check(v.journey);
+    let index = there ? v.cloud?.months || {} : {}, waiting = months(v).filter((m) => v.months?.[m] && (here(v, m).unsent || !there));
+    do {
+      const sending = [], files = await open(v, waiting.slice(0, 12));
+      let size = 0;
+      for (const month of waiting.slice(0, 12)) {
+        const file = files.get(month) || { log: [], exports: null };
+        if (file.partial) throw Error("Can't reach the cloud.");
+        const packed = { month, count: file.exports ? H.times(file.exports).length : 0, log: await A.seal(file.log), exports: file.exports ? await A.seal(file.exports) : "" };
+        if (sending.length && size + packed.log.length + packed.exports.length > 700000) break;
+        size += packed.log.length + packed.exports.length;
+        sending.push(packed);
+      }
+      waiting = waiting.slice(sending.length);
+      const { rev } = await call("/sync", {
+        format: 2, tag: v.tag, rev: there?.rev || 0, ...base, ...(sending.length && { latest: v.latest, months: sending }),
+        seats: v.seats || [],
+        journey: { chapters, starts, running },
+        // The Gold Pass chosen on the site prices plans without their own unlock dates.
+        pass: loadGoldPass(),
+      });
+      if (there) there.rev = rev;
+      else account.villages.push(there = { tag: v.tag, rev });
+      there.name = base.name;
+      index = { ...index, ...Object.fromEntries(sending.map((m) => [m.month, [rev, m.count]])) };
+      await host.mark(v.tag, (stored) => ({
+        localOnly: false,
+        cloud: { owner: auth.owner, rev, base, months: index, version: waiting.length ? "" : v.version },
+        // An import may have added to a month while it uploaded.
+        ...(stored.version === v.version && { months: { ...stored.months, ...Object.fromEntries(sending.map((m) => [m.month, { count: m.count, seen: rev }])) } }),
+      }));
+    } while (waiting.length);
   }
   // One pass over every village. `now` means the person asked, so nothing is being edited.
   async function pass(full, now) {
@@ -95,7 +170,7 @@ const VillageCloud = (() => {
       const there = account.villages.find((x) => x.tag === v.tag);
       if (!there && v.cloud) {
         // Taken out of the cloud from another device. Don't put it back.
-        await host.mark(v.tag, { localOnly: true, cloud: undefined });
+        await host.mark(v.tag, (stored) => ({ localOnly: true, ...unlink(stored) }));
         host.toast(M.villageName(v) + " is now only on this device");
       } else if (there && (there.rev !== v.cloud?.rev || (there.name || "") !== (v.cloud.base?.name || ""))) {
         if (conflicts.has(v.tag)) continue;
@@ -211,25 +286,31 @@ const VillageCloud = (() => {
       ${trouble ? `<p class="vp-hook-problem">${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p>` : ""}
       <ul class="vp-cloud-list">${rows.join("")}${away.map((v) => `<li>${named(v, "In the cloud, not on this device")}${btn("load", "Load", "", v.i)}</li>`).join("")}</ul>
       ${list.length ? "" : '<a href="#/village/import">Import a village →</a>'}
-      <p class="vp-muted">${account.villages.length} of 5 villages · Latest ${S.exportLimit} exports each · You stay signed in on this device</p>
+      <p class="vp-muted">${account.villages.length} of 5 villages · Every export is kept · You stay signed in on this device</p>
       <div class="vp-buttons">${btn("refresh", "Sync now")}${btn("logout", "Sign out")}</div>`);
   }
   async function toggle(i, on) {
     const v = host.villages()[i];
     if (on) {
-      await host.mark(v.tag, { localOnly: false, cloud: undefined });
+      await host.mark(v.tag, (stored) => ({ localOnly: false, ...unlink(stored) }));
       return sync({ now: true });
     }
     const there = v.cloud?.owner === auth.owner && account.villages.some((x) => x.tag === v.tag);
     if (there && !confirm(`Keep ${M.villageName(v)} on this device only? Its cloud copy and notifications will be removed. Other devices keep their own copy.`)) return;
-    const { cloud } = v;
-    await host.mark(v.tag, { localOnly: true, cloud: undefined });
+    if (there) {
+      // Its newest exports and older months may only be in the cloud.
+      await sync({ now: true });
+      if (trouble) throw Error(trouble);
+      await gather(host.villages().find((x) => x.tag === v.tag));
+    }
+    let before;
+    await host.mark(v.tag, (stored) => { before = { cloud: stored.cloud, months: stored.months }; return { localOnly: true, ...unlink(stored) }; });
     conflicts.delete(v.tag);
     try {
       if (busy) await busy;
       if (there) await call("/villages/delete", { tag: v.tag });
     } catch (e) {
-      await host.mark(v.tag, { localOnly: false, cloud });
+      await host.mark(v.tag, () => ({ localOnly: false, ...before }));
       throw e;
     }
     account = await call("/account");
@@ -409,7 +490,11 @@ const VillageCloud = (() => {
   }
   async function action(act, { toast, i }) {
     if (act !== "cloud-hook-test") issued = "", signing = null;
-    if (act === "cloud-local") return host.mark(host.villages()[i].tag, { localOnly: true, cloud: undefined });
+    if (act === "cloud-local") {
+      const v = host.villages()[i], away = months(v).reduce((n, m) => n + count(v, m) - here(v, m).count, 0);
+      if (away && !confirm(`${away} of this village’s exports are only in the cloud. Sign in first if you want them here too. Keep it on this device without them?`)) return;
+      return host.mark(v.tag, (stored) => ({ localOnly: true, ...unlink(stored) }));
+    }
     if (act === "cloud-register" || act === "cloud-login") {
       const register = act === "cloud-register";
       if (!window.PublicKeyCredential?.parseRequestOptionsFromJSON)
@@ -430,10 +515,15 @@ const VillageCloud = (() => {
       if (busy) await busy;
       // Upload the last edits before leaving.
       if (act === "cloud-logout" && timer) await sync({ full: false, now: true });
-      const { owner } = auth;
+      const { owner } = auth, linked = () => host.villages().filter((v) => v.cloud?.owner === owner);
+      if (act === "cloud-delete" && linked().length) {
+        await sync({ now: true });
+        if (trouble) throw Error(trouble);
+        for (const v of linked()) await gather(v);
+      }
       // Signing out works offline too. The session then ends by itself.
       await call(act === "cloud-delete" ? "/delete-account" : "/logout").catch((e) => { if (act === "cloud-delete" || e.status) throw e; });
-      if (act === "cloud-delete") for (const v of host.villages()) if (v.cloud?.owner === owner) await host.mark(v.tag, { cloud: undefined });
+      if (act === "cloud-delete") for (const v of linked()) await host.mark(v.tag, unlink);
       sign(null);
       return;
     }
@@ -466,5 +556,5 @@ const VillageCloud = (() => {
     }
     account = await call("/account");
   }
-  return { panel, action, editHook, start, changed, visit, toggle, strip, state, forget, available: Boolean(endpoint) };
+  return { panel, action, editHook, start, changed, visit, toggle, strip, state, forget, months, count, open, signedIn: () => !!auth, available: Boolean(endpoint) };
 })();

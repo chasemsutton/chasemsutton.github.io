@@ -194,6 +194,9 @@ try:
         expect(add).to_be_visible()
         page.fill('#vp-find', 'army camp')
         page.press('#vp-find', 'Enter')
+        expect(add).to_be_focused()
+        page.wait_for_timeout(150)
+        expect(note).not_to_contain_text('Army Camp')  # One press only moves to Add.
         page.keyboard.press('Enter')
         expect(note).to_contain_text('Army Camp')
         expect(add).to_be_focused()

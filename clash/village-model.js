@@ -73,17 +73,25 @@ globalThis.VillageModel = (() => {
     });
   }
   const hallId = builder => builder ? 1000034 : 1000001;
+  // Highest level of an item at a hall. Every row of every village asks, so answers are kept.
+  const caps = new WeakMap();
+  function capOf(id, levels, needed, hall = Infinity) {
+    if (!levels) return 0;
+    const known = caps.get(levels) || caps.set(levels, new Map()).get(levels), key = needed + hall;
+    if (!known.has(key)) known.set(key, Math.max(0, ...Object.keys(levels).map(Number)
+      .filter(n => (!camp(id) || n === 1) && (hall === Infinity || levels[n][needed] <= hall))));
+    return known.get(key);
+  }
   function item(catalog, id, builder, level, hall, group) {
-    const unit = catalog[id] || {}, full = unit.name || `Item #${id}`;
-    const levels = Object.entries(unit.levels || {}).filter(([n]) => !camp(id) || +n === 1);
-    const unlocked = levels.filter(([, u]) => u[builder ? "bh" : "th"] <= hall);
+    const unit = catalog[id] || {}, full = unit.name || `Item #${id}`, needed = builder ? "bh" : "th";
+    const after = camp(id) && level ? undefined : unit.levels?.[level + 1];
     return {
       id, full, name: full.split("/")[0], category: unit.category, group: unit.group || group,
       hero: unit.hero, rarity: unit.rarity, builder, level, merge: unit.merge,
       image: unit.images?.[level] || unit.image,
-      cap: Math.max(0, ...unlocked.map(([n]) => +n)),
-      gameCap: Math.max(0, ...levels.map(([n]) => +n)),
-      next: unlocked.find(([n]) => +n === level + 1)?.[1],
+      cap: capOf(id, unit.levels, needed, hall),
+      gameCap: capOf(id, unit.levels, needed),
+      next: after?.[needed] <= hall ? after : undefined,
     };
   }
   // Buildings that hold back an upgrade besides the hall itself.

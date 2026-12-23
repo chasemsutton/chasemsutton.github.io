@@ -3,11 +3,19 @@ CREATE INDEX IF NOT EXISTS stale_challenges ON challenges(expires);
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, upload TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS stale_sessions ON sessions(expires);
--- `snapshots` is a packed history (clash/history.js). `plan` holds the plan and its settings.
+-- `latest` is the newest export. `plan` holds the plan and its settings.
 CREATE TABLE IF NOT EXISTS villages(
   owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, tag TEXT NOT NULL, rev INTEGER NOT NULL,
-  snapshots TEXT NOT NULL, plan TEXT NOT NULL,
+  latest TEXT NOT NULL, plan TEXT NOT NULL,
   uploads INTEGER DEFAULT 0, day INTEGER DEFAULT 0, PRIMARY KEY(owner,tag)
+);
+-- The history, filed by month (clash/archive.js). `rev` is the village revision that last changed it.
+-- `log` lists finished upgrades and `exports` the packed exports, both compressed. The columns that
+-- list months come first, so listing them doesn't read the exports.
+CREATE TABLE IF NOT EXISTS months(
+  owner TEXT NOT NULL, tag TEXT NOT NULL, month INTEGER NOT NULL, rev INTEGER NOT NULL, count INTEGER NOT NULL,
+  log TEXT NOT NULL, exports TEXT NOT NULL, PRIMARY KEY(owner,tag,month),
+  FOREIGN KEY(owner,tag) REFERENCES villages(owner,tag) ON DELETE CASCADE
 );
 -- Where notifications go. `target` and `secret` are encrypted with HOOK_KEY.
 CREATE TABLE IF NOT EXISTS hooks(

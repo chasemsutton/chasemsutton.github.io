@@ -2,15 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "../../clash/village-model.js";
 import "../../clash/schedule.js";
+import "../../clash/history.js";
 import "../../clash/journey.js";
+import "../../clash/archive.js";
 import catalog from "../../clash/data/planner.json" with { type: "json" };
 
-const J = VillageJourney, day = 86400, t0 = 1700000000, CANNON = 1000008, KING = 28000000, WALL = 1000010;
+const J = VillageJourney, H = VillageHistory, A = VillageArchive, day = 86400, t0 = 1700000000, CANNON = 1000008, KING = 28000000, WALL = 1000010;
 const raw = (at, buildings = [], rest = {}) => ({ tag: "#TEST", timestamp: t0 + at * day,
   buildings: [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 5 }, ...buildings], ...rest });
 const cannon = (lvl, days, cnt) => ({ data: CANNON, lvl, ...(days && { timer: days * day }), ...(cnt && { cnt }) });
 const goal = (id, target, quantity = 1) => ({ id, builder: false, target, quantity });
-const record = (exports, plan = [], journey, hints) => J.record(exports, plan, catalog, journey, hints).journey;
+const record = (exports, plan = [], journey, hints) => J.record(exports, plan, catalog, journey, hints);
 
 test("a timer seen running gives an exact finish; one that was missed keeps its window", () => {
   const { log } = record([raw(0, [cannon(18, 2), cannon(18)]), raw(10, [cannon(19, 0, 2)])]);
@@ -86,11 +88,91 @@ test("levels at a date undo later finishes and add planned ones", () => {
   assert.deepEqual(at(500), [[19, 2], [20, 1]]);
 });
 
-test("loading a shorter cloud history keeps older local entries, and bad data is refused", () => {
+// A village's months as they'd be stored, added to one export or backup at a time.
+function shelf() {
+  const kept = new Map(), looked = [], copy = x => structuredClone(x);
+  let v = { latest: null, plan: [], journey: null };
+  return { looked, kept, get v() { return v; },
+    async add(incoming, options, open = m => copy(kept.get(m))) {
+      const store = { list: () => [...kept.keys()], open: (list, whole) => (looked.push(...list), new Map(list.filter(m => kept.has(m)).map(m => [m, open(m, whole)]))) };
+      const next = await A.add(v, incoming, store, catalog, options);
+      for (const [m, file] of next.months) kept.set(m, copy(file));
+      v = { latest: next.latest, plan: [], journey: next.journey };
+      return next;
+    },
+    get log() { return [...kept].sort(([a], [b]) => a - b).flatMap(([, m]) => m.log); },
+    get exports() { return [...kept].sort(([a], [b]) => b - a).flatMap(([, m]) => m.exports ? H.unpack(m.exports) : []); } };
+}
+// 120 days with Cannons and a hero at work until they run out of levels, exported every 31 hours.
+function season() {
+  const list = [], seconds = (id, level) => catalog[id].levels[level + 1]?.seconds ?? Infinity;
+  const jobs = [[CANNON, 3], [CANNON, 11], [KING, 45]].map(([id, level]) => ({ id, level, left: seconds(id, level) }));
+  for (let i = 0; i < 94; i++) {
+    const at = i * 31 / 24;
+    if (i) for (const j of jobs) { j.left -= 31 * 3600; while (j.left <= 0) j.left += seconds(j.id, ++j.level); }
+    const row = j => ({ data: j.id, lvl: j.level, ...(j.left < Infinity && { timer: Math.round(j.left) }) });
+    list.unshift({ ...raw(at, [row(jobs[0]), row(jobs[1])], { heroes: [row(jobs[2])] }), timestamp: Math.round(t0 + at * day) });
+  }
+  return list;
+}
+test("filing exports one at a time gives the same history as comparing them all", async () => {
+  const list = season(), whole = record(list), one = shelf();
+  for (const x of list.slice().reverse()) await one.add(A.file([x]));
+  assert.ok(one.kept.size >= 4 && whole.log.length > 30);
+  assert.deepEqual([one.log, one.v.journey.running, one.exports], [whole.log, whole.running, list]);
+  // The next one opens its own month and nothing older.
+  one.looked.length = 0;
+  await one.add(A.file([{ ...list[0], timestamp: list[0].timestamp + 60 }]));
+  assert.deepEqual([...new Set(one.looked)], [A.monthOf(list[0].timestamp + 60)]);
+  // Late ones fit in between, whatever the order.
+  const mixed = shelf(), order = list.map((x, i) => [x, i * 37 % 94]).sort((a, b) => a[1] - b[1]).map(([x]) => x);
+  for (let i = 0; i < 94; i += 9) await mixed.add(A.file(order.slice(i, i + 9)));
+  const about = list => list.map(e => [e.id, e.target, e.end, e.after]);
+  assert.deepEqual([about(mixed.log), mixed.exports], [about(whole.log), list]);
+  // The same export again changes nothing.
+  const again = await mixed.add(A.file([list[50]]));
+  assert.deepEqual([again.added, again.months.size], [0, 0]);
+});
+test("months that bring their finished upgrades keep them and only fill in where they meet", async () => {
+  const list = season(), whole = record(list), part = (a, b) => A.convert({ exports: list.slice(a, b) }, catalog);
+  const both = shelf(), newer = part(0, 40), older = part(40, 94);
+  newer.months.get(A.monthOf(list[5].timestamp)).log.at(-1).lane = 3;
+  await both.add(newer.months, { running: newer.journey.running });
+  assert.deepEqual(both.v.journey.running.map(r => r.end), whole.running.map(r => r.end));
+  await both.add(older.months, { running: older.journey.running });
+  const plain = both.log.map(({ lane, start, ...e }) => e);
+  assert.deepEqual([plain, both.exports], [whole.log.map(({ start, ...e }) => e), list]);
+  assert.equal(both.log.filter(e => e.lane === 3).length, 1);
+  assert.equal(older.first, list.at(-1).timestamp);
+});
+test("nothing is worked out from a month that isn't all here", async () => {
+  const list = season(), one = shelf(), late = list[60];
+  for (const x of list.filter(x => x !== late).reverse()) await one.add(A.file([x]));
+  const before = structuredClone(one.log);
+  await one.add(A.file([late]), {}, m => ({ ...structuredClone(one.kept.get(m)), partial: true }));
+  assert.deepEqual([one.log, one.exports], [before, list]);
+  // A newer export doesn't need the rest of its month.
+  const { months } = await one.add(A.file([{ ...raw(130, [{ data: 1000012, lvl: 2 }]) }]), {}, m => ({ log: one.kept.get(m).log, exports: null, partial: true }));
+  assert.ok([...months.values()].some(m => m.log.at(-1)?.after === list[0].timestamp));
+});
+test("compressed months survive, and damaged or enormous ones are refused", async () => {
+  const [[month, file]] = [...A.file(season(), [])].slice(1), text = await A.seal(file.exports);
+  assert.ok(text.startsWith("H4sI") && text.length < JSON.stringify(file.exports).length);
+  assert.deepEqual(await A.open(text), file.exports);
+  assert.deepEqual(await A.open(JSON.stringify(file.exports)), file.exports);
+  assert.deepEqual(A.check(month, file, "#TEST"), file);
+  for (const bad of [null, 5, "", "H4sI", text.slice(0, 60), "!!", await A.seal("x".repeat(9e6))]) await assert.rejects(A.open(bad), /Damaged/, String(bad).slice(0, 9));
+  assert.throws(() => A.check(month + 1, file, "#TEST"), /Damaged/);
+  assert.throws(() => A.check(month, file, "#OTHER"), /Damaged/);
+  assert.throws(() => A.check(month, { ...file, log: [{ id: 1, builder: false, target: 1, end: 5 }] }, "#TEST"), /Damaged/);
+  assert.deepEqual([202612, 202601].map(A.monthOK).concat([202600, 202613, 5, "202601"].map(A.monthOK)), [true, true, false, false, false, false]);
+  assert.equal(A.windowStart({ latest: { timestamp: Date.UTC(2026, 11, 23) / 1000 }, journey: { starts: [0, 0] } }), 202609);
+  assert.equal(A.windowStart({ latest: { timestamp: Date.UTC(2026, 11, 23) / 1000 }, journey: { starts: [Date.UTC(2026, 1, 3) / 1000, 0] } }), 202602);
+});
+test("bad finished upgrades and plans are refused", () => {
   const e = end => ({ id: KING, builder: false, target: 5, end });
-  const joined = J.join({ ...J.empty(), log: [e(10), e(20)] }, { ...J.empty(), log: [e(20), e(30)] });
-  assert.deepEqual(joined.log.map(x => x.end), [10, 20, 30]);
   assert.throws(() => J.check({ log: [{ ...e(10), after: 20 }] }));
+  assert.throws(() => J.check({ running: [{ id: KING, builder: false, level: 5, start: 20, end: 10 }] }));
   assert.throws(() => J.check({ chapters: [{ builder: false, name: " ", hall: 1, start: 1, end: 2, done: 1, planned: 1 }] }));
 });
 

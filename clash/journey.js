@@ -5,13 +5,15 @@ globalThis.VillageJourney = (() => {
   const M = VillageModel;
   const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
   const time = n => integer(n, 1, 253402300799);
-  const logLimit = 5000, chapterLimit = 200, syncLimit = 1000;
-  const empty = () => ({ log: [], chapters: [], starts: [0, 0] });
+  const logLimit = 50000, chapterLimit = 200;
+  // `log` lists finished upgrades and `running` the ones the newest export shows, with
+  // when they began. The log is filed by month (archive.js), so it's usually a part of it.
+  const empty = () => ({ log: [], chapters: [], starts: [0, 0], running: [] });
 
   function check(journey) {
     if (journey == null) return empty();
-    const { log = [], chapters = [], starts = [0, 0] } = journey;
-    if (!Array.isArray(log) || log.length > logLimit || !Array.isArray(chapters) || chapters.length > chapterLimit ||
+    const { log = [], chapters = [], starts = [0, 0], running = [] } = journey;
+    if (!Array.isArray(log) || log.length > logLimit || !Array.isArray(running) || running.length > 100 || !Array.isArray(chapters) || chapters.length > chapterLimit ||
         !Array.isArray(starts) || starts.length !== 2 || starts.some(t => t !== 0 && !time(t)))
       throw Error("Invalid upgrade history.");
     return {
@@ -34,27 +36,43 @@ globalThis.VillageJourney = (() => {
         return { builder, name: name.trim(), hall, start, end, done, planned };
       }),
       starts: starts.slice(),
+      running: running.map(r => {
+        const { id, builder, level, start, end } = r || {};
+        if (!integer(id, 1, 999999999) || typeof builder !== "boolean" || !integer(level, 0, 999) || !time(start) || !time(end) || start > end)
+          throw Error("Invalid running upgrade.");
+        return { id, builder, level, end, start };
+      }),
     };
   }
 
   const same = (a, b) => a.id === b.id && a.builder === b.builder;
-  const flatten = raw => M.groups.flatMap(group => (raw[group] || []).filter(x => x.lvl != null).map(x => ({
-    id: x.data, builder: group.endsWith("2"), group, level: x.lvl, count: x.cnt || 1,
-    end: x.timer == null ? null : raw.timestamp + x.timer,
-  })));
+  // An export's rows by item, with how many copies are at each level.
+  function flatten(raw) {
+    const items = new Map();
+    for (const group of M.groups) for (const x of raw[group] || []) {
+      if (x.lvl == null) continue;
+      const builder = group.endsWith("2"), key = x.data + (builder ? "b" : "");
+      if (!items.has(key)) items.set(key, { id: x.data, builder, group, rows: [], levels: {} });
+      const item = items.get(key), count = x.cnt || 1;
+      item.rows.push({ id: x.data, builder, level: x.lvl, count, end: x.timer == null ? null : raw.timestamp + x.timer });
+      item.levels[x.lvl] = (item.levels[x.lvl] || 0) + count;
+    }
+    return items;
+  }
   const reached = (rows, target) => rows.reduce((n, r) => n + (r.level >= target ? r.count : 0), 0);
 
   // Exports list levels, not finishes. Compare how many copies reached each level.
   function between(before, after, raw, stamp, done, plan, catalog) {
-    const log = [], keys = new Map(after.map(r => [r.id + (r.builder ? "b" : ""), r]));
-    const consumed = [];
-    for (const r of keys.values()) {
-      const gained = reached(after.filter(x => same(x, r)), 1) - reached(before.filter(x => same(x, r)), 1);
-      for (const input of gained > 0 && catalog[r.id]?.merge || [])
+    const log = [], consumed = [], rowsOf = key => before.get(key)?.rows || [];
+    for (const [key, r] of after) {
+      const merge = catalog[r.id]?.merge, gained = merge ? reached(r.rows, 1) - reached(rowsOf(key), 1) : 0;
+      if (gained > 0) for (const input of merge)
         consumed.push({ id: input.id, builder: r.builder, level: input.level, count: input.count * gained });
     }
-    for (const r of keys.values()) {
-      const unit = catalog[r.id], now = [...after, ...consumed].filter(x => same(x, r)), old = before.filter(x => same(x, r));
+    for (const [key, r] of after) {
+      const used = consumed.filter(x => same(x, r));
+      if (!used.length && JSON.stringify(r.levels) === JSON.stringify(before.get(key)?.levels)) continue;
+      const unit = catalog[r.id], now = [...r.rows, ...used], old = rowsOf(key).slice();
       // A newly unlocked unit, or a section missing from the older export, isn't an upgrade.
       let fresh = M.total(now) - M.total(old);
       if (!unit?.limits || !(r.group in raw))
@@ -88,12 +106,12 @@ globalThis.VillageJourney = (() => {
   }
 
   // Follow running timers from export to export, so finishes and estimated starts are known.
-  function replay(exports, plan, catalog) {
+  function replay(exports, plan, catalog, runs = []) {
     const log = [];
-    let runs = [], rows, last;
+    let rows, last;
     for (const raw of exports.slice().sort((a, b) => a.timestamp - b.timestamp)) {
       const next = flatten(raw), pool = runs, stamp = raw.timestamp;
-      runs = next.filter(r => r.end).flatMap(r => Array.from({ length: r.count }, () => r)).map(r => {
+      runs = [...next.values()].flatMap(x => x.rows).filter(r => r.end).flatMap(r => Array.from({ length: r.count }, () => r)).map(r => {
         // Boosts only shorten a timer. A later finish means another copy was started.
         const old = pool.filter(x => same(x, r) && x.level === r.level && r.end <= x.end + 600)
           .sort((a, b) => Math.abs(a.end - r.end) - Math.abs(b.end - r.end))[0];
@@ -109,12 +127,18 @@ globalThis.VillageJourney = (() => {
     return { log, runs };
   }
 
-  // Rebuild from the saved exports, keeping what they can't show: exact finishes, builder
-  // numbers, planned marks and anything older than the first export.
-  function record(exports, plan, catalog, journey, hints = []) {
+  // Work out the finishes between these exports, keeping what they can't show: exact
+  // finishes, builder numbers, planned marks and anything outside them. `follows` means the
+  // journey ends at the first of them, so its running upgrades carry on from there.
+  function record(exports, plan, catalog, journey, hints = [], follows = false) {
     const prior = check(journey), stamps = exports.map(x => x.timestamp);
     const oldest = Math.min(...stamps), newest = Math.max(...stamps);
-    const { log, runs } = replay(exports, plan, catalog);
+    const { log, runs } = replay(exports, plan, catalog, follows ? prior.running : []);
+    // Both are the earliest an upgrade can have begun, so the later one is closer.
+    if (!follows) for (const run of runs) {
+      const old = prior.running.find(x => same(x, run) && x.level === run.level && Math.abs(x.end - run.end) <= 600);
+      if (old) run.start = Math.min(run.end, Math.max(run.start, old.start));
+    }
     const outside = e => e.end <= oldest || e.end > newest;
     // A hint about an upgrade that is still running says nothing about finished copies.
     hints = hints.slice();
@@ -138,15 +162,7 @@ globalThis.VillageJourney = (() => {
       if (e.start > e.end) delete e.start;
     }
     const all = [...prior.log.filter(outside), ...log].sort((a, b) => a.end - b.end || a.target - b.target);
-    return { runs, journey: { ...prior, log: all.slice(-logLimit) } };
-  }
-
-  // The cloud copy holds the newest entries. Keep older ones already on this device.
-  const forSync = journey => ({ ...check(journey), log: check(journey).log.slice(-syncLimit) });
-  function join(local, remote) {
-    if (remote == null) return check(local);
-    const next = check(remote), first = next.log[0]?.end ?? Infinity;
-    return { ...next, log: [...check(local).log.filter(e => e.end < first), ...next.log].slice(-logLimit) };
+    return { ...prior, log: all, running: runs };
   }
 
   // Walls are bought by the hundred: an unplanned batch counts once.
@@ -273,5 +289,5 @@ globalThis.VillageJourney = (() => {
     return most ? have / most : 0;
   }
 
-  return { check, empty, record, replay, join, forSync, weight, tracks, levelsAt, allowed, share, chapterLimit };
+  return { check, empty, record, weight, tracks, levelsAt, allowed, share, chapterLimit };
 })();

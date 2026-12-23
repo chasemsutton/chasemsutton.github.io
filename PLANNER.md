@@ -4,7 +4,7 @@ The personal GitHub Pages site opens ClashPlan at `/clash/` or `/clash/#/village
 
 ## Browser storage
 
-The planner stores exports and plans by tag in IndexedDB. Select Import to download or restore a single-village backup. Backups contain game data and plans, so keep them private. Import merges timestamps and restores the backed-up plan. Newer timestamps win and a duplicate cannot replace an existing snapshot. Timers are estimates. Costs apply Gold Pass and event discounts. Only owned items with a reference mapping count toward completion.
+The planner stores villages by tag in IndexedDB, with their history in a separate `months` store. Select Import to download or restore a single-village backup. Backups contain game data and plans, so keep them private. Import merges timestamps and restores the backed-up plan. Every export is kept. Newer timestamps win and a duplicate cannot replace an existing export. Timers are estimates. Costs apply Gold Pass and event discounts. Only owned items with a reference mapping count toward completion.
 
 The game's export has a player tag but no village name. Use the pencil beside the tag on Overview, or Import, to add a nickname of up to 30 characters. It replaces the tag in the planner and in Discord messages, syncs to other devices and is part of backups. An empty nickname shows the tag again.
 
@@ -28,15 +28,17 @@ My plan has two views. **Progress** opens first once a plan exists, and after th
 
 Progress counts every upgrade finished since the plan's first upgrade was added, planned or not, plus running and planned work. An unplanned batch of walls counts once. The timeline merges consecutive levels or copies of one item on the same row. Its date slider moves the bars, goals, percentage and village summary to any day of the plan. Walls, equipment and helpers have no timer, so they are spread evenly up to the finish date. The summary's percentage is the share of every level the hall on that day allows, without walls: copies not placed yet count as level 0 and merged ones keep the levels that went into them, so only finishing a new hall lowers it. Each builder, Laboratory and Pet House keeps its place in the summary, and its elements are updated instead of rebuilt so pictures don't flash. Tapping its heading collapses it, which brings the goals up under the slider; this device remembers the choice. Goals list one row per item with a segment per upgrade.
 
-`clash/history.js` stores exports as differences. The newest export is kept whole and each older one lists only what changed from the export after it, with running timers counted back, so an export with no changes takes under 200 bytes instead of about 10 KB. Browser storage, backups (`clashref-2`) and cloud villages all use it, and every entry is checked to rebuild exactly before it is saved. Whole lists from older villages and `clashref-1` backups still open.
+A history can grow for years without slowing the site down. Each village keeps its newest export, its plan and what is running. `clash/archive.js` files everything else by UTC month: that month's exports and the upgrades finished in it, compressed. A page opens the last 90 days of finished upgrades, or back to the plan's start if that is earlier. Older months open when History or a finished plan shows them. A new export is compared only with the ones next to it, never with the whole history. Nine exports a day for five years take about 0.85 MB, and one a day about 0.33 MB.
+
+Within a month, `clash/history.js` stores exports as differences. The newest is kept whole and each older one lists only what changed from the export after it, with running timers counted back. Every entry is checked to rebuild exactly before it is saved. Browser storage, backups (`clashref-3`) and cloud villages share these months. Villages saved before months are filed once, when the page first opens with this version, and `clashref-1` and `clashref-2` backups still open.
 
 `clash/forecast.js` holds the plan logic the browser and the Worker share: rows with builder numbers and started upgrades, prices, goals, new copies and the schedule call.
 
-`clash/journey.js` works out finished upgrades by comparing saved exports. An upgrade seen running keeps its timer's finish. One that started and finished between two exports, or ended early, shows that window instead. Unlocks and sections missing from an older export don't count. Exports don't identify builders, so rows use the planner's numbers when known and free time otherwise. Each village stores the result in `journey` (finished upgrades, finished plans and plan start times), and it travels in backups. Plans saved before this feature count from the first saved export.
+`clash/journey.js` works out finished upgrades by comparing saved exports. An upgrade seen running keeps its timer's finish. One that started and finished between two exports, or ended early, shows that window instead. Unlocks and sections missing from an older export don't count. Exports don't identify builders, so rows use the planner's numbers when known and free time otherwise. The finished upgrades are filed with their months. Each village's `journey` holds its finished plans, plan start times and running upgrades. Both travel in backups. Plans saved before this feature count from the first saved export.
 
-When an import completes every planned upgrade, the plan moves to Finished plans, where it can be renamed or deleted. History lists all finished upgrades.
+When an import completes every planned upgrade, the plan moves to Finished plans, where it can be renamed or deleted.
 
-Sync sends the newest 1,000 finished upgrades, along with finished plans and plan start times. Loading keeps older entries already on the device.
+History lists finished upgrades and exports by month, newest first, and shows what changed between the latest export and an older one: a week ago, a year ago, the first export, or any export tapped in the list.
 
 ## Builder schedule
 
@@ -85,6 +87,8 @@ From the repository root, run `python scripts/test-planner.py` with Python Playw
 
 `python scripts/test-sync.py` checks automatic saves, staying signed in, two devices, conflicts, device-only villages and sign-out against the same local Worker. Run it on its own, since it shares a port and the request limit with `test-planner.py`.
 
+`python scripts/test-history.py` checks months: opening them on demand, comparing across them, uploads and offline imports from another time, full backups and leaving the cloud. It uses the same local Worker and port, so wait a minute after the other two. The limit is 120 requests a minute.
+
 `python scripts/test-overview.py` independently checks the two-column overview, local-midnight timer colors, live helper readiness, the next upgrade with Start and Undo, grouped equipment, category sizing under scrolling, and offline helper portraits. It requires no Worker.
 
 `python scripts/test-progress.py` checks progress, the date slider, goals, the timeline's past, dragging, history, finished plans and backups. It requires no Worker.
@@ -97,9 +101,9 @@ Keep real credentials out of this public Pages repository. The checked-in Worker
 
 Cloud saves are on by default. Once a device is signed in, every village except the sample uploads by itself two seconds after an edit, and changes from other devices load when the page opens, comes back into view or reconnects. Loading waits while a dialog, drag or text field is in use. A village can be kept on one device only, in Sync or from the overview while signed out. That removes its cloud copy, and other devices then keep theirs as device-only.
 
-`clash/sync.js` combines the two copies. Exports always merge. The edits both sides last agreed on are stored with the village, so a plan changed on one side wins by itself. If both changed, saving waits until one is chosen. A nickname combines separately and never asks. If both sides renamed the village, the device that syncs last wins. An upload holds only the exports the cloud lacks. The Worker refuses a save made against an older revision, and the browser then loads and combines again. Edits made offline upload later.
+`clash/sync.js` combines the two copies. Exports always merge. The edits both sides last agreed on are stored with the village, so a plan changed on one side wins by itself. If both changed, saving waits until one is chosen. A nickname combines separately and never asks. If both sides renamed the village, the device that syncs last wins. The village and its history travel separately. Loading a village brings its newest export, the list of months and the recent finished upgrades. Other months download when they are opened, 12 at a time, and a save sends only the months that changed. A backup, and turning cloud saves off, first download everything. The Worker refuses a save made against an older revision, and the browser then loads and combines again. Edits made offline upload later.
 
-A session lasts 30 days from the last visit and its token is kept in this site's local storage, which every page on the same address can read. Signing out ends it. Limits are 25 accounts on the preview, 5 villages per account, 900 KB of packed exports per cloud village and 24 API uploads per village per UTC day. Accounts use a single discoverable passkey with user verification. Losing the passkey may lose cloud access. Use a synced passkey and keep backups.
+A session lasts 30 days from the last visit and its token is kept in this site's local storage, which every page on the same address can read. Signing out ends it. Limits are 25 accounts on the preview, 5 villages per account, 20 MB of history per cloud village, 700 KB for a single month and 24 API uploads per village per UTC day. No export is dropped to make room. Accounts use a single discoverable passkey with user verification. Losing the passkey may lose cloud access. Use a synced passkey and keep backups.
 
 POST raw game JSON to `/v1/exports` using `Content-Type: application/json` and `Authorization: Bearer <upload token>`. Generate or revoke that upload-only token in Sync. It cannot read the account or modify the plan. Uploads do not confirm ownership of an in-game tag. Villages are isolated by account.
 

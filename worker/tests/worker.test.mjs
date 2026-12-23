@@ -4,7 +4,6 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { checkSettings, describe, destination, dispatch, queue, sign, upcoming } from "../notifications.js";
 import worker from "../index.js";
-import "../../clash/history.js";
 import catalog from "../../clash/data/planner.json" with { type: "json" };
 
 // Node 24 test shim. workerd supports the typed array methods directly.
@@ -14,6 +13,7 @@ Uint8Array.prototype.toBase64 ??= function () {
 };
 const M = globalThis.VillageModel,
   H = globalThis.VillageHistory,
+  A = globalThis.VillageArchive,
   site = "https://chasemsutton.github.io";
 const hook = "https://discord.com/api/webhooks/" + "1".repeat(18) + "/" + "x".repeat(55);
 const second = () => Math.floor(Date.now() / 1000);
@@ -31,7 +31,7 @@ function setup() {
           run: () => ({ meta: db.prepare(s).run(...args) }),
         }),
       }),
-      batch: (qs) => qs.map((q) => q.run()),
+      batch: (qs) => qs.map((q) => q.all()),
     },
   };
   async function session(owner) {
@@ -46,6 +46,7 @@ function setup() {
     db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(digest, owner, second() + 600);
   }
   async function post(path, body = {}, token = "a", status = 200, origin = site) {
+    if (["pull", "sync", "months"].includes(path)) body = { format: 2, ...body };
     const result = await worker.fetch(
       new Request("https://example.com/" + path, {
         method: "POST",
@@ -72,6 +73,20 @@ const village = () => ({
     { data: 1000008, lvl: 14, timer: 90 },
   ],
 });
+// What a browser sends: the newest export, and each month packed.
+const upload = async (...exports) => ({
+  latest: M.merge(exports)[0],
+  months: await Promise.all([...A.file(exports, [])].map(async ([month, m]) =>
+    ({ month, count: H.times(m.exports).length, log: await A.seal(m.log), exports: await A.seal(m.exports) }))),
+});
+// Every saved export and finished upgrade, as a browser that opens all months sees them.
+async function everything(post, tag, token) {
+  const { months: list } = await post("pull", { tag }, token);
+  const { months } = await post("months", { tag, months: list.map(([month]) => month) }, token);
+  const files = await Promise.all(months.reverse().map(async (m) => ({ ...m, log: await A.open(m.log), exports: H.unpack(await A.open(m.exports)) })));
+  for (const [i, m] of files.entries()) assert.deepEqual(list.at(-1 - i), [m.month, m.rev, m.exports.length]);
+  return { exports: files.flatMap((m) => m.exports), log: files.flatMap((m) => m.log), files };
+}
 test("dashboard count, repeated upgrades, quantity reconciliation and validation", () => {
   const raw = M.demo(),
     rows = M.inventory(M.check(raw), catalog),
@@ -109,7 +124,7 @@ test("sync keeps lane selections and prerequisites and rejects invalid builder s
     { id:1000008, target:16, quantity:1, builder:false, lane:3 },
     { id:1000008, target:17, quantity:1, builder:false, lane:2, source:1 },
   ];
-  const body = { tag: raw.tag, rev:0, exports:[raw], plan };
+  const body = { tag: raw.tag, rev:0, ...await upload(raw), plan };
   const result = await post("sync", body);
   assert.deepEqual((await post("pull", {tag: raw.tag})).plan, plan);
   await post("sync", {...body, rev:result.rev, plan:[{...plan[0],lane:7}]}, "a", 400);
@@ -126,11 +141,12 @@ test("plan settings survive uploads and older clients, and invalid entries canno
   const events = [{name:"War", start:1700000000, end:1700086400, ids:[28000000,73000003], builder:false}];
   const boosts = [{type:"tower", start:1700000000, count:1, repeat:"daily", zone:"America/Los_Angeles"}];
   const goldPass = [{pct:10, start:1700000000, repeat:"monthly", zone:"America/Los_Angeles"}];
-  const body = {tag, exports:[raw], plan:[], rev:before.rev};
+  const body = {tag, plan:[], rev:before.rev};
   const journey = {log:[{id:28000000, builder:false, target:50, end:1700000000, start:1699000000, lane:2, planned:1}],
-    chapters:[{builder:false, name:"TH17 plan", hall:17, start:1690000000, end:1700000000, done:9, planned:4}], starts:[1700000500,0]};
+    chapters:[{builder:false, name:"TH17 plan", hall:17, start:1690000000, end:1700000000, done:9, planned:4}], starts:[1700000500,0],
+    running:[{id:1000008, builder:false, level:14, end:1700000900, start:1700000100}]};
   const {rev} = await post("sync", {...body, events, boosts, goldPass, journey});
-  await post("sync", {...body, rev, journey:{log:[{id:1}]}}, "a", 400);
+  await post("sync", {...body, rev, journey:{running:[{id:1}]}}, "a", 400);
   await post("sync", {...body, rev, events:[{...events[0],end:1}]}, "a", 400);
   await post("sync", {...body, rev, boosts:[{...boosts[0],count:2}]}, "a", 400);
   await post("sync", {...body, rev, goldPass:[{...goldPass[0],pct:30}]}, "a", 400);
@@ -140,6 +156,8 @@ test("plan settings survive uploads and older clients, and invalid entries canno
   assert.deepEqual(after.events, events);
   assert.deepEqual(after.boosts, boosts);
   assert.deepEqual(after.goldPass, goldPass);
+  // Finished upgrades belong to their months, not here.
+  delete journey.log;
   assert.deepEqual(after.journey, journey);
   await post("sync", {...body, rev:after.rev, events:[], boosts:[], goldPass:[]});
   const cleared = await post("pull", {tag});
@@ -150,8 +168,8 @@ test("plan settings survive uploads and older clients, and invalid entries canno
 test("a nickname is saved, survives uploads and older clients, and names the messages", async () => {
   const { post, session, env } = setup();
   await session("a");
-  const raw = village(), body = { tag: raw.tag, exports: [raw], plan: [] }, named = async () => (await post("account")).villages[0].name;
-  let { rev } = await post("sync", { ...body, rev: 0 });
+  const raw = village(), body = { tag: raw.tag, plan: [] }, named = async () => (await post("account")).villages[0].name;
+  let { rev } = await post("sync", { ...body, ...await upload(raw), rev: 0 });
   assert.equal(await named(), "");
   await post("sync", { ...body, rev, name: "x".repeat(31) }, "a", 400);
   await post("sync", { ...body, rev, name: 5 }, "a", 400);
@@ -167,7 +185,7 @@ test("a nickname is saved, survives uploads and older clients, and names the mes
   const text = sent.find((m) => m.json.content).json.content, data = sent.find((m) => m.json.data).json.data;
   assert(text.includes("\n-# Main \\*base\\* · From your export"));
   assert.deepEqual([data.village, data.name], ["#TEST", "Main *base*"]);
-  ({ rev } = await post("sync", { ...body, rev: rev + 1, name: "" }));
+  ({ rev } = await post("sync", { ...body, rev, name: "" }));
   assert.equal(await named(), "");
 });
 test("account isolation, scope and quota", async () => {
@@ -180,10 +198,12 @@ test("account isolation, scope and quota", async () => {
   await post("pull", { tag: raw.tag }, "b", 404);
   await post("pull", { tag: raw.tag }, key, 401);
   await post("account", {}, "a", 403, "https://example.com");
-  await post("sync", { tag: raw.tag, rev: 0, exports: [raw], plan: [] }, "a", 409);
+  await post("sync", { tag: raw.tag, rev: 0, ...await upload(raw), plan: [] }, "a", 409);
   for (let i = 1; i < 24; i++) await post("v1/exports", raw, key);
   await post("v1/exports", raw, key, 429);
-  assert.equal(H.unpack((await post("pull", { tag: raw.tag })).exports).length, 1);
+  assert.equal((await everything(post, raw.tag)).exports.length, 1);
+  assert.equal((await post("pull", { tag: raw.tag })).rev, 1); // Repeats change nothing.
+  assert.deepEqual((await post("months", { tag: raw.tag, months: [A.monthOf(raw.timestamp)] }, "b")).months, []);
   for (let i = 0; i < 4; i++) await post("v1/exports", { ...raw, tag: "#ALT" + i }, key);
   await post("v1/exports", { ...raw, tag: "#LAST" }, key, 409);
 });
@@ -276,7 +296,7 @@ test("visits keep a device signed in and a village can leave the cloud", async (
   const left = () => db.prepare("SELECT expires FROM sessions WHERE owner='a'").get().expires - second();
   await post("account");
   assert(left() > 29 * 86400 && left() <= 30 * 86400);
-  const raw = village(), body = { tag: raw.tag, rev: 0, exports: [raw], plan: [] };
+  const raw = village(), body = { tag: raw.tag, rev: 0, ...await upload(raw), plan: [] };
   await post("hooks/save", { url: hook, settings: settings() });
   await post("sync", body);
   await post("villages/delete", { tag: raw.tag }, "b");
@@ -285,6 +305,7 @@ test("visits keep a device signed in and a village can leave the cloud", async (
   await post("villages/delete", { tag: raw.tag });
   assert.deepEqual((await post("account")).villages, []);
   assert.equal(db.prepare("SELECT count(*) n FROM queues").get().n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM months").get().n, 0);
   assert.equal((await post("sync", body)).rev, 1);
   await post("logout");
   await post("account", {}, "a", 401);
@@ -342,7 +363,7 @@ test("webhooks are signed, sent one alert at a time and pause after repeated fai
   await session("a");
   const raw = village(), url = "https://automation.somewhere.net/hook";
   raw.buildings.push({ data: 1000009, lvl: 12, timer: 95 });
-  await post("sync", { tag: raw.tag, rev: 0, exports: H.pack([raw]), plan: [] });
+  await post("sync", { tag: raw.tag, rev: 0, ...await upload(raw), plan: [] });
   const { id, secret } = await post("hooks/save", { url, settings: settings() });
   assert.match(secret, /^whsec_[A-Za-z0-9+/]{43}=$/);
   assert.equal((await post("account")).hooks[0].name, "automation.somewhere.net");
@@ -368,7 +389,7 @@ test("webhooks are signed, sent one alert at a time and pause after repeated fai
   for (let round = 0; round < 3; round++) {
     raw.timestamp++;
     raw.buildings = village().buildings;
-    await post("sync", { tag: raw.tag, rev: round + 1, exports: [raw], plan: [] });
+    await post("sync", { tag: raw.tag, rev: round + 1, ...await upload(raw), plan: [] });
     for (let t = raw.timestamp + 90; t < raw.timestamp + 3000; t += 60) await dispatch(env, t, down);
   }
   assert.equal(calls, 12); // Three alerts, four tries each.
@@ -398,39 +419,87 @@ test("a deleted Discord webhook pauses at once", async () => {
   await session("a");
   const raw = village();
   await post("hooks/save", { url: hook, settings: settings() });
-  await post("sync", { tag: raw.tag, rev: 0, exports: [raw], plan: [] });
+  await post("sync", { tag: raw.tag, rev: 0, ...await upload(raw), plan: [] });
   await dispatch(env, raw.timestamp + 90, async () => ({ ok: false, status: 404 }));
   const [shown] = (await post("account")).hooks;
   assert.deepEqual([shown.paused, shown.error], [true, "Answered with 404"]);
 });
-test("cloud history stays packed, rebuilds exactly and reads older rows", async () => {
+// Exports every few hours, with a Cannon finishing now and then.
+function season(count, hours, end = second() - 60) {
+  const cannons = Array.from({ length: 6 }, () => 4), list = [];
+  for (let i = 0, timer = 0, at = 0; i < count; i++) {
+    const timestamp = end - (count - 1 - i) * hours * 3600;
+    if (timer > 0 && (timer -= hours * 3600) <= 0) cannons[at]++, at = (at + 1) % 6;
+    if (timer <= 0) timer = 30 * 3600 + i;
+    list.unshift({ ...village(), timestamp, buildings: [{ data: 1000001, lvl: 16 }, { data: 1000015, lvl: 1, cnt: 5 },
+      ...cannons.map((lvl, n) => ({ data: 1000008, lvl, ...(n === at && { timer }) }))] });
+  }
+  return list;
+}
+test("uploads file exports by month, rebuild exactly and record what finished", async () => {
   const { post, session, db } = setup();
   await session("a");
-  const base = second() - 40 * 3600, sample = M.demo();
-  const exports = Array.from({ length: 40 }, (_, i) => {
-    const raw = structuredClone(sample), left = 39 - i;
-    raw.tag = "#TEST";
-    raw.timestamp = base + i * 3600;
-    for (const group of M.groups) for (const x of raw[group] || []) if (x.timer) x.timer += left * 3600;
-    raw.heroes[1].lvl += i > 20;
-    return raw;
-  }).reverse();
-  const tag = "#TEST", { key } = await post("token");
-  const size = () => db.prepare("SELECT length(snapshots) n FROM villages").get().n;
-  await post("sync", { tag, rev: 0, exports: H.pack(exports.slice(1)), plan: [] });
-  await post("v1/exports", exports[0], key);
-  await post("v1/exports", exports[7], key);
-  assert.deepEqual(H.unpack((await post("pull", { tag })).exports), exports);
-  assert(size() < JSON.stringify(exports).length / 8);
-  // Rows and clients from before packing hold a plain list.
-  db.prepare("UPDATE villages SET snapshots=?,plan=?").run(JSON.stringify(exports.slice(5)), "[]");
-  const { rev } = await post("pull", { tag });
-  await post("sync", { tag, rev, exports: exports.slice(0, 6), plan: [] });
-  assert.deepEqual(H.unpack((await post("pull", { tag })).exports), exports);
-  // Damaged or foreign histories are refused.
-  const packed = H.pack(exports);
-  for (const bad of [{ ...packed, format: 2 }, { ...packed, earlier: [{ t: base + 1e6 }] }, { ...packed, earlier: null },
-    { format: 1, latest: { ...exports[0], timestamp: exports[0].timestamp + 9 }, earlier: [{ t: exports[0].timestamp + 1, lists: { buildings: [999] } }] },
-    { format: 1, latest: { ...exports[0], timestamp: exports[0].timestamp + 9, tag: "#OTHER" }, earlier: [] }, {}, null, []])
-    await post("sync", { tag, rev: rev + 1, exports: bad, plan: [] }, "a", 400);
+  const exports = season(75, 23), tag = "#TEST", { key } = await post("token");
+  const fresh = () => db.exec("UPDATE villages SET uploads=0");
+  // Mostly in order, with a few arriving late.
+  const late = [exports[40], exports[12], exports[74]];
+  for (const raw of [...exports.filter((x) => !late.includes(x)).reverse(), ...late]) { await post("v1/exports", raw, key); fresh(); }
+  const all = await everything(post, tag);
+  assert.deepEqual(all.exports, exports);
+  assert(all.files.length >= 3 && all.files.every((m) => m.exports.every((x) => A.monthOf(x.timestamp) === m.month)));
+  // The same finishes as comparing every export at once.
+  const whole = globalThis.VillageJourney.record(exports, [], catalog), order = (list) => list.map((e) => JSON.stringify([e.id, e.target, e.end, e.after])).sort();
+  assert(whole.log.length > 20);
+  assert.deepEqual(order(all.log), order(whole.log));
+  const { journey, latest, logs, months } = await post("pull", { tag });
+  assert.deepEqual([latest, journey.running.length], [exports[0], 1]);
+  assert.equal(journey.running[0].start, whole.running[0].start);
+  // Recent finishes come along. Months are only listed.
+  assert(logs.length >= 3 && !JSON.stringify(months).includes("H4s"));
+  // An upload writes the village and one month, and never reads the others.
+  const revs = () => db.prepare("SELECT month,rev FROM months ORDER BY month").all().map((m) => m.rev);
+  const before = revs();
+  await post("v1/exports", { ...exports[0], timestamp: exports[0].timestamp + 30 }, key);
+  assert.deepEqual(revs().slice(0, -2), before.slice(0, -2));
+});
+test("long histories only bring recent months until older ones are asked for", async () => {
+  const { post, session, db } = setup();
+  await session("a");
+  const exports = season(120, 100), tag = "#TEST", body = { tag, plan: [], ...await upload(...exports) };
+  const log = await A.seal([{ id: 1000008, builder: false, target: 5, end: exports.at(-1).timestamp }]);
+  body.months.find((m) => m.month === A.monthOf(exports.at(-1).timestamp)).log = log;
+  const { rev } = await post("sync", { ...body, rev: 0 });
+  let pulled = await post("pull", { tag });
+  assert(pulled.months.length > 12);
+  assert.deepEqual(pulled.logs.map(([m]) => m), pulled.months.map(([m]) => m).filter((m) => m >= A.monthOf(exports[0].timestamp - 90 * 86400)));
+  assert.deepEqual((await post("months", { tag, months: [pulled.months[0][0]] })).months[0].log, log);
+  // A plan started long ago needs its finished upgrades from then on.
+  await post("sync", { tag, plan: [], rev, journey: { starts: [exports[60].timestamp, 0] } });
+  assert.equal((await post("pull", { tag })).logs[0][0], A.monthOf(exports[60].timestamp));
+  // Only what was sent changed.
+  const [old, recent] = [pulled.months[0], pulled.months.at(-1)];
+  const one = await upload({ ...exports[0], timestamp: exports[0].timestamp + 9 });
+  await post("sync", { tag, plan: [], rev: rev + 1, ...one });
+  pulled = await post("pull", { tag });
+  assert.deepEqual([pulled.months[0], pulled.months.at(-1)[1]], [old, recent[1] + 2]);
+  // A save against an older revision changes no month either.
+  await post("sync", { tag, plan: [], rev, ...one, months: [{ ...one.months[0], count: 4999 }] }, "a", 409);
+  assert.equal(db.prepare("SELECT count(*) n FROM months WHERE count=4999").get().n, 0);
+});
+test("damaged, foreign and outdated requests are refused", async () => {
+  const { post, session } = setup();
+  await session("a");
+  const raw = village(), tag = raw.tag, good = await upload(raw), [month] = good.months, body = { tag, rev: 0, plan: [], ...good };
+  await post("sync", { tag, rev: 0, plan: [] }, "a", 400);
+  await post("sync", { ...body, months: [] }, "a", 400);
+  await post("sync", { ...body, latest: { ...raw, tag: "#OTHER" } }, "a", 400);
+  for (const bad of [{ month: 202613 }, { month: 209901 }, { month: "1" }, { count: 0 }, { count: 1.5 }, { exports: "" }, { exports: 5 }, { log: "" }, { log: null }])
+    await post("sync", { ...body, months: [{ ...month, ...bad }] }, "a", 400);
+  await post("sync", { ...body, months: [{ ...month, exports: "x".repeat(700001) }] }, "a", 413);
+  await post("sync", { ...body, months: 5 }, "a", 400);
+  const { rev } = await post("sync", body);
+  await post("sync", { ...body, rev, latest: { ...raw, timestamp: raw.timestamp - 1 } }, "a", 400);
+  for (const months of [undefined, [0], Array(13).fill(month.month), ["202601"]]) await post("months", { tag, months }, "a", 400);
+  // Pages from before months can't make sense of them.
+  for (const path of ["pull", "sync"]) assert.match((await post(path, { ...body, format: undefined }, "a", 400)).error, /Reload/);
 });

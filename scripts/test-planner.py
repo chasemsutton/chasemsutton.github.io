@@ -134,8 +134,10 @@ try:
         tab("import")
         with page.expect_download() as download:click("backup")
         backup=json.loads(Path(download.value.path()).read_text())
-        assert len(backup["plan"])==3 and len(backup["exports"]["earlier"])==1
-        sample=backup["exports"]["latest"]
+        assert backup["format"]=="clashref-3" and len(backup["plan"])==3
+        packed=[m["exports"] for m in backup["months"] if m["exports"]]
+        assert sum(1+len(p["earlier"]) for p in packed)==2
+        sample=packed[0]["latest"]
         sample["tag"]="#TEST123"
         page.fill("#vp-json",json.dumps(sample))
         click("paste")
@@ -303,7 +305,7 @@ try:
                 click("paste")
                 expect(page.locator(".vp-hero")).to_be_visible()
             tab("history")
-            expect(page.locator("#vp-compare option")).to_have_count(len(exports)-1)
+            expect(page.locator(".vp-saved .vp-title em")).to_have_text(str(len(exports)))
             tab("plan")
             click("builder")
             pick("1000044-4")

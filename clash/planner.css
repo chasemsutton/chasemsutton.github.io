@@ -710,6 +710,21 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-pips-long i{background:linear-gradient(90deg,#3fae9a var(--fill,0%),#3d3120 0)}
 .vp-goals summary,.vp-finished summary{padding:13px var(--space);border-top:1px solid var(--line);cursor:pointer;color:var(--gold);font-weight:600}
 .vp-goals>details:first-child>summary{border:0;color:var(--text)}
+.vp-finished .vp-month>summary,.vp-saved summary{display:flex;justify-content:space-between;gap:12px;padding:13px var(--space);border-top:1px solid var(--line);cursor:pointer;font-weight:600;color:var(--text)}
+.vp-saved summary small,.vp-finished .vp-month small{font-weight:400}
+.vp-saved summary::before,.vp-finished .vp-month>summary::before,.vp-finished .vp-year>summary::before{content:"›";color:var(--gold);transition:transform .15s;margin-right:-2px}
+.vp-saved summary small,.vp-finished summary small{margin-left:auto}
+.vp-saved details[open]>summary::before,.vp-finished .vp-month[open]>summary::before,.vp-finished .vp-year[open]>summary::before{transform:rotate(90deg)}
+.vp-finished .vp-year>summary{display:flex;gap:12px;color:var(--text)}
+.vp-year>.vp-month>summary{padding-left:calc(var(--space) + 18px)}
+.vp-month .vp-muted{padding:13px var(--space);border-top:1px solid var(--line);font-size:12px}
+.vp-day-exports{display:grid;grid-template-columns:92px 1fr;gap:10px;align-items:baseline;padding:10px var(--space);border-top:1px solid #333740}
+.vp-day-exports b{font-size:13px;color:var(--quiet);font-weight:600}
+.vp-day-exports>div{display:flex;flex-wrap:wrap;gap:6px}
+.vp .vp-day-exports button,.vp-day-exports span{padding:6px 10px;font-size:13px;border-radius:8px}
+.vp-day-exports span{color:var(--gold);padding-inline:2px}
+.vp .vp-day-exports button[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
+#vp-changes>.vp-muted{padding:0 var(--space) 13px;font-size:12px}
 .vp-chapters details{border-top:1px solid var(--line)}
 .vp-chapters summary{display:flex;align-items:center;gap:14px;padding:13px var(--space);cursor:pointer}
 .vp-chapters summary .vp-art{width:52px;height:52px;border-radius:10px;border-color:#3fae9a}

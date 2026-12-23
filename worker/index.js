@@ -19,9 +19,13 @@ import catalog from "../clash/data/planner.json" with { type: "json" };
 import "../clash/village-model.js";
 import "../clash/history.js";
 import "../clash/journey.js";
+import "../clash/archive.js";
 
-// A packed export takes a few hundred bytes, so a cloud village can keep a long history.
-const exportLimit = 365;
+const Archive = VillageArchive;
+// A month of exports every hour takes about 30 KB, so these only stop misuse.
+const monthSize = 700000,
+  villageSize = 20e6,
+  monthsPerRequest = 12;
 // A device stays signed in this long after its last visit.
 const sessionLife = 30 * 86400;
 
@@ -44,6 +48,16 @@ function settingsOf(village) {
   const stored = village ? JSON.parse(village.plan) : [];
   return { plan: [], events: [], boosts: [], seats: [], started: [], ...(Array.isArray(stored) ? { plan: stored } : stored) };
 }
+const sealed = async ([month, { exports, log }]) => ({
+  month,
+  count: exports ? VillageHistory.times(exports).length : 0,
+  log: await Archive.seal(log),
+  exports: exports ? await Archive.seal(exports) : "",
+});
+const opened = async ({ month, log, exports }) => [
+  month,
+  { log: await Archive.open(log), exports: exports ? await Archive.open(exports) : null },
+];
 // Rebuild what each destination will hear about one village. A later save wins.
 async function requeue(sql, owner, { tag, rev, raw, saved }, hooks, t, unsent = []) {
   if (!hooks.length) return;
@@ -252,12 +266,12 @@ async function handle(req, env) {
           )
     ).first();
     if (!saved) fail(409, `Up to ${hookLimit} destinations. Remove one first.`);
-    const { results } = await sql("SELECT tag,rev,snapshots,plan FROM villages WHERE owner=?", owner).all();
+    const { results } = await sql("SELECT tag,rev,latest,plan FROM villages WHERE owner=?", owner).all();
     for (const v of results)
       await requeue(
         sql,
         owner,
-        { tag: v.tag, rev: v.rev, raw: VillageHistory.latest(JSON.parse(v.snapshots)), saved: settingsOf(v) },
+        { tag: v.tag, rev: v.rev, raw: JSON.parse(v.latest), saved: settingsOf(v) },
         [{ id, settings }],
         t,
       );
@@ -278,52 +292,81 @@ async function handle(req, env) {
     if (!hook) fail(429, "Wait a few seconds before testing again.");
     return { problem: await test(env, hook, t) };
   }
-  if (!upload && path !== "/pull" && path !== "/sync") fail(404, "Unknown request.");
+  if (!upload && !["/pull", "/months", "/sync"].includes(path)) fail(404, "Unknown request.");
+  // A page left open since before histories were filed by month can't read or save them.
+  if (!upload && body.format !== 2) fail(400, "Reload this page to update ClashPlan.");
   const tag = body.tag;
   if (!VillageModel.tagOK(tag) || tag === "#DEMO") fail(400, "Use a real village export.");
-  const old = await sql("SELECT * FROM villages WHERE owner=? AND tag=?", owner, tag).first();
-  const stored = old ? JSON.parse(old.snapshots) : null,
+  // With a list, it looks up those months instead of reading through all of them.
+  const months = async (columns, list) => {
+    const found = list
+      ? sql(`SELECT ${columns} FROM json_each(?) CROSS JOIN months ON month=value WHERE owner=? AND tag=?`, JSON.stringify(list), owner, tag)
+      : sql(`SELECT ${columns} FROM months WHERE owner=? AND tag=? ORDER BY month`, owner, tag);
+    return (await found.all()).results;
+  };
+  if (path === "/months") {
+    const list = body.months;
+    if (!Array.isArray(list) || list.length > monthsPerRequest || !list.every(Archive.monthOK))
+      fail(400, `Ask for up to ${monthsPerRequest} months.`);
+    return { months: await months("month,rev,count,log,exports", list) };
+  }
+  const old = await sql("SELECT rev,latest,plan,uploads,day FROM villages WHERE owner=? AND tag=?", owner, tag).first();
+  const known = old ? JSON.parse(old.latest) : null,
     before = settingsOf(old);
   if (path === "/pull") {
     if (!old) fail(404, "Village unavailable.");
-    return { tag, exports: stored, ...before, rev: old.rev };
+    // Older months wait until someone looks into them.
+    const from = Archive.windowStart({ latest: known, journey: before.journey });
+    const list = await months(`month,rev,count,CASE WHEN month>=${from} THEN log END log`);
+    return {
+      tag,
+      latest: known,
+      ...before,
+      rev: old.rev,
+      months: list.map(({ month, rev, count }) => [month, rev, count]),
+      logs: list.filter((m) => m.log).map(({ month, log }) => [month, log]),
+    };
   }
   if (!upload && body.rev !== (old?.rev || 0))
     fail(409, "Cloud changed. Download a backup and pull the cloud version before editing again.");
   const day = Math.floor(t / 86400),
     uploads = (old?.day === day ? old.uploads : 0) + Number(upload);
   if (uploads > 24) fail(429, "Daily upload limit reached.");
-  const incoming = upload ? [body] : body.exports;
-  const count = validate(() => VillageHistory.times(incoming).length);
-  if (!count || count > exportLimit) fail(400, `Send 1–${exportLimit} exports.`);
-  const history = validate(() =>
-    VillageHistory.merge(stored, incoming, exportLimit, (raw) => {
-      if (VillageModel.check(raw).tag !== tag) throw Error();
-    }),
-  );
-  const data = JSON.stringify(history),
-    raw = VillageHistory.latest(history);
-  if (new TextEncoder().encode(data).length > 900000) fail(413, "Cloud history exceeds 900 KB.");
-  // Clients that don't know a setting leave the saved one alone.
-  const checks = {
-    name: VillageModel.checkName,
-    events: VillageModel.checkEvents,
-    boosts: VillageModel.checkBoosts,
-    goldPass: VillageModel.checkGoldPass,
-    seats: VillageModel.checkSeats,
-    started: VillageModel.checkStarted,
-    journey: VillageJourney.check,
-  };
   const saved = { ...before };
+  let raw = upload ? body : (body.latest ?? known),
+    changed = [];
+  validate(() => {
+    if (VillageModel.check(raw).tag !== tag || (!upload && raw.timestamp < known?.timestamp)) throw Error();
+  });
   if (upload) {
+    const newer = known && raw.timestamp > known.timestamp;
+    const store = {
+      list: async () => (await months("month")).map((m) => m.month),
+      open: async (list) => new Map(await Promise.all((await months("month,log,exports", list)).map(opened))),
+    };
+    const next = await Archive.add({ ...before, latest: known }, Archive.file([raw]), store, catalog, {
+      hints: newer ? VillageForecast.hints(known, catalog, before) : [],
+    });
+    if (old && !next.added) {
+      await sql("UPDATE villages SET uploads=?,day=? WHERE owner=? AND tag=?", uploads, day, owner, tag).run();
+      return { accepted: true };
+    }
     // As in the browser, running upgrades keep the builder numbers they had.
-    if (old && raw.timestamp > VillageHistory.latest(stored).timestamp)
-      saved.seats = VillageForecast.carry(
-        VillageForecast.inventory(VillageHistory.latest(stored), catalog, before),
-        raw,
-        catalog,
-      );
-  } else
+    if (newer) saved.seats = VillageForecast.carry(VillageForecast.inventory(known, catalog, before), raw, catalog);
+    saved.journey = next.journey;
+    raw = next.latest;
+    changed = await Promise.all([...next.months].map(sealed));
+  } else {
+    // Clients that don't know a setting leave the saved one alone.
+    const checks = {
+      name: VillageModel.checkName,
+      events: VillageModel.checkEvents,
+      boosts: VillageModel.checkBoosts,
+      goldPass: VillageModel.checkGoldPass,
+      seats: VillageModel.checkSeats,
+      started: VillageModel.checkStarted,
+      journey: ({ log, ...rest }) => VillageJourney.check(rest),
+    };
     validate(() => {
       saved.plan = VillageModel.checkPlan(body.plan);
       for (const [key, check] of Object.entries(checks)) if (body[key] !== undefined) saved[key] = check(body[key]);
@@ -331,13 +374,34 @@ async function handle(req, env) {
         saved.pass = VillageModel.goldPassTiers.includes(body.pass)
           ? { pct: body.pass, season: BuilderSchedule.goldPassSeason(t) }
           : null;
+      // The browser has combined these already, so they're kept as they come. It checks
+      // every export again when it opens them.
+      changed = (body.months ?? []).map(({ month, count, log, exports }) => {
+        if (!Archive.monthOK(month) || month > Archive.monthOf(t + 300) || !Number.isSafeInteger(count) || count < 0 ||
+            count > 5000 || typeof log !== "string" || !log || typeof exports !== "string" || !exports !== !count) throw Error();
+        return { month, count, log, exports };
+      });
+      if (!old && !changed.length) throw Error();
     });
+  }
+  // The finished upgrades are filed with their months.
+  if (saved.journey) delete saved.journey.log;
   saved.started = saved.started.filter((s) => s.start >= raw.timestamp);
-  const args = [data, JSON.stringify(saved), uploads, day];
-  const row = await (
+  if (changed.some((m) => m.log.length + m.exports.length > monthSize)) fail(413, "Too many exports in one month.");
+  if (!upload && changed.length) {
+    const { size } = await sql(
+      "SELECT coalesce(sum(length(log)+length(exports)),0) size FROM months WHERE owner=? AND tag=?",
+      owner,
+      tag,
+    ).first();
+    if (size > villageSize) fail(413, "This village's history is full.");
+  }
+  const rev = (old?.rev || 0) + 1,
+    args = [JSON.stringify(raw), JSON.stringify(saved), uploads, day];
+  const [village] = await env.DB.batch([
     old
       ? sql(
-          `UPDATE villages SET rev=rev+1,snapshots=?,plan=?,uploads=?,day=?
+          `UPDATE villages SET rev=rev+1,latest=?,plan=?,uploads=?,day=?
     WHERE owner=? AND tag=? AND rev=? RETURNING rev`,
           ...args,
           owner,
@@ -345,14 +409,29 @@ async function handle(req, env) {
           old.rev,
         )
       : sql(
-          `INSERT OR IGNORE INTO villages(owner,tag,rev,snapshots,plan,uploads,day)
+          `INSERT OR IGNORE INTO villages(owner,tag,rev,latest,plan,uploads,day)
     SELECT ?,?,1,?,?,?,? WHERE (SELECT count(*) FROM villages WHERE owner=?)<5 RETURNING rev`,
           owner,
           tag,
           ...args,
           owner,
-        )
-  ).first();
+        ),
+    // Months change together with their village or not at all.
+    ...(changed.length
+      ? [
+          sql(
+            `INSERT INTO months(owner,tag,month,rev,count,log,exports)
+    SELECT ?,?,value->>'month',?,value->>'count',value->>'log',value->>'exports' FROM json_each(?) WHERE changes()=1
+    ON CONFLICT(owner,tag,month) DO UPDATE SET rev=excluded.rev,count=excluded.count,log=excluded.log,exports=excluded.exports`,
+            owner,
+            tag,
+            rev,
+            JSON.stringify(changed),
+          ),
+        ]
+      : []),
+  ]);
+  const row = village.results[0];
   if (!row) fail(409, "Concurrent update or five-village limit. Refresh and retry.");
   const { results: hooks } = await sql("SELECT id,settings FROM hooks WHERE owner=?", owner).all();
   if (hooks.length) {
@@ -372,6 +451,7 @@ export default {
       "Access-Control-Allow-Origin": env.SITE,
       "Access-Control-Allow-Headers": "content-type,authorization",
       "Access-Control-Allow-Methods": "POST,GET,OPTIONS",
+      "Access-Control-Max-Age": "7200",
       "Cache-Control": "no-store",
       Vary: "Origin",
     };
