@@ -225,6 +225,20 @@ try:
         expect(page.locator(".vp-hero [data-rename]")).to_have_text("#TEST124")
         expect(builders.filter(has_text="Free")).to_have_count(1)
         expect(research.nth(0).locator(".vp-job-now")).to_have_text("Free")
+        # A free builder whose next upgrade needs a level still in progress says what it waits for.
+        later["tag"] = "#TEST125"
+        later["buildings"] = [b for b in later["buildings"] if b != {"data": 1000008, "lvl": 16}]
+        page.goto("http://127.0.0.1:8794/#/village/import")
+        page.fill("#vp-json", json.dumps({"format": "clashref-1", "exports": [later], "plan": [
+            {"id": 1000008, "builder": False, "target": 17, "quantity": 1, "lane": 6}]}))
+        page.click('[data-v="paste"]')
+        expect(page.locator(".vp-hero [data-rename]")).to_have_text("#TEST125")
+        expect(second.locator(".vp-time-left")).to_have_text("Waiting")
+        expect(second.locator(".vp-job-foot")).to_have_text(re.compile(r"^Cannon\s16 at 12:10\sPM$"))
+        expect(second.locator(".vp-job-go")).to_have_count(0)
+        page.evaluate("testNow+=600000")
+        expect(second.locator(".vp-time-left")).to_have_text("Ready")
+        expect(second.locator('[data-v="start"]')).to_have_count(1)
         assert not errors, errors
         browser.close()
         print("Overview: six builders in three rows; research below; local-day colors; live progress; individual helpers; grouped equipment; picker scrolling; offline portraits; up next, Start and Undo; idle builders and Lab keep a card passed")

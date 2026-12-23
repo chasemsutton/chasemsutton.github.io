@@ -466,6 +466,14 @@ const Planner = (() => {
     return time - Date.now() / 1000 < 6 * 86400 ? `${day} ${railTime.format(time * 1000)}` : `${day}, ${shortDate(time)}`;
   };
   const nextJob = (r) => F.following(overviewBoard, r);
+  // A free builder's next upgrade can still wait for its previous level or a building it needs.
+  function waitFoot(next) {
+    const needs = [{ id: next.id, level: next.target - 1 }, ...M.needs(catalog, next)];
+    const on = overviewBoard.lanes.flatMap(l => l.jobs).find(j => j.end === next.start && needs.some(n => n.id === j.r.id && n.level && j.target >= n.level));
+    const time = new Date(next.start * 1000).toDateString() === new Date(Date.now()).toDateString() ? railTime.format(next.start * 1000) : cardDate(next.start);
+    return on ? `<div class="vp-job-foot" title="${esc(`${next.r.name} ${next.target} needs ${on.r.name} level ${on.target}`)}"><span>${esc(on.r.name)}</span><span>&nbsp;${on.target} at ${esc(time)}</span></div>`
+      : `<div class="vp-job-foot">Can start ${esc(time)}</div>`;
+  }
   // Exports leave out whoever has nothing running. They keep a card with the last upgrade
   // they finished, as long as something is planned for them or could be.
   function idleJobs(schedule) {
@@ -501,7 +509,7 @@ const Planner = (() => {
     const startable = ready && next && !waiting, cost = next?.cost?.costs?.length ? gameCost(next.cost) : "";
     const plan = (label, cls) => `<button type="button" class="${cls}" data-plan-next="${i}" aria-label="Plan the next upgrade for ${esc(r.worker || "this builder")}">${label}</button>`;
     const foot = !ready ? `<div class="vp-job-foot" title="${dates(r.end)}">${esc(cardDate(r.end))}</div>`
-      : waiting ? `<div class="vp-job-foot" title="Waiting for an earlier level">Next ${esc(cardDate(next.start))}</div>`
+      : waiting ? waitFoot(next)
       : next ? `<button type="button" class="vp-job-foot vp-job-go" data-v="start" data-i="${i}" aria-label="Start ${esc([next.r.name, ...(next.cost?.costs || []).map(([k, n]) => `${fmt(n)} ${k}`)].join(", "))}"><span>Start${cost ? "" : ` ${esc(next.r.name)}`}</span>${cost}</button>`
       : plan("<span>Plan next upgrade</span>", "vp-job-foot vp-job-go");
     return `<article class="vp-timer vp-job-card" data-timer-end="${r.end}" data-duration="${Math.max(duration || 0, r.workEnd - start, 1)}"
@@ -1781,7 +1789,7 @@ const Planner = (() => {
     }
     for (const el of document.querySelectorAll("[data-end]")) {
       const t = +el.dataset.end - now, cooldown = el.closest("[data-cooldown]");
-      el.textContent = t <= 0 ? cooldown ? "Available" : el.closest(".vp-job-card") ? "Ready" : "Expected ready" : fmtDuration(t).split(" ").slice(0, 2).join(" ");
+      el.textContent = t <= 0 ? cooldown ? "Available" : el.closest("[data-wait]") ? "Waiting" : el.closest(".vp-job-card") ? "Ready" : "Expected ready" : fmtDuration(t).split(" ").slice(0, 2).join(" ");
       el.classList.toggle("vp-done", t <= 0);
       el.classList.toggle("vp-today", t > 0 && new Date(+el.dataset.end * 1000).toDateString() === today);
       el.classList.toggle("vp-soon", t > 0 && t < 48 * 3600);
