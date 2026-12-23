@@ -1809,7 +1809,8 @@ const Planner = (() => {
       const found = VillageCloud.open(active, missing);
       for (const m of missing) files.set(m, found.then(all => {
         const file = all.get(m) || { log: [], exports: null };
-        if (m === A.monthOf(latest.timestamp)) file.exports = H.merge(file.exports || [latest], [latest]);
+        // Without the newest months, show at least the latest export.
+        if (m === A.monthOf(latest.timestamp) && (file.partial || !file.exports)) file.exports = H.merge(file.exports || [latest], [latest]);
         // Try again next time for one that couldn't be loaded.
         if (file.partial) files.delete(m);
         return file;
@@ -1836,18 +1837,21 @@ const Planner = (() => {
     box.dataset.full = "1";
     const [file] = await tryMonths([+box.dataset.month]);
     if (file.partial || file.unread) delete box.dataset.full;
-    box.lastElementChild.innerHTML = (box.dataset.kind === "exports" ? exportDays(file)
+    box.lastElementChild.innerHTML = (box.dataset.kind === "exports" ? exportDays(file, +box.dataset.month)
       : finishedRows(finishedGroups(file.log.filter(e => e.builder === builder).reverse())) || note("Nothing finished this month.")) + missingNote([file]);
   }
-  function exportDays({ exports }) {
-    const days = new Map();
+  // An upload that shows no changes only moves the latest export's time, so the last one saved
+  // in the history can be older but is the same village.
+  function exportDays({ exports }, month) {
+    const days = new Map(), latest = month === exportMonths()[0] && exports && H.times(exports)[0];
     for (const t of exports ? H.times(exports) : []) {
       const day = new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
       days.set(day, [...days.get(day) || [], t]);
     }
     const clock = t => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-    return [...days].map(([day, times]) => `<div class="vp-day-exports"><b>${day}</b><div>${times.map(t => t === current().timestamp
-      ? `<span>${clock(t)} · Latest</span>` : `<button type="button" data-compare="${t}" aria-pressed="${digging().against === t}">${clock(t)}</button>`).join("")}</div></div>`).join("");
+    const since = t => { const now = current().timestamp; return now <= t ? "" : `, no changes by ${new Date(now * 1000).toDateString() === new Date(t * 1000).toDateString() ? clock(now) : dates(now)}`; };
+    return [...days].map(([day, times]) => `<div class="vp-day-exports"><b>${day}</b><div>${times.map(t => t === latest
+      ? `<span>${clock(t)} · Latest${since(t)}</span>` : `<button type="button" data-compare="${t}" aria-pressed="${digging().against === t}">${clock(t)}</button>`).join("")}</div></div>`).join("");
   }
   // Copies finished together share a row.
   function finishedGroups(log) {
@@ -1875,8 +1879,11 @@ const Planner = (() => {
   // The export to compare with: a time, or the last one from at least that many days earlier.
   async function findExport(against) {
     const latest = current().timestamp, months = exportMonths();
-    const at = typeof against === "number" ? against : against === "previous" ? latest - 1 : against === "first" ? 0 : latest - against * 86400;
-    let file;
+    let file, at = typeof against === "number" ? against : against === "first" ? 0 : latest - against * 86400;
+    if (against === "previous") {
+      [file] = await tryMonths([months[0]]);
+      at = (file.exports ? H.times(file.exports)[0] : latest) - 1;
+    }
     for (const m of months.filter(m => m <= A.monthOf(at)).concat(months.at(-1))) {
       [file] = await tryMonths([m]);
       const i = file.exports ? H.times(file.exports).findIndex(t => t <= at) : -1;

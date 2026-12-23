@@ -87,8 +87,8 @@ export function checkSettings(input) {
 
 // ---- what will happen ----
 // Everything the village's export and plan say is coming up, before anyone's choices.
-export function upcoming(raw, saved, now) {
-  const rows = F.inventory(raw, catalog, saved),
+export function upcoming(raw, saved, now, list) {
+  const rows = F.inventory(raw, catalog, saved, list),
     alerts = [];
   if (rows.filter((r) => r.end).length > 64) return alerts;
   const savings = saved.goldPass?.length
@@ -329,13 +329,14 @@ export async function test(env, hook, now, send = fetch) {
 export async function dispatch(env, now, send = fetch) {
   const sql = (s, ...args) => env.DB.prepare(s).bind(...args);
   const { results } = await sql(
-    `SELECT q.tag,q.rev,q.due,${nickname},h.* FROM queues q JOIN hooks h ON h.id=q.hook JOIN villages v ON v.owner=q.owner AND v.tag=q.tag
+    `SELECT q.tag,q.rev,q.due,${nickname},json_extract(v.latest,'$.timestamp') seen,h.* FROM queues q JOIN hooks h ON h.id=q.hook JOIN villages v ON v.owner=q.owner AND v.tag=q.tag
     WHERE q.due<=? AND h.paused=0 ORDER BY q.due LIMIT 12`,
     now,
   ).all();
   await Promise.all(results.map(async (hook) => {
     // Lease via compare-and-set. A new upload replaces both the lease and the list.
-    const { id, tag, rev, due } = hook,
+    const { id, tag, rev, due, seen } = hook,
+      hold = quietly(JSON.parse(hook.settings)),
       lease = now + 180;
     const claim = await sql(
       "UPDATE queues SET due=? WHERE hook=? AND tag=? AND rev=? AND due=? RETURNING jobs,attempts",
@@ -343,7 +344,14 @@ export async function dispatch(env, now, send = fetch) {
     ).first();
     if (!claim) return;
     let attempts = claim.attempts,
-      jobs = JSON.parse(claim.jobs).filter((j) => j.send >= now - 3600);
+      // Uploads without changes only move the export's time, so the list can say an older one.
+      jobs = JSON.parse(claim.jobs)
+        .map((j) => {
+          const at = j.kind === "export" ? Math.max(j.at, seen + j.days * 86400) : j.at;
+          return { ...j, exported: Math.max(j.exported, seen), ...(at > j.at && { at, send: hold(at) }) };
+        })
+        .filter((j) => j.send >= now - 3600)
+        .sort((a, b) => a.send - b.send);
     const ready = jobs.filter((j) => j.send <= now);
     // Discord gets one message for everything due. Webhooks get one per alert.
     const batches = !ready.length ? [] : hook.kind === "discord" ? [ready] : ready.slice(0, 3).map((j) => [j]);

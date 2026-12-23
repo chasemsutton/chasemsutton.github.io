@@ -155,7 +155,8 @@ try:
         b.click('[data-v="paste"]')
         expect(b.locator(".vp-hero")).to_be_visible()
         b.wait_for_timeout(2300)
-        assert upload(village(now - 1800)).ok and upload(village(now - 200 * DAY + 5)).ok
+        changed = {**village(now - 1800), "decos": [{"data": 18000002, "cnt": 1}]}
+        assert upload(changed).ok and upload(village(now - 200 * DAY + 5)).ok
         b.context.set_offline(False)
         with b.expect_response(lambda r: r.url.endswith("/sync") and r.ok):
             look(b)
@@ -164,7 +165,19 @@ try:
         look(a)
         tab(a, "history")
         expect(total(a)).to_have_text("243")
-        expect(a.locator(".vp-day-exports").first.locator("button, span").first).to_contain_text("Latest")
+        newest = a.locator(".vp-day-exports").first.locator("button, span").first
+        expect(newest).to_contain_text("Latest")
+        expect(newest).not_to_contain_text("no changes")
+
+        # Looking again without changes only moves the latest export's time.
+        assert upload({**village(now - 5), "decos": [{"data": 18000001, "cnt": 1}]}).json()["changed"] is False
+        for page in (a, b):
+            tab(page, "")
+            look(page)
+            tab(page, "history")
+            expect(page.locator(".vp-day-exports").first.locator("button, span").first).to_contain_text("no changes by")
+            expect(total(page)).to_have_text("243")
+        snap(a, "history-unchanged")
 
         # A backup holds all of it, wherever it was.
         assert stored(b) < 100

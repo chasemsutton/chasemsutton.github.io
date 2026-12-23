@@ -151,5 +151,46 @@ globalThis.VillageArchive = (() => {
     return { latest: last, journey: rest, months: new Map([...changed].map(m => [m, kept.get(m)])), added: fresh.length };
   }
 
-  return { monthOf, monthOK, seal, open, file, check, convert, windowStart, add };
+  // ---- uploads that wait ----
+  // The Worker files API uploads once a day. Until then each waits with the export it replaced
+  // and what that export couldn't say: builder numbers, starts, boosts and the plan.
+  const waiting = (raw, before, { seats, started, boosts, plan, journey }) => ({
+    exports: H.pack(before ? [raw, before] : [raw]), seats, started, boosts, running: journey?.running || [],
+    plan: plan.map(({ id, builder, target, quantity }) => ({ id, builder, target, quantity })),
+  });
+  // Files uploads that waited, exactly as if each had been filed when it came. The browser does
+  // the same to show them early. `store` comes back including the result.
+  async function settle({ latest, plan, journey }, uploads, store, catalog) {
+    const months = new Map(), late = [];
+    const filed = {
+      list: async () => [...new Set([...await store.list(), ...months.keys()])],
+      open: async (list, whole) => {
+        const rest = list.filter(m => !months.has(m)), found = rest.length ? await store.open(rest, whole) : new Map();
+        return new Map([...found, ...list.filter(m => months.has(m)).map(m => [m, months.get(m)])]);
+      },
+    };
+    let { log, ...record } = J.check(journey);
+    const keep = next => { for (const [m, file] of next.months) months.set(m, file); };
+    for (const upload of uploads) {
+      const [raw, before] = H.unpack(upload.exports), goals = upload.plan || plan;
+      if (VillageModel.check(raw).tag !== latest.tag) damaged();
+      if (!before) { late.push(raw); continue; }
+      const hints = VillageForecast.hints(before, catalog, upload);
+      // Which of the known running upgrades were running then.
+      const { running } = J.record([before], goals, catalog, { running: [...record.running, ...upload.running] }, [], true);
+      const next = await add({ latest: before, plan: goals, journey: { ...record, running } }, file([raw]), filed, catalog, { hints });
+      keep(next);
+      // A device may have saved this export already. What was running still moves on.
+      record = { ...record, running: (next.added ? next.journey : J.record([before, raw], goals, catalog, { running }, hints, true)).running };
+    }
+    // Uploads older than one that was already here.
+    for (const raw of late) {
+      const next = await add({ latest, plan, journey: record }, file([raw]), filed, catalog);
+      keep(next);
+      record = next.journey;
+    }
+    return { journey: record, months, store: filed };
+  }
+
+  return { monthOf, monthOK, seal, open, file, check, convert, windowStart, add, waiting, settle };
 })();

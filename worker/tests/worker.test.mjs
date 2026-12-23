@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { checkSettings, describe, destination, dispatch, queue, sign, upcoming } from "../notifications.js";
-import worker from "../index.js";
+import worker, { fileUploads } from "../index.js";
 import catalog from "../../clash/data/planner.json" with { type: "json" };
 
 // Node 24 test shim. workerd supports the typed array methods directly.
@@ -86,6 +86,16 @@ async function everything(post, tag, token) {
   const files = await Promise.all(months.reverse().map(async (m) => ({ ...m, log: await A.open(m.log), exports: H.unpack(await A.open(m.exports)) })));
   for (const [i, m] of files.entries()) assert.deepEqual(list.at(-1 - i), [m.month, m.rev, m.exports.length]);
   return { exports: files.flatMap((m) => m.exports), log: files.flatMap((m) => m.log), files };
+}
+// What a browser shows before the uploads are filed.
+async function waiting(post, tag) {
+  const remote = await post("pull", { tag }), uploads = remote.pending.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const { months: stored } = await post("months", { tag, months: remote.months.map(([month]) => month) });
+  const files = new Map(await Promise.all(stored.map(async (m) => [m.month, { log: await A.open(m.log), exports: m.exports ? await A.open(m.exports) : null }])));
+  const store = { list: () => [...files.keys()], open: (list) => new Map(list.filter((m) => files.has(m)).map((m) => [m, files.get(m)])) };
+  const { journey, months } = await A.settle(remote, uploads, store, catalog);
+  const log = [...new Map([...files, ...months])].sort(([a], [b]) => a - b).flatMap(([, m]) => m.log);
+  return { uploads, months, running: journey.running, log };
 }
 test("dashboard count, repeated upgrades, quantity reconciliation and validation", () => {
   const raw = M.demo(),
@@ -437,30 +447,114 @@ function season(count, hours, end = second() - 60) {
   return list;
 }
 test("uploads file exports by month, rebuild exactly and record what finished", async () => {
-  const { post, session, db } = setup();
+  const { post, session, db, env } = setup();
   await session("a");
   const exports = season(75, 23), tag = "#TEST", { key } = await post("token");
   const fresh = () => db.exec("UPDATE villages SET uploads=0");
   // Mostly in order, with a few arriving late.
   const late = [exports[40], exports[12], exports[74]];
   for (const raw of [...exports.filter((x) => !late.includes(x)).reverse(), ...late]) { await post("v1/exports", raw, key); fresh(); }
-  const all = await everything(post, tag);
-  assert.deepEqual(all.exports, exports);
+  const early = await waiting(post, tag);
+  assert(early.uploads.length > 20 && early.uploads.length < exports.length - 20, "Uploads without changes aren't kept: " + early.uploads.length);
+  // Filing them a few at a time gives what a browser already showed.
+  assert.equal(await fileUploads(env, second()), false);
+  for (let i = 0; await fileUploads(env, second() + 2 * 86400); i++) assert(i < 40);
+  const all = await everything(post, tag), order = (list) => list.map((e) => JSON.stringify([e.id, e.target, e.end, e.after])).sort();
+  assert.deepEqual(order(all.log), order(early.log));
   assert(all.files.length >= 3 && all.files.every((m) => m.exports.every((x) => A.monthOf(x.timestamp) === m.month)));
+  assert(all.exports.every((x) => exports.some((y) => JSON.stringify(x) === JSON.stringify(y))));
+  assert.equal(new Set(all.exports.map((x) => Math.floor(x.timestamp / 86400))).size, all.exports.length);
   // The same finishes as comparing every export at once.
-  const whole = globalThis.VillageJourney.record(exports, [], catalog), order = (list) => list.map((e) => JSON.stringify([e.id, e.target, e.end, e.after])).sort();
+  const whole = globalThis.VillageJourney.record(exports, [], catalog);
   assert(whole.log.length > 20);
   assert.deepEqual(order(all.log), order(whole.log));
-  const { journey, latest, logs, months } = await post("pull", { tag });
-  assert.deepEqual([latest, journey.running.length], [exports[0], 1]);
+  const { journey, latest, logs, months, pending } = await post("pull", { tag });
+  assert.deepEqual([latest, journey.running.length, pending], [exports[0], 1, ""]);
+  assert.deepEqual([early.running, db.prepare("SELECT filing FROM villages").get().filing], [journey.running, null]);
   assert.equal(journey.running[0].start, whole.running[0].start);
   // Recent finishes come along. Months are only listed.
   assert(logs.length >= 3 && !JSON.stringify(months).includes("H4s"));
   // An upload writes the village and one month, and never reads the others.
   const revs = () => db.prepare("SELECT month,rev FROM months ORDER BY month").all().map((m) => m.rev);
-  const before = revs();
-  await post("v1/exports", { ...exports[0], timestamp: exports[0].timestamp + 30 }, key);
+  const before = revs(), next = structuredClone(exports[0]);
+  next.timestamp += 30;
+  next.buildings.push({ data: 1000009, lvl: 5 });
+  await post("v1/exports", next, key);
+  assert.deepEqual(revs(), before);
+  while (await fileUploads(env, second() + 2 * 86400));
   assert.deepEqual(revs().slice(0, -2), before.slice(0, -2));
+  assert.notDeepEqual(revs(), before);
+});
+test("an upload without changes only moves the export's time", async () => {
+  const { post, session, db, env } = setup();
+  await session("a");
+  const raw = { ...village(), timestamp: second() - 7200, helpers: [{ data: 93000000, lvl: 3, helper_cooldown: 40000 }], obstacles: [{ data: 8000001, cnt: 2 }] }, { key } = await post("token");
+  raw.buildings[1].timer = 90000;
+  const at = (seconds, change = (x) => x) => {
+    const next = structuredClone(raw);
+    next.timestamp += seconds;
+    next.buildings[1].timer -= seconds;
+    next.helpers[0].helper_cooldown -= seconds;
+    return change(next) || next;
+  };
+  const row = () => db.prepare("SELECT rev,latest,plan,pending,filing,uploads FROM villages").get();
+  await post("v1/exports", raw, key);
+  await post("hooks/save", { url: hook, settings: { events: ["finished", "export"], days: 1, zone: "UTC" } });
+  const first = row(), jobs = () => db.prepare("SELECT rev,jobs FROM queues").get();
+  const queued = jobs();
+  // Helper cooldowns slip a little, and obstacles don't count.
+  assert.equal((await post("v1/exports", at(3600, (x) => { x.helpers[0].helper_cooldown += 200; x.obstacles[0].cnt = 5; }), key)).changed, false);
+  const same = row();
+  assert.deepEqual([same.rev, same.plan, same.pending, same.filing, same.uploads], [first.rev + 1, first.plan, "", null, 2]);
+  assert.deepEqual(JSON.parse(same.latest), at(3600));
+  assert.deepEqual(jobs(), queued);
+  // The reminder about an old export counts from the last look, not the last change.
+  const sent = [], send = async (url, { body }) => (sent.push(JSON.parse(body).content), new Response(null, { status: 204 }));
+  await dispatch(env, raw.timestamp + 86400 + 60, send);
+  assert.equal(sent.length, 0);
+  await dispatch(env, raw.timestamp + 90000 + 60, send);
+  assert.deepEqual([sent.length, /Cannon level 15 should be done/.test(sent[0]), sent[0].includes(`<t:${raw.timestamp + 3600}:R>`), /export is/.test(sent[0])], [1, true, true, true]);
+  // Anything else is a change: a boost, a finish, a helper at work, something new.
+  const changes = [(x) => { x.buildings[1].timer -= 3600; }, (x) => { x.buildings[1] = { data: 1000008, lvl: 15 }; }, (x) => { x.helpers[0].helper_cooldown += 3600; },
+    (x) => { x.buildings.push({ data: 1000009, lvl: 1 }); }, (x) => { x.decos = [{ data: 18000001, cnt: 1 }]; }, (x) => { delete x.buildings[1].timer; }];
+  for (const change of changes) assert.equal(H.unchanged(at(3600), at(5400, change)), false, String(change));
+  // So is an upgrade marked as started that the export doesn't show.
+  const { rev } = await post("pull", { tag: raw.tag });
+  await post("sync", { tag: raw.tag, rev, plan: [], started: [{ id: 1000001, builder: false, target: 13, start: raw.timestamp + 4000, seconds: 5000 }] });
+  assert.equal((await post("v1/exports", at(5400), key)).changed, undefined);
+  assert.deepEqual([row().pending.split("\n").length, JSON.parse(row().plan).started], [2, []]);
+});
+test("uploads that wait keep their plan, and a device that saved them first changes nothing", async () => {
+  const { post, session, db, env } = setup();
+  await session("a");
+  const start = second() - 40000, tag = "#TEST", { key } = await post("token");
+  const raw = (hours, lvl, more = []) => ({ tag, timestamp: start + hours * 3600, buildings: [{ data: 1000001, lvl: 17 }, { data: 1000008, lvl, timer: 90000 }, ...more] });
+  const plan = [{ id: 1000008, target: 16, quantity: 1, builder: false }, { id: 1000009, target: 1, quantity: 1, builder: false }];
+  await post("sync", { tag, rev: 0, plan, ...(await upload(raw(0, 14))) });
+  await post("v1/exports", raw(2, 15), key);
+  await post("v1/exports", raw(4, 16), key);
+  let { rev } = await post("pull", { tag });
+  // The plan was finished and moved away before the uploads were filed.
+  await post("sync", { tag, rev, plan: [] });
+  await post("v1/exports", raw(6, 16, [{ data: 1000009, lvl: 1 }]), key);
+  const early = await waiting(post, tag), short = (list) => list.map((e) => [e.id, e.target, e.after - start, e.end - start, e.planned]);
+  assert.deepEqual(short(early.log), [[1000008, 15, 0, 7200, undefined], [1000008, 16, 7200, 14400, 1], [1000009, 1, 14400, 21600, undefined]]);
+  // A device with an import of its own sends the months it worked out.
+  const months = await Promise.all([...early.months].map(async ([month, m]) => ({ month, count: H.times(m.exports).length, log: await A.seal(m.log), exports: await A.seal(m.exports) })));
+  ({ rev } = await post("pull", { tag }));
+  await post("sync", { tag, rev, plan: [], months, journey: { running: early.running } });
+  while (await fileUploads(env, second() + 2 * 86400));
+  const all = await everything(post, tag);
+  assert.deepEqual(all.log, early.log);
+  assert.deepEqual((await post("pull", { tag })).journey.running, early.running);
+  // Damaged uploads wait for another day instead of holding up every run.
+  db.exec(`UPDATE villages SET pending='{}' || char(10),filing=1`);
+  const { error } = console;
+  console.error = () => {};
+  assert.equal(await fileUploads(env, second()), true);
+  console.error = error;
+  assert.equal(await fileUploads(env, second()), false);
+  assert.equal(db.prepare("SELECT pending FROM villages").get().pending, "{}\n");
 });
 test("long histories only bring recent months until older ones are asked for", async () => {
   const { post, session, db } = setup();

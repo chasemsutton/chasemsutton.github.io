@@ -3,12 +3,14 @@ CREATE INDEX IF NOT EXISTS stale_challenges ON challenges(expires);
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, upload TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS stale_sessions ON sessions(expires);
--- `latest` is the newest export. `plan` holds the plan and its settings.
+-- `latest` is the newest export. `plan` holds the plan and its settings. `pending` lists API
+-- uploads that aren't filed into months yet, one JSON object per line, and `filing` when to do it.
 CREATE TABLE IF NOT EXISTS villages(
   owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, tag TEXT NOT NULL, rev INTEGER NOT NULL,
   latest TEXT NOT NULL, plan TEXT NOT NULL,
-  uploads INTEGER DEFAULT 0, day INTEGER DEFAULT 0, PRIMARY KEY(owner,tag)
+  uploads INTEGER DEFAULT 0, day INTEGER DEFAULT 0, filing INTEGER, pending TEXT NOT NULL DEFAULT '', PRIMARY KEY(owner,tag)
 );
+CREATE INDEX IF NOT EXISTS due_filing ON villages(filing) WHERE filing IS NOT NULL;
 -- The history, filed by month (clash/archive.js). `rev` is the village revision that last changed it.
 -- `log` lists finished upgrades and `exports` the packed exports, both compressed. The columns that
 -- list months come first, so listing them doesn't read the exports.

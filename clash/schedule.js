@@ -198,7 +198,10 @@ globalThis.BuilderSchedule = (() => {
   }
 
   const day = 86400, rolling = 23 * 3600;
-  function wallClock(zone) {
+  // Time zone formats are slow to make, so each is made once.
+  const clocks = new Map();
+  const wallClock = zone => clocks.get(zone) || clocks.set(zone, clockIn(zone)).get(zone);
+  function clockIn(zone) {
     const format = new Intl.DateTimeFormat("sv-SE", {
       timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",

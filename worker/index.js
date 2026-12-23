@@ -25,7 +25,10 @@ const Archive = VillageArchive;
 // A month of exports every hour takes about 30 KB, so these only stop misuse.
 const monthSize = 700000,
   villageSize = 20e6,
-  monthsPerRequest = 12;
+  monthsPerRequest = 12,
+  pendingSize = 1e6;
+// Filing takes time, so a run does a few uploads of one village. The next minute continues.
+const filedPerRun = 3;
 // A device stays signed in this long after its last visit.
 const sessionLife = 30 * 86400;
 
@@ -58,10 +61,84 @@ const opened = async ({ month, log, exports }) => [
   month,
   { log: await Archive.open(log), exports: exports ? await Archive.open(exports) : null },
 ];
+// Reads a village's months. With a list, it looks up those instead of reading through all of them.
+function monthsOf(sql, owner, tag) {
+  const read = async (columns, list) => {
+    const found = list
+      ? sql(`SELECT ${columns} FROM json_each(?) CROSS JOIN months ON month=value WHERE owner=? AND tag=?`, JSON.stringify(list), owner, tag)
+      : sql(`SELECT ${columns} FROM months WHERE owner=? AND tag=? ORDER BY month`, owner, tag);
+    return (await found.all()).results;
+  };
+  return {
+    read,
+    list: async () => (await read("month")).map((m) => m.month),
+    open: async (list) => new Map(await Promise.all((await read("month,log,exports", list)).map(opened))),
+  };
+}
+// Saves months right after their village in the same batch, together or not at all.
+const saveMonths = (sql, owner, tag, rev, changed) =>
+  !changed.length
+    ? []
+    : [
+        sql(
+          `INSERT INTO months(owner,tag,month,rev,count,log,exports)
+    SELECT ?,?,value->>'month',?,value->>'count',value->>'log',value->>'exports' FROM json_each(?) WHERE changes()=1
+    ON CONFLICT(owner,tag,month) DO UPDATE SET rev=excluded.rev,count=excluded.count,log=excluded.log,exports=excluded.exports`,
+          owner,
+          tag,
+          rev,
+          JSON.stringify(changed),
+        ),
+      ];
+// Files one village's waiting uploads: which upgrades finished, and when. Of the days that are
+// over, only the last export stays.
+export async function fileUploads(env, t) {
+  const sql = (s, ...params) => env.DB.prepare(s).bind(...params);
+  // Claimed for an hour first, so a run that gets cut off doesn't start over every minute.
+  const village = await sql(
+    "UPDATE villages SET filing=? WHERE filing<=? AND (owner,tag)=(SELECT owner,tag FROM villages WHERE filing<=? ORDER BY filing LIMIT 1) RETURNING *",
+    t + 3600,
+    t,
+    t,
+  ).first();
+  if (!village) return false;
+  const { owner, tag, rev } = village,
+    lines = village.pending.split("\n").filter(Boolean),
+    saved = settingsOf(village);
+  try {
+    const { journey, months } = await Archive.settle(
+      { ...saved, latest: JSON.parse(village.latest) },
+      lines.slice(0, filedPerRun).map((line) => JSON.parse(line)),
+      monthsOf(sql, owner, tag),
+      catalog,
+    );
+    const rest = lines.slice(filedPerRun);
+    if (!rest.length) for (const m of months.values()) if (m.exports) m.exports = VillageHistory.daily(m.exports, t);
+    const changed = await Promise.all([...months].map(sealed));
+    // An upload or save that came in between wins, and this tries again later.
+    await env.DB.batch([
+      sql(
+        "UPDATE villages SET rev=rev+1,plan=?,pending=?,filing=? WHERE owner=? AND tag=? AND rev=?",
+        JSON.stringify({ ...saved, journey }),
+        rest.map((line) => line + "\n").join(""),
+        rest.length ? t : null,
+        owner,
+        tag,
+        rev,
+      ),
+      ...saveMonths(sql, owner, tag, rev + 1, changed),
+    ]);
+  } catch (e) {
+    // Keep them and let the other villages go first.
+    console.error("Filing failed", e.message);
+    await sql("UPDATE villages SET filing=? WHERE owner=? AND tag=? AND rev=?", t + 86400, owner, tag, rev).run();
+  }
+  return true;
+}
 // Rebuild what each destination will hear about one village. A later save wins.
-async function requeue(sql, owner, { tag, rev, raw, saved }, hooks, t, unsent = []) {
+async function requeue(sql, owner, { tag, rev, raw, saved, rows }, hooks, t, unsent = []) {
   if (!hooks.length) return;
-  const alerts = upcoming(raw, saved, t);
+  const alerts = upcoming(raw, saved, t, rows);
   for (const { id, settings } of hooks) {
     const old = unsent.find((q) => q.hook === id);
     const jobs = queue(alerts, raw, JSON.parse(settings), t, old ? JSON.parse(old.jobs) : []);
@@ -297,27 +374,22 @@ async function handle(req, env) {
   if (!upload && body.format !== 2) fail(400, "Reload this page to update ClashPlan.");
   const tag = body.tag;
   if (!VillageModel.tagOK(tag) || tag === "#DEMO") fail(400, "Use a real village export.");
-  // With a list, it looks up those months instead of reading through all of them.
-  const months = async (columns, list) => {
-    const found = list
-      ? sql(`SELECT ${columns} FROM json_each(?) CROSS JOIN months ON month=value WHERE owner=? AND tag=?`, JSON.stringify(list), owner, tag)
-      : sql(`SELECT ${columns} FROM months WHERE owner=? AND tag=? ORDER BY month`, owner, tag);
-    return (await found.all()).results;
-  };
+  const months = monthsOf(sql, owner, tag);
   if (path === "/months") {
     const list = body.months;
     if (!Array.isArray(list) || list.length > monthsPerRequest || !list.every(Archive.monthOK))
       fail(400, `Ask for up to ${monthsPerRequest} months.`);
-    return { months: await months("month,rev,count,log,exports", list) };
+    return { months: await months.read("month,rev,count,log,exports", list) };
   }
-  const old = await sql("SELECT rev,latest,plan,uploads,day FROM villages WHERE owner=? AND tag=?", owner, tag).first();
+  const waiting = path === "/pull" ? "pending" : "length(pending) pending";
+  const old = await sql(`SELECT rev,latest,plan,uploads,day,${waiting} FROM villages WHERE owner=? AND tag=?`, owner, tag).first();
   const known = old ? JSON.parse(old.latest) : null,
     before = settingsOf(old);
   if (path === "/pull") {
     if (!old) fail(404, "Village unavailable.");
     // Older months wait until someone looks into them.
     const from = Archive.windowStart({ latest: known, journey: before.journey });
-    const list = await months(`month,rev,count,CASE WHEN month>=${from} THEN log END log`);
+    const list = await months.read(`month,rev,count,CASE WHEN month>=${from} THEN log END log`);
     return {
       tag,
       latest: known,
@@ -325,6 +397,7 @@ async function handle(req, env) {
       rev: old.rev,
       months: list.map(({ month, rev, count }) => [month, rev, count]),
       logs: list.filter((m) => m.log).map(({ month, log }) => [month, log]),
+      pending: old.pending,
     };
   }
   if (!upload && body.rev !== (old?.rev || 0))
@@ -338,23 +411,30 @@ async function handle(req, env) {
   validate(() => {
     if (VillageModel.check(raw).tag !== tag || (!upload && raw.timestamp < known?.timestamp)) throw Error();
   });
-  if (upload) {
-    const newer = known && raw.timestamp > known.timestamp;
-    const store = {
-      list: async () => (await months("month")).map((m) => m.month),
-      open: async (list) => new Map(await Promise.all((await months("month,log,exports", list)).map(opened))),
-    };
-    const next = await Archive.add({ ...before, latest: known }, Archive.file([raw]), store, catalog, {
-      hints: newer ? VillageForecast.hints(known, catalog, before) : [],
-    });
-    if (old && !next.added) {
-      await sql("UPDATE villages SET uploads=?,day=? WHERE owner=? AND tag=?", uploads, day, owner, tag).run();
-      return { accepted: true };
+  let entry = "",
+    rows;
+  if (upload && old) {
+    const newer = raw.timestamp > known.timestamp;
+    // An upgrade marked as started on the site that this export doesn't show is news too.
+    const same = raw.timestamp === known.timestamp ? known : saved.started.every((s) => s.start >= raw.timestamp) &&
+      VillageHistory.unchanged(known, raw) && VillageHistory.later(known, raw.timestamp);
+    if (same) {
+      await sql(
+        `UPDATE villages SET uploads=?,day=?${newer ? ",latest=?,rev=rev+1" : ""} WHERE owner=? AND tag=? AND rev=?`,
+        ...[uploads, day, ...(newer ? [JSON.stringify(same)] : []), owner, tag, old.rev],
+      ).run();
+      return { accepted: true, changed: false };
     }
+    if (old.pending > pendingSize) fail(503, "Earlier uploads are still being filed. Try again later.");
+    entry = JSON.stringify(Archive.waiting(raw, newer ? known : null, before)) + "\n";
     // As in the browser, running upgrades keep the builder numbers they had.
-    if (newer) saved.seats = VillageForecast.carry(VillageForecast.inventory(known, catalog, before), raw, catalog);
+    if (newer) {
+      rows = VillageModel.inventory(raw, catalog);
+      saved.seats = VillageForecast.carry(VillageForecast.inventory(known, catalog, before), raw, catalog, rows);
+    } else raw = known;
+  } else if (upload) {
+    const next = await Archive.add({ ...before, latest: null }, Archive.file([raw]), months, catalog);
     saved.journey = next.journey;
-    raw = next.latest;
     changed = await Promise.all([...next.months].map(sealed));
   } else {
     // Clients that don't know a setting leave the saved one alone.
@@ -401,9 +481,11 @@ async function handle(req, env) {
   const [village] = await env.DB.batch([
     old
       ? sql(
-          `UPDATE villages SET rev=rev+1,latest=?,plan=?,uploads=?,day=?
+          `UPDATE villages SET rev=rev+1,latest=?,plan=?,uploads=?,day=?${entry && ",pending=pending||?,filing=coalesce(filing,?)"}
     WHERE owner=? AND tag=? AND rev=? RETURNING rev`,
           ...args,
+          // Once the day is over, spread out.
+          ...(entry ? [entry, (day + 1) * 86400 + (t % 3600)] : []),
           owner,
           tag,
           old.rev,
@@ -416,27 +498,14 @@ async function handle(req, env) {
           ...args,
           owner,
         ),
-    // Months change together with their village or not at all.
-    ...(changed.length
-      ? [
-          sql(
-            `INSERT INTO months(owner,tag,month,rev,count,log,exports)
-    SELECT ?,?,value->>'month',?,value->>'count',value->>'log',value->>'exports' FROM json_each(?) WHERE changes()=1
-    ON CONFLICT(owner,tag,month) DO UPDATE SET rev=excluded.rev,count=excluded.count,log=excluded.log,exports=excluded.exports`,
-            owner,
-            tag,
-            rev,
-            JSON.stringify(changed),
-          ),
-        ]
-      : []),
+    ...saveMonths(sql, owner, tag, rev, changed),
   ]);
   const row = village.results[0];
   if (!row) fail(409, "Concurrent update or five-village limit. Refresh and retry.");
   const { results: hooks } = await sql("SELECT id,settings FROM hooks WHERE owner=?", owner).all();
   if (hooks.length) {
     const { results: unsent } = await sql("SELECT hook,jobs FROM queues WHERE owner=? AND tag=?", owner, tag).all();
-    await requeue(sql, owner, { tag, rev: row.rev, raw, saved }, hooks, t, unsent);
+    await requeue(sql, owner, { tag, rev: row.rev, raw, saved, rows }, hooks, t, unsent);
   }
   return upload ? { accepted: true } : { rev: row.rev };
 }
@@ -468,6 +537,7 @@ export default {
   async scheduled(event, env) {
     const t = now();
     await dispatch(env, t);
+    await fileUploads(env, t);
     if (new Date(event.scheduledTime).getUTCMinutes() % 10 === 0)
       await env.DB.batch(
         ["sessions", "challenges"].map((table) =>

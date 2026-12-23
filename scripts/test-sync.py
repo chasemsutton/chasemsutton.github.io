@@ -153,7 +153,7 @@ try:
         add(b, "cannon")
         bars(b, 4)
         b.wait_for_timeout(2300)
-        assert a.context.request.post("http://127.0.0.1:8793/v1/exports", data=village(now - 60), headers={"Authorization": "Bearer " + key}).ok
+        assert a.context.request.post("http://127.0.0.1:8793/v1/exports", data={**village(now - 60), "decos": [{"data": 18000001, "cnt": 1}]}, headers={"Authorization": "Bearer " + key}).ok
         b.context.set_offline(False)
         with b.expect_response(lambda r: r.url.endswith("/sync") and r.ok):
             look(b)

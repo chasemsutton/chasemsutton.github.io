@@ -56,7 +56,8 @@ const VillageCloud = (() => {
   // Newest first. Some may only be in the cloud, or have newer exports there.
   const months = (v) => [...new Set([v.months, v.cloud?.months].flatMap((list) => Object.keys(list || {}).map(Number)))].sort((a, b) => b - a);
   const behind = (v, m) => inCloud(v, m)[0] > (here(v, m).seen || 0);
-  const count = (v, m) => Math.max(here(v, m).count, behind(v, m) ? inCloud(v, m)[1] : 0);
+  // The cloud keeps one export of each past day, so its count can also be lower.
+  const count = (v, m) => !behind(v, m) ? here(v, m).count : here(v, m).unsent ? Math.max(here(v, m).count, inCloud(v, m)[1]) : inCloud(v, m)[1];
   async function download(tag, list) {
     const found = new Map();
     for (let i = 0; i < list.length; i += 12)
@@ -96,16 +97,24 @@ const VillageCloud = (() => {
     remote.journey = J.check(remote.journey);
     let files = new Map();
     for (const [m, log] of remote.logs) files.set(m, { log: A.check(m, { log: await A.open(log) }, tag).log });
+    let store = { list: () => Object.keys(index).map(Number), open: (list) => download(tag, list.filter((m) => index[m])) };
+    // The cloud files uploads from the API once a day. Show them now. It will come to the same result.
+    const waiting = (remote.pending || "").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    if (waiting.length) {
+      const early = await A.settle({ ...S.edits(remote), latest: remote.latest, journey: remote.journey }, waiting, store, host.catalog());
+      for (const [m, { log, exports }] of early.months) files.set(m, { log, exports, seen: index[m]?.[0] || 0 });
+      remote.journey = { ...early.journey, log: [] };
+      store = early.store;
+    }
     const result = v ? S.reconcile(v, remote, keep)
       : { next: { tag, latest: remote.latest, ...S.edits(remote), seats: remote.seats || [], journey: remote.journey }, clean: true };
     // Exports the cloud doesn't have, or no longer has if it was emptied from another device.
     const fresh = v && remote.rev < (v.cloud?.rev || 0);
     const unsent = v ? months(v).filter((m) => here(v, m).count && (here(v, m).unsent || fresh || !index[m])) : [];
     if (result && unsent.length) {
-      if (!fresh && !Object.entries(index).some(([m, [rev]]) => rev > (here(v, m).seen || 0))) files = new Map(); // Nothing new there.
+      if (!fresh && !waiting.length && !Object.entries(index).some(([m, [rev]]) => rev > (here(v, m).seen || 0))) files = new Map(); // Nothing new there.
       else {
         const { next } = result, base = { latest: remote.latest, plan: next.plan, journey: { ...next.journey, running: remote.journey.running } };
-        const store = { list: () => Object.keys(index).map(Number), open: (list) => download(tag, list.filter((m) => index[m])) };
         const all = await A.add(base, await host.files(tag, unsent), store, host.catalog(), { running: J.check(v.journey).running });
         Object.assign(next, { latest: all.latest, journey: all.journey });
         for (const m of unsent) files.set(m, { ...files.get(m), unsent: false, ...(fresh && { seen: 0 }) });
@@ -286,7 +295,7 @@ const VillageCloud = (() => {
       ${trouble ? `<p class="vp-hook-problem">${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p>` : ""}
       <ul class="vp-cloud-list">${rows.join("")}${away.map((v) => `<li>${named(v, "In the cloud, not on this device")}${btn("load", "Load", "", v.i)}</li>`).join("")}</ul>
       ${list.length ? "" : '<a href="#/village/import">Import a village →</a>'}
-      <p class="vp-muted">${account.villages.length} of 5 villages · Every export is kept · You stay signed in on this device</p>
+      <p class="vp-muted">${account.villages.length} of 5 villages · Your whole history is kept · You stay signed in on this device</p>
       <div class="vp-buttons">${btn("refresh", "Sync now")}${btn("logout", "Sign out")}</div>`);
   }
   async function toggle(i, on) {
@@ -452,7 +461,7 @@ const VillageCloud = (() => {
       box(
         "Upload API",
         `<p>POST a village JSON export to</p><code>${esc(endpoint)}/v1/exports</code>
-      <p class="vp-muted">Use Content-Type application/json and Authorization Bearer followed by your token. Up to 24 uploads per village per UTC day. Tokens only allow uploads. Keep yours private.</p>
+      <p class="vp-muted">Use Content-Type application/json and Authorization Bearer followed by your token. Up to 24 uploads per village per UTC day. Every finished upgrade is kept, with the last export of each day. Tokens only allow uploads. Keep yours private.</p>
       ${issued ? `<p>Copy your new token now. It appears only once.</p><code id="vp-token">${esc(issued)}</code>` : ""}
       <div class="vp-buttons">${btn("token", account.hasToken ? "Replace token" : "Create token")}${account.hasToken ? btn("revoke", "Revoke") : ""}</div>`,
       ) +

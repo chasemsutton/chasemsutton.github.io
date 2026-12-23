@@ -45,6 +45,19 @@ test("random histories rebuild exactly, whichever way they are saved", () => {
     assert.equal(H.merge(packed, H.pack(list.slice(3, 7))), packed);
   }
 });
+test("an unchanged export can be moved to a later time, and past days keep their last one", () => {
+  const { unchanged, later, daily, pack, unpack, times } = globalThis.VillageHistory, t = 20000 * 86400;
+  const raw = { tag: "#TEST", timestamp: t, buildings: [{ data: 1, lvl: 2, timer: 5000 }, { data: 2, lvl: 1, types: [{ data: 3, timer: 4000 }] }], helpers: [{ data: 4, helper_cooldown: 100 }], boosts: { clocktower_cooldown: 9000 } };
+  const next = later(raw, t + 1000);
+  assert.deepEqual(next, { tag: "#TEST", timestamp: t + 1000, buildings: [{ data: 1, lvl: 2, timer: 4000 }, { data: 2, lvl: 1, types: [{ data: 3, timer: 3000 }] }], helpers: [{ data: 4, helper_cooldown: 0 }], boosts: { clocktower_cooldown: 8000 } });
+  assert(unchanged(raw, next) && !unchanged(next, raw) && !unchanged(raw, raw));
+  assert(!unchanged(raw, { ...next, heroes: [] }) && !unchanged(raw, { ...next, buildings: next.buildings.slice(1) }));
+  const list = [2.6, 2.5, 1.9, 1.5, 1.1, 0.7, 0.2].map((d, i) => ({ ...raw, timestamp: t + d * 86400, heroes: [{ data: 5, lvl: 90 - i }] }));
+  const kept = daily(pack(list), t + 2.7 * 86400);
+  assert.deepEqual(unpack(kept), [list[0], list[1], list[2], list[5]]);
+  assert.equal(daily(kept, t + 2.7 * 86400), kept);
+  assert.deepEqual(times(daily(list, t + 9 * 86400)), [0, 2, 5].map((i) => list[i].timestamp));
+});
 test("odd keys are plain data and damaged histories are refused", () => {
   const odd = JSON.parse('{"tag":"#TEST","timestamp":10,"__proto__":{"polluted":1},"buildings":[{"data":1,"__proto__":{"x":1}}]}');
   const newer = row(20, { buildings: [{ data: 1, lvl: 2 }] });

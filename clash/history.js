@@ -6,7 +6,8 @@ globalThis.VillageHistory = (() => {
   const text = JSON.stringify, reach = 24;
   const plain = x => x !== null && typeof x === "object" && !Array.isArray(x);
   const damaged = () => { throw Error("Damaged export history."); };
-  const counts = (key, value) => (key === "timer" || key.includes("cooldown")) && Number.isSafeInteger(value) && value > 0;
+  const countdown = key => key === "timer" || key.includes("cooldown");
+  const counts = (key, value) => countdown(key) && Number.isSafeInteger(value) && value > 0;
 
   // The same entry `seconds` earlier: a running countdown had that much more left.
   function earlier(entry, seconds) {
@@ -148,5 +149,39 @@ globalThis.VillageHistory = (() => {
     if (raw) add(raw);
     return { format: 1, latest, earlier: [...earlier, ...stored.earlier.slice(at)] };
   }
-  return { pack, unpack, latest, times, newest, merge };
+
+  // ---- the same village, looked at again ----
+  // Nothing happened if every countdown only lost the time that passed. The game's helper
+  // cooldowns slip by a few minutes a day, and obstacles grow by themselves.
+  function steady(a, b, seconds) {
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => steady(x, b[i], seconds));
+    if (!plain(a) || !plain(b)) return a === b;
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => {
+      if (key === "timestamp" || key.startsWith("obstacles")) return true;
+      if (!countdown(key)) return steady(a[key], b[key], seconds);
+      const before = a[key] || 0, after = b[key] || 0;
+      if (key === "timer" && !before !== !after) return false;
+      return Math.abs(Math.max(0, before - seconds) - after) <= (key === "timer" ? 10 : 300);
+    });
+  }
+  const unchanged = (raw, next) => next.timestamp > raw.timestamp && steady(raw, next, next.timestamp - raw.timestamp);
+  // An unchanged export as of a later time. Its finish times stay exactly the same.
+  function later(raw, t) {
+    const seconds = t - raw.timestamp;
+    const wait = (x, key) => counts(key, x) ? Math.max(key === "timer" ? 1 : 0, x - seconds) :
+      Array.isArray(x) ? x.map(y => wait(y, "")) :
+      plain(x) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, wait(y, k)])) : x;
+    return { ...wait(raw, ""), timestamp: t };
+  }
+  // Keeps the last export of every UTC day before `now`, and all of today's.
+  function daily(packed, now) {
+    const day = t => Math.floor(t / 86400), seen = new Set();
+    const keep = times(packed).map(t => day(t) >= day(now) || !seen.has(day(t)) && !!seen.add(day(t)));
+    if (keep.every(Boolean)) return packed;
+    if (whole(packed)) return pack(packed.filter((_, i) => keep[i]));
+    const raws = unpack(packed), left = [...raws.keys()].filter(i => keep[i]);
+    return { format: 1, latest: raws[left[0]], earlier: left.slice(1).map((i, n) =>
+      left[n] === i - 1 ? packed.earlier[i - 1] : difference(raws[left[n]], raws[i])) };
+  }
+  return { pack, unpack, latest, times, newest, merge, unchanged, later, daily };
 })();

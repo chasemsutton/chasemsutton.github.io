@@ -210,6 +210,12 @@ globalThis.VillageModel = (() => {
     });
     return rows;
   }
+  // The parts of the catalog with shop limits, and the ones halls open up.
+  const listed = new WeakMap();
+  const lists = catalog => listed.get(catalog) || listed.set(catalog, {
+    sold: Object.entries(catalog).filter(([, unit]) => unit.limits),
+    opened: Object.entries(catalog).filter(([, unit]) => unlockable.includes(unit.category)),
+  }).get(catalog);
   // Copies left to place now, then the extra ones each hall up to `last` adds.
   function purchases(rows, catalog, builder, last = 0) {
     const hall = rows.find(r => r.id === hallId(builder))?.level || 0;
@@ -221,11 +227,11 @@ globalThis.VillageModel = (() => {
       for (const input of r.merge || [])
         placed.set(input.id, (placed.get(input.id) || 0) + r.count * input.count);
     }
-    return Object.entries(catalog).flatMap(([key, unit]) => {
+    return lists(catalog).sold.flatMap(([key, unit]) => {
       const copies = [], id = +key;
       let owned = placed.get(id) || 0;
       for (let at = hall; at <= Math.max(hall, last); at++) {
-        if (!unit.limits || !(unit.levels[1][builder ? "bh" : "th"] <= at)) continue;
+        if (!(unit.levels[1][builder ? "bh" : "th"] <= at)) continue;
         const limit = Object.entries(unit.limits).findLast(([level]) => +level <= at)?.[1] || 0;
         const count = limit - owned;
         if (count <= 0) continue;
@@ -240,7 +246,7 @@ globalThis.VillageModel = (() => {
   const unlockable = ["elixir", "dark", "espells", "dspells", "siege", "squads", "pets", "heroes", "bbtroops", "bbheroes"];
   function unlocks(rows, catalog, builder, last, plan = []) {
     const hall = rows.find(r => r.id === hallId(builder))?.level || 0, names = new Map();
-    const units = Object.entries(catalog).filter(([, unit]) => unlockable.includes(unit.category) && unit.category.startsWith("bb") === builder);
+    const units = lists(catalog).opened.filter(([, unit]) => unit.category.startsWith("bb") === builder);
     for (const [, unit] of units) names.set(unit.name, (names.get(unit.name) || 0) + 1);
     return units.flatMap(([key, unit]) => {
       const id = +key, first = Math.min(...Object.keys(unit.levels).map(Number)), at = unit.levels[first]?.[builder ? "bh" : "th"];

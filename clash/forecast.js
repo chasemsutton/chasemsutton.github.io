@@ -6,8 +6,9 @@ globalThis.VillageForecast = (() => {
   const noPass = ["equip", "helpers"]; // Ore and gem costs have no Gold Pass savings.
 
   // The inventory with known builder numbers and the upgrades marked as started.
-  function inventory(raw, catalog, { seats = [], started = [] } = {}) {
-    const list = M.inventory(raw, catalog), left = seats.slice();
+  // `list` is M.inventory's answer, if someone already has it. It gets changed.
+  function inventory(raw, catalog, { seats = [], started = [] } = {}, list = M.inventory(raw, catalog)) {
+    const left = seats.slice();
     for (const r of list) {
       const at = r.end ? left.findIndex(s => s.id === r.id && s.builder === r.builder && s.end === r.end) : -1;
       if (at >= 0) r.lane = left.splice(at, 1)[0].lane;
@@ -15,8 +16,8 @@ globalThis.VillageForecast = (() => {
     return M.begin(list, started, catalog, raw.timestamp);
   }
   // Builder numbers to keep when a newer export replaces these rows.
-  const carry = (rows, raw, catalog) => M.carrySeats([false, true].flatMap(builder =>
-    [...B.seats(rows.filter(r => r.builder === builder), builder)]), M.inventory(raw, catalog));
+  const carry = (rows, raw, catalog, list = M.inventory(raw, catalog)) => M.carrySeats([false, true].flatMap(builder =>
+    [...B.seats(rows.filter(r => r.builder === builder), builder)]), list);
 
   // What a newer export can't say about the upgrades it replaces: builder numbers, starts
   // and finishes sped up by boosts.
