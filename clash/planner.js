@@ -1840,16 +1840,17 @@ const Planner = (() => {
     box.lastElementChild.innerHTML = (box.dataset.kind === "exports" ? exportDays(file, +box.dataset.month)
       : finishedRows(finishedGroups(file.log.filter(e => e.builder === builder).reverse())) || note("Nothing finished this month.")) + missingNote([file]);
   }
+  // The cloud keeps the last export of each day, so the list goes by the same days.
+  const inZone = (t, style) => new Date(t * 1000).toLocaleString(undefined, { timeZone: VillageCloud.zone(), ...style });
+  const exportDate = t => inZone(t, { dateStyle: "medium", timeStyle: "short" });
   // An upload that shows no changes only moves the latest export's time, so the last one saved
   // in the history can be older but is the same village.
   function exportDays({ exports }, month) {
     const days = new Map(), latest = month === exportMonths()[0] && exports && H.times(exports)[0];
-    for (const t of exports ? H.times(exports) : []) {
-      const day = new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-      days.set(day, [...days.get(day) || [], t]);
-    }
-    const clock = t => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-    const since = t => { const now = current().timestamp; return now <= t ? "" : `, no changes by ${new Date(now * 1000).toDateString() === new Date(t * 1000).toDateString() ? clock(now) : dates(now)}`; };
+    const dayOf = t => inZone(t, { weekday: "short", month: "short", day: "numeric" });
+    for (const t of exports ? H.times(exports) : []) days.set(dayOf(t), [...days.get(dayOf(t)) || [], t]);
+    const clock = t => inZone(t, { hour: "numeric", minute: "2-digit" });
+    const since = t => { const now = current().timestamp; return now <= t ? "" : `, no changes by ${dayOf(now) === dayOf(t) ? clock(now) : exportDate(now)}`; };
     return [...days].map(([day, times]) => `<div class="vp-day-exports"><b>${day}</b><div>${times.map(t => t === latest
       ? `<span>${clock(t)} · Latest${since(t)}</span>` : `<button type="button" data-compare="${t}" aria-pressed="${digging().against === t}">${clock(t)}</button>`).join("")}</div></div>`).join("");
   }
@@ -1914,7 +1915,7 @@ const Planner = (() => {
     // One picked from the list isn't among the choices, so it gets its own.
     const one = $("#vp-compare-one"), select = $("#vp-compare");
     one.hidden = typeof against !== "number";
-    if (!one.hidden) one.value = against, one.textContent = dates(against);
+    if (!one.hidden) one.value = against, one.textContent = exportDate(against);
     select.value = against;
     for (const el of document.querySelectorAll("[data-compare]")) el.setAttribute("aria-pressed", +el.dataset.compare === older?.timestamp);
     if (!older) { box.innerHTML = note(VillageCloud.signedIn() ? "Older exports can’t be reached right now." : "Older exports are in the cloud. Sign in under Sync to load them."); return; }
@@ -1933,7 +1934,7 @@ const Planner = (() => {
     const changed = [...new Map([...before, ...after].map((r) => [r.id, r])).values()].filter(
       (r) => levels(before, r.id) !== levels(after, r.id),
     );
-    box.innerHTML = note(`Since ${dates(older.timestamp)}`) + (changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("")
+    box.innerHTML = note(`Since ${exportDate(older.timestamp)}`) + (changed.map((r) => `<div class="vp-row">${icon(r)}<div><strong>${name(r)}</strong><small>${levels(before, r.id)} → ${levels(after, r.id)}</small></div></div>`).join("")
       || note("No level or quantity changes between these exports."));
   }
   function compareWith(against) {
@@ -2008,9 +2009,30 @@ const Planner = (() => {
         </button>
       </div>
     </div>`);
-    $("#vp-settings").onclick = () => showSettings($("#settings").hidden);
+    $("#vp-settings").onclick = () => { showSettings($("#settings").hidden); zoneSetting(); };
+    zoneSetting();
     $("#startSel").value = startPlanned() ? "planned" : "now";
     $("#startSel").onchange = (e) => localStorage.setItem("cr.startAt", e.target.value);
+  }
+  // Every time zone the browser knows, by region. Only filled in while Settings is open.
+  function zoneSetting() {
+    const select = $("#zoneSel"), { chosen, detected, placeOf } = VillageCloud, regions = new Map();
+    if ($("#settings").hidden || document.activeElement === select) return;
+    const known = Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [];
+    for (const zone of new Set(["UTC", ...known, chosen() || "UTC"])) {
+      const region = zone.includes("/") ? zone.split("/")[0] : "";
+      regions.set(region, [...regions.get(region) || [], zone]);
+    }
+    const list = zones => zones.map(zone => `<option value="${esc(zone)}">${esc(placeOf(zone))}</option>`).join("");
+    select.innerHTML = `<option value="">Automatic (${esc(placeOf(detected()))})</option>${[...regions].map(([region, zones]) =>
+      region ? `<optgroup label="${esc(region)}">${list(zones)}</optgroup>` : list(zones)).join("")}`;
+    select.value = chosen();
+    select.onchange = async () => {
+      const saved = VillageCloud.setZone(select.value);
+      await cloudHost.refresh();
+      await saved;
+      select.value = chosen();
+    };
   }
   function toolbar(tab) {
     if (!active) return "";

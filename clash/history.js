@@ -173,11 +173,13 @@ globalThis.VillageHistory = (() => {
       plain(x) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, wait(y, k)])) : x;
     return { ...wait(raw, ""), timestamp: t };
   }
-  // Keeps the last export of every UTC day before `now`, and all of today's.
-  function daily(packed, now) {
-    const day = t => Math.floor(t / 86400), seen = new Set();
-    const keep = times(packed).map(t => day(t) >= day(now) || !seen.has(day(t)) && !!seen.add(day(t)));
+  // Keeps the last export of every day before today, and all of today's. `clock` turns a time into
+  // local time. A local day can touch two UTC months, so trim the newer one first and share `seen`.
+  function daily(packed, now, clock = t => t, seen = new Set()) {
+    const day = t => Math.floor(clock(t) / 86400), today = day(now);
+    const keep = times(packed).map(t => day(t)).map(d => d >= today || !seen.has(d) && !!seen.add(d));
     if (keep.every(Boolean)) return packed;
+    if (!keep.some(Boolean)) return null;
     if (whole(packed)) return pack(packed.filter((_, i) => keep[i]));
     const raws = unpack(packed), left = [...raws.keys()].filter(i => keep[i]);
     return { format: 1, latest: raws[left[0]], earlier: left.slice(1).map((i, n) =>

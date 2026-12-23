@@ -14,6 +14,7 @@ Uint8Array.prototype.toBase64 ??= function () {
 const M = globalThis.VillageModel,
   H = globalThis.VillageHistory,
   A = globalThis.VillageArchive,
+  B = globalThis.BuilderSchedule,
   site = "https://chasemsutton.github.io";
 const hook = "https://discord.com/api/webhooks/" + "1".repeat(18) + "/" + "x".repeat(55);
 const second = () => Math.floor(Date.now() / 1000);
@@ -523,6 +524,74 @@ test("an upload without changes only moves the export's time", async () => {
   await post("sync", { tag: raw.tag, rev, plan: [], started: [{ id: 1000001, builder: false, target: 13, start: raw.timestamp + 4000, seconds: 5000 }] });
   assert.equal((await post("v1/exports", at(5400), key)).changed, undefined);
   assert.deepEqual([row().pending.split("\n").length, JSON.parse(row().plan).started], [2, []]);
+});
+test("days end at midnight in the account's time zone, found by itself or chosen", async () => {
+  const { post, session, db, env } = setup();
+  await session("a");
+  const { key } = await post("token"), about = () => ({ ...db.prepare("SELECT zone,auto FROM accounts").get() });
+  const visit = async (body) => { const { zone, auto } = await post("account", body); assert.deepEqual(about(), { zone, auto: Number(auto) }); return [zone, auto]; };
+  // It follows the last device, until someone chooses. Pages from before say nothing.
+  assert.deepEqual(await visit({}), ["UTC", true]);
+  assert.deepEqual(await visit({ zone: "Asia/Tokyo" }), ["Asia/Tokyo", true]);
+  for (const zone of ["Mars/Base", "", 5, null]) assert.deepEqual(await visit({ zone }), ["Asia/Tokyo", true]);
+  assert.deepEqual(await visit({ zone: "America/Los_Angeles", auto: false }), ["America/Los_Angeles", false]);
+  assert.deepEqual(await visit({ zone: "Asia/Tokyo" }), ["America/Los_Angeles", false]);
+  assert.deepEqual(await visit({ zone: "Mars/Base", auto: false }), ["America/Los_Angeles", false]);
+  assert.deepEqual(await visit({ zone: "Asia/Tokyo", auto: true }), ["Asia/Tokyo", true]);
+  await visit({ zone: "America/Los_Angeles", auto: false });
+
+  // An upload waits for the next midnight there.
+  const wall = B.wallClock("America/Los_Angeles"), raw = village(), row = () => db.prepare("SELECT filing,uploads,day FROM villages").get();
+  raw.timestamp -= 600;
+  await post("v1/exports", raw, key);
+  await post("v1/exports", { ...raw, timestamp: raw.timestamp + 60, decos: [{ data: 18000001, cnt: 1 }] }, key);
+  const { filing } = row(), left = filing - second();
+  assert(left > 0 && left < 25 * 3600 + 3600 && wall(filing) % 86400 < 3600, String(left));
+  // Another time zone doesn't bring back uploads that were used.
+  for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago", "Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    await visit({ zone, auto: false });
+    await post("v1/exports", { ...raw, timestamp: raw.timestamp - 60 }, key);
+  }
+  assert(row().uploads >= 4, "Counted " + row().uploads);
+});
+test("a local day keeps one export, also when it spans two months", async () => {
+  const { post, session, db, env } = setup();
+  await session("a");
+  const { key } = await post("token");
+  await post("account", { zone: "America/Los_Angeles", auto: false });
+  // October 31 in Los Angeles lasts from 07:00 UTC that day to 07:00 UTC on November 1.
+  const at = ["2026-10-30T20:00Z", "2026-10-31T06:00Z", "2026-10-31T08:00Z", "2026-10-31T20:00Z", "2026-11-01T01:00Z", "2026-11-01T06:30Z", "2026-11-01T09:00Z", "2026-11-01T12:00Z"].map((x) => Date.parse(x) / 1000);
+  for (const [i, timestamp] of at.entries()) await post("v1/exports", { ...village(), timestamp, decos: [{ data: 18000001, cnt: i + 1 }] }, key);
+  db.exec("UPDATE villages SET filing=1");
+  while (await fileUploads(env, Date.parse("2026-11-01T15:00Z") / 1000));
+  assert.deepEqual((await everything(post, "#TEST")).exports.map((x) => x.timestamp), [at[7], at[6], at[5], at[1]]);
+  // A month can end up without exports and still list what finished.
+  await post("villages/delete", { tag: "#TEST" });
+  const done = (timestamp, lvl) => ({ ...village(), timestamp, buildings: [{ data: 1000001, lvl: 12 }, { data: 1000008, lvl }] });
+  for (const [i, lvl] of [[2, 14], [3, 15], [4, 16]]) await post("v1/exports", done(at[i], lvl), key);
+  db.exec("UPDATE villages SET filing=1");
+  while (await fileUploads(env, Date.parse("2026-11-02T15:00Z") / 1000));
+  const { months, logs } = await post("pull", { tag: "#TEST" });
+  assert.deepEqual([months.map(([m, , n]) => [m, n]), logs.map(([m]) => m)], [[[202610, 0], [202611, 1]], [202610, 202611]]);
+  assert.deepEqual(await Promise.all(logs.map(async ([, log]) => (await A.open(log)).map((e) => e.target))), [[15], [16]]);
+});
+test("quiet hours follow the account's time zone, and held messages stay", async () => {
+  const { post, session, db } = setup();
+  await session("a");
+  await post("account", { zone: "UTC", auto: false });
+  const raw = { ...village(), timestamp: second() };
+  raw.buildings[1].timer = 6 * 3600;
+  await post("sync", { tag: raw.tag, rev: 0, plan: [], ...(await upload(raw)) });
+  const end = raw.timestamp + 6 * 3600, minute = Math.floor((end % 86400) / 60), around = (n) => (n + 1440) % 1440;
+  await post("hooks/save", { url: hook, settings: { events: ["finished"], zone: "UTC", quiet: { from: around(minute - 60), to: around(minute + 60) } } });
+  const jobs = () => JSON.parse(db.prepare("SELECT jobs FROM queues").get().jobs);
+  assert(jobs()[0].send > end);
+  const held = { ...jobs()[0], at: second() - 60, worker: "Builder 5", name: "Held" };
+  db.prepare("UPDATE queues SET jobs=?").run(JSON.stringify([held, ...jobs()]));
+  // Five hours away, the finish is outside them.
+  await post("account", { zone: "Asia/Karachi", auto: false });
+  assert.deepEqual(jobs().map((j) => [j.name === "Held", j.send === end]).sort(), [[false, true], [true, false]]);
+  assert.equal((await post("account")).hooks[0].settings.zone, "Asia/Karachi");
 });
 test("uploads that wait keep their plan, and a device that saved them first changes nothing", async () => {
   const { post, session, db, env } = setup();

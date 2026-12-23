@@ -1,6 +1,10 @@
 CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, challenge TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS stale_challenges ON challenges(expires);
-CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, upload TEXT UNIQUE);
+-- `zone` is the time zone a person's days end in. While `auto` is on it follows the device they last used.
+CREATE TABLE IF NOT EXISTS accounts(
+  id TEXT PRIMARY KEY, credential TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, upload TEXT UNIQUE,
+  zone TEXT NOT NULL DEFAULT 'UTC', auto INTEGER NOT NULL DEFAULT 1
+);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS stale_sessions ON sessions(expires);
 -- `latest` is the newest export. `plan` holds the plan and its settings. `pending` lists API

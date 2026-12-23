@@ -24,6 +24,28 @@ const VillageCloud = (() => {
     conflicts.clear();
     remember(remembered, next);
   }
+  // ---- time zone ----
+  // Decides when a day ends. It follows this device unless one was chosen. An account has one for
+  // all its devices, and `unsent` marks a choice made here that the account hasn't heard of.
+  const zoned = "cr.zone", detected = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  function chosen() {
+    const { zone = "" } = recall(zoned, {});
+    try { return zone && Intl.DateTimeFormat(undefined, { timeZone: zone }) && zone; } catch { return ""; }
+  }
+  const zone = () => chosen() || detected();
+  const placeOf = (zone) => zone.split("/").slice(1).join(" / ").replaceAll("_", " ") || zone;
+  function setZone(next) {
+    remember(zoned, { zone: next, unsent: true });
+    return sync();
+  }
+  async function visitAccount() {
+    const before = recall(zoned, {}), { zone: mine, unsent } = before;
+    account = await call("/account", { zone: unsent && mine || detected(), ...(unsent && { auto: !mine }) });
+    checked = Date.now();
+    if (!account.zone || JSON.stringify(recall(zoned, {})) !== JSON.stringify(before)) return;
+    remember(zoned, account.auto ? null : { zone: account.zone });
+    if (unsent && mine && mine !== account.zone) host.toast("The cloud doesn’t know that time zone. Choose another city nearby.");
+  }
   const btn = (act, text, cls = "", i = "") => `<button type="button" data-v="cloud-${act}" data-i="${i}" class="${cls}">${text}</button>`;
   const box = (title, body) => `<section class="vp-panel vp-box"><h2>${title}</h2>${body}</section>`;
 
@@ -168,10 +190,7 @@ const VillageCloud = (() => {
   }
   // One pass over every village. `now` means the person asked, so nothing is being edited.
   async function pass(full, now) {
-    if (full || !account) {
-      account = await call("/account");
-      checked = Date.now();
-    }
+    if (full || !account) await visitAccount();
     let later = false;
     const skip = new Set(recall(unwanted, [])), list = await host.stored(now);
     for (const v of list) {
@@ -428,7 +447,7 @@ const VillageCloud = (() => {
         settings: {
           events, lead: +fields.lead.value, days: +fields.days.value, tag: fields.tag?.value || "",
           quiet: hush ? { from: minutes(from), to: minutes(to) } : null,
-          zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          zone: zone(),
         },
       }, hook ? "Saved" : "Added. Send a test to try it.");
     };
@@ -461,7 +480,7 @@ const VillageCloud = (() => {
       box(
         "Upload API",
         `<p>POST a village JSON export to</p><code>${esc(endpoint)}/v1/exports</code>
-      <p class="vp-muted">Use Content-Type application/json and Authorization Bearer followed by your token. Up to 24 uploads per village per UTC day. Every finished upgrade is kept, with the last export of each day. Tokens only allow uploads. Keep yours private.</p>
+      <p class="vp-muted">Use Content-Type application/json and Authorization Bearer followed by your token. Up to 24 uploads per village a day. Every finished upgrade is kept, with the last export of each day. Your days end at midnight in ${esc(placeOf(zone()))}, which you can change in Settings. Tokens only allow uploads. Keep yours private.</p>
       ${issued ? `<p>Copy your new token now. It appears only once.</p><code id="vp-token">${esc(issued)}</code>` : ""}
       <div class="vp-buttons">${btn("token", account.hasToken ? "Replace token" : "Create token")}${account.hasToken ? btn("revoke", "Revoke") : ""}</div>`,
       ) +
@@ -565,5 +584,5 @@ const VillageCloud = (() => {
     }
     account = await call("/account");
   }
-  return { panel, action, editHook, start, changed, visit, toggle, strip, state, forget, months, count, open, signedIn: () => !!auth, available: Boolean(endpoint) };
+  return { panel, action, editHook, start, changed, visit, toggle, strip, state, forget, months, count, open, zone, chosen, detected, placeOf, setZone, signedIn: () => !!auth, available: Boolean(endpoint) };
 })();

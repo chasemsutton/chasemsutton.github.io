@@ -2,8 +2,9 @@
 .vp-mode{padding-bottom:env(safe-area-inset-bottom)}
 .vp-mode .top{position:relative}
 .vp-mode .bar,.vp-mode .gsearch{display:none}
-body:not(.vp-mode) #startSetting{display:none}
-#startSetting .settings-hint{margin-top:4px}
+body:not(.vp-mode) .plan-setting{display:none}
+.plan-setting .settings-hint{margin-top:4px}
+.plan-setting select{max-width:min(320px,65vw)}
 .vp-mode #settings{padding:18px max(3%,(100% - 1100px)/2);--acc:#ffbd53}
 .vp-mode main,.vp-bar{width:min(1100px,94%);margin:auto;max-width:none}
 .vp-mode main{padding:25px 0 56px}

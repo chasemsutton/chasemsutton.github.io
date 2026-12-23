@@ -98,6 +98,28 @@ try:
         expect(a.locator(".vp-hooks li")).to_have_count(1)
         snap(a, "sync-page-phone")
 
+        # Days end by this device's clock until someone chooses a time zone.
+        def zone(page, pick=None):
+            page.click("#vp-settings")
+            select = page.locator("#zoneSel")
+            if pick is not None:
+                with page.expect_response(lambda r: r.url.endswith("/account") and r.ok) as told:
+                    select.select_option(pick)
+                expect(page.locator(".vp-box", has_text="Upload API")).to_contain_text("Your days end at midnight in " + (pick.split("/")[-1] or city))
+                answer = told.value.json()
+            shown = select.evaluate("el => [el.value, el.selectedOptions[0].text]")
+            snap(page, "settings-zone-" + str(page.viewport_size["width"]))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.click("#vp-settings")
+            return shown if pick is None else (answer["zone"], answer["auto"])
+        home = a.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")
+        city = home.split("/")[-1].replace("_", " ")
+        assert zone(a) == ["", f"Automatic ({city})"], zone(a)
+        assert zone(a, "Asia/Tokyo") == ("Asia/Tokyo", False)
+        a.reload()
+        expect(mine).to_contain_text("Saved to cloud")
+        assert zone(a) == ["Asia/Tokyo", "Tokyo"]
+
         # An edit uploads by itself. The other device gets the village and the plan.
         tab(a, "plan/edit")
         with a.expect_response(lambda r: r.url.endswith("/sync") and r.ok) as sent:
@@ -109,6 +131,9 @@ try:
         b.reload()
         expect(b.locator(".vp-hero")).to_contain_text("Town Hall 17")
         state(b, "Saved to cloud")
+        assert zone(b) == ["Asia/Tokyo", "Tokyo"]  # A choice counts on every device.
+        tab(b, "cloud")
+        assert zone(b, "") == (home, True)
         tab(b, "plan/edit")
         bars(b, 1)
         with b.expect_response(lambda r: r.url.endswith("/sync") and r.ok):

@@ -100,6 +100,15 @@ try:
         for choice, level in [("30", 87), ("365", 53), ("first", 90 - int(age_at(exports[-1]["timestamp"]) // 10))]:
             a.select_option("#vp-compare", choice)
             expect(a.locator("#vp-changes")).to_contain_text(f"Lv {level} → Lv 90")
+        # Exports are listed under the days of the chosen time zone.
+        a.click("#vp-settings")
+        for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago", ""]:
+            a.select_option("#zoneSel", zone)
+            day, clock = a.evaluate("""([t, zone]) => [{ weekday: "short", month: "short", day: "numeric" }, { hour: "numeric", minute: "2-digit" }]
+              .map(style => new Date(t * 1000).toLocaleString(undefined, { timeZone: zone || undefined, ...style }))""", [exports[0]["timestamp"], zone])
+            expect(a.locator(".vp-day-exports b").first).to_have_text(day)
+            expect(a.locator(".vp-day-exports span").first).to_have_text(clock + " · Latest")
+        a.click("#vp-settings")
         old = month(a, "exports", count - 2)
         old.locator("summary").click()
         pick = old.locator("[data-compare]").first

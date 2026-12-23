@@ -57,6 +57,13 @@ test("an unchanged export can be moved to a later time, and past days keep their
   assert.deepEqual(unpack(kept), [list[0], list[1], list[2], list[5]]);
   assert.equal(daily(kept, t + 2.7 * 86400), kept);
   assert.deepEqual(times(daily(list, t + 9 * 86400)), [0, 2, 5].map((i) => list[i].timestamp));
+  // Days can end at another hour. Here at 14:24 UTC, so 1.9 and 2.5 share one, as do 0.7, 1.1 and 1.5.
+  const clock = (x) => x + 0.4 * 86400;
+  assert.deepEqual(times(daily(list, t + 9 * 86400, clock)), [0, 1, 3, 6].map((i) => list[i].timestamp));
+  // A day already kept in the next month needs nothing from this one.
+  const seen = new Set();
+  daily(list.slice(0, 1), t + 9 * 86400, clock, seen);
+  assert.equal(daily(pack(list.slice(0, 1)), t + 9 * 86400, clock, seen), null);
 });
 test("odd keys are plain data and damaged histories are refused", () => {
   const odd = JSON.parse('{"tag":"#TEST","timestamp":10,"__proto__":{"polluted":1},"buildings":[{"data":1,"__proto__":{"x":1}}]}');

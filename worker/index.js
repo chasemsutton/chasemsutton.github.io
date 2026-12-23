@@ -46,6 +46,17 @@ function validate(f, message = "Invalid export, timer or plan.") {
     fail(400, message);
   }
 }
+// Days end at midnight in the account's time zone.
+const clockOf = (zone) => BuilderSchedule.wallClock(zone);
+const dayOf = (zone, t) => Math.floor(clockOf(zone)(t) / 86400);
+const nextDay = (zone, t) => BuilderSchedule.wallToUnix((dayOf(zone, t) + 1) * 86400, clockOf(zone));
+function zoneOK(zone) {
+  try {
+    return typeof zone === "string" && zone.length <= 80 && !!clockOf(zone);
+  } catch {
+    return false;
+  }
+}
 // Older rows store the goals array directly.
 function settingsOf(village) {
   const stored = village ? JSON.parse(village.plan) : [];
@@ -96,7 +107,7 @@ export async function fileUploads(env, t) {
   const sql = (s, ...params) => env.DB.prepare(s).bind(...params);
   // Claimed for an hour first, so a run that gets cut off doesn't start over every minute.
   const village = await sql(
-    "UPDATE villages SET filing=? WHERE filing<=? AND (owner,tag)=(SELECT owner,tag FROM villages WHERE filing<=? ORDER BY filing LIMIT 1) RETURNING *",
+    "UPDATE villages SET filing=? WHERE filing<=? AND (owner,tag)=(SELECT owner,tag FROM villages WHERE filing<=? ORDER BY filing LIMIT 1) RETURNING *,(SELECT zone FROM accounts WHERE id=owner) zone",
     t + 3600,
     t,
     t,
@@ -106,14 +117,22 @@ export async function fileUploads(env, t) {
     lines = village.pending.split("\n").filter(Boolean),
     saved = settingsOf(village);
   try {
-    const { journey, months } = await Archive.settle(
+    const uploads = lines.slice(0, filedPerRun).map((line) => JSON.parse(line));
+    const { journey, months, store } = await Archive.settle(
       { ...saved, latest: JSON.parse(village.latest) },
-      lines.slice(0, filedPerRun).map((line) => JSON.parse(line)),
+      uploads,
       monthsOf(sql, owner, tag),
       catalog,
     );
-    const rest = lines.slice(filedPerRun);
-    if (!rest.length) for (const m of months.values()) if (m.exports) m.exports = VillageHistory.daily(m.exports, t);
+    const rest = lines.slice(filedPerRun),
+      seen = new Set();
+    // Months are UTC, so a local day can begin in the month before.
+    const from = uploads.map(({ exports }) => Archive.monthOf(VillageHistory.times(exports).at(-1)));
+    const files = await store.open([...new Set([...months.keys(), ...from])]);
+    for (const [month, file] of [...files].sort(([a], [b]) => b - a)) {
+      const exports = file.exports && VillageHistory.daily(file.exports, t, clockOf(village.zone), seen);
+      if (exports !== file.exports) months.set(month, { ...file, exports });
+    }
     const changed = await Promise.all([...months].map(sealed));
     // An upload or save that came in between wins, and this tries again later.
     await env.DB.batch([
@@ -154,6 +173,18 @@ async function requeue(sql, owner, { tag, rev, raw, saved, rows }, hooks, t, uns
       rev,
     ).run();
   }
+}
+async function requeueAll(sql, owner, hooks, t, unsent = []) {
+  const { results } = await sql("SELECT tag,rev,latest,plan FROM villages WHERE owner=?", owner).all();
+  for (const v of results)
+    await requeue(
+      sql,
+      owner,
+      { tag: v.tag, rev: v.rev, raw: JSON.parse(v.latest), saved: settingsOf(v) },
+      hooks,
+      t,
+      unsent.filter((q) => q.tag === v.tag),
+    );
 }
 async function bodyOf(req) {
   if (!req.headers.get("content-type")?.startsWith("application/json")) fail(415, "JSON required.");
@@ -285,13 +316,32 @@ async function handle(req, env) {
   }
   if (path === "/account") {
     await sql("UPDATE sessions SET expires=? WHERE hash=? AND expires<?", t + sessionLife, digest, t + sessionLife - 86400).run();
+    // Pages say where their device is. That never replaces a choice, unless `auto` says the person just made one.
+    const auto = body.auto === undefined ? account.auto : Number(!!body.auto),
+      told = (body.auto !== undefined || !!account.auto) && zoneOK(body.zone),
+      moved = told && body.zone !== account.zone;
+    if (moved || (told && auto !== account.auto)) {
+      await env.DB.batch([
+        sql("UPDATE accounts SET zone=?,auto=? WHERE id=?", body.zone, auto, owner),
+        sql("UPDATE hooks SET settings=json_set(settings,'$.zone',?) WHERE owner=?", body.zone, owner),
+      ]);
+      Object.assign(account, { zone: body.zone, auto });
+    }
     const { results } = await sql("SELECT tag,rev,coalesce(json_extract(plan,'$.name'),'') name FROM villages WHERE owner=? ORDER BY tag", owner).all();
     const hooks = await sql(
       "SELECT id,kind,name,settings,paused,sent,error FROM hooks WHERE owner=? ORDER BY created,id",
       owner,
     ).all();
+    // Quiet hours move with it.
+    const quiet = moved ? hooks.results.filter((h) => JSON.parse(h.settings).quiet) : [];
+    if (quiet.length) {
+      const unsent = await sql("SELECT hook,tag,jobs FROM queues WHERE owner=?", owner).all();
+      await requeueAll(sql, owner, quiet, t, unsent.results);
+    }
     return {
       owner,
+      zone: account.zone,
+      auto: !!account.auto,
       villages: results,
       hasToken: !!account.upload,
       hooks: hooks.results.map((h) => ({ ...h, settings: JSON.parse(h.settings), paused: !!h.paused })),
@@ -343,15 +393,7 @@ async function handle(req, env) {
           )
     ).first();
     if (!saved) fail(409, `Up to ${hookLimit} destinations. Remove one first.`);
-    const { results } = await sql("SELECT tag,rev,latest,plan FROM villages WHERE owner=?", owner).all();
-    for (const v of results)
-      await requeue(
-        sql,
-        owner,
-        { tag: v.tag, rev: v.rev, raw: JSON.parse(v.latest), saved: settingsOf(v) },
-        [{ id, settings }],
-        t,
-      );
+    await requeueAll(sql, owner, [{ id, settings }], t);
     return { id, secret };
   }
   if (path === "/hooks/delete") {
@@ -402,7 +444,8 @@ async function handle(req, env) {
   }
   if (!upload && body.rev !== (old?.rev || 0))
     fail(409, "Cloud changed. Download a backup and pull the cloud version before editing again.");
-  const day = Math.floor(t / 86400),
+  // Never an earlier day, so changing time zones doesn't start the count again.
+  const day = Math.max(dayOf(account.zone, t), old?.day || 0),
     uploads = (old?.day === day ? old.uploads : 0) + Number(upload);
   if (uploads > 24) fail(429, "Daily upload limit reached.");
   const saved = { ...before };
@@ -485,7 +528,7 @@ async function handle(req, env) {
     WHERE owner=? AND tag=? AND rev=? RETURNING rev`,
           ...args,
           // Once the day is over, spread out.
-          ...(entry ? [entry, (day + 1) * 86400 + (t % 3600)] : []),
+          ...(entry ? [entry, nextDay(account.zone, t) + (t % 3600)] : []),
           owner,
           tag,
           old.rev,
