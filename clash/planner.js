@@ -6,7 +6,7 @@ const Planner = (() => {
     H = VillageHistory,
     J = VillageJourney,
     previewSite = location.hostname === "chasemsutton.github.io";
-  let board, zoom = "day", zoomDay, choice = "";
+  let board, zoom = "day", zoomDay, choice = "", picker = null;
   const openSchedules = new Set();
   let overviewBoard, runs = [], road, wholePlan = true;
   let db,
@@ -15,9 +15,6 @@ const Planner = (() => {
     villages = [],
     rows = [],
     builder = false,
-    search = "",
-    filter = "all",
-    group = "",
     compare = 1;
   let error = "",
     loading,
@@ -46,7 +43,15 @@ const Planner = (() => {
   const heading = (name, side = "") => `<div class="vp-title"><h2>${name}</h2>${side}</div>`;
   const note = (msg) => `<p class="vp-muted">${msg}</p>`;
   const title = () => M.villageName(active);
-  function toast(msg, undo) {
+  const openPicker = () => picker?.isConnected && picker.open ? picker : null;
+  function toast(msg, undo, failed = false) {
+    // An open picker would cover the message, so it has its own line for them.
+    if (openPicker()) {
+      const line = $(".vp-pick-note", picker);
+      line.textContent = msg;
+      line.classList.toggle("vp-warning", failed);
+      return;
+    }
     let el = $("#vtoast");
     if (!el) {
       el = document.createElement("div");
@@ -250,9 +255,6 @@ const Planner = (() => {
     const duplicate = prior && prior.exports.length === next.exports.length;
     await save(next, false, true);
     builder = false;
-    group = "";
-    search = "";
-    filter = "all";
     location.hash = "#/village";
     toast(
       finished.length
@@ -361,12 +363,12 @@ const Planner = (() => {
         maxColor,
         r.cap === r.gameCap ? "Maximum level in game" : `Maximum at your ${r.builder ? "Builder Hall" : "Town Hall"}`) : ""}</span></span>`;
   }
-  function columnControl(view) {
-    const selected = Number(localStorage.getItem("cr." + view + "Columns")) || 0;
-    return `<label class="vp-column-control">Columns <select data-card-columns="${view}" aria-label="${view === "picker" ? "Upgrade picker" : "Upgrades"} columns">${[0,1,2,3,4,5,6].map(n => `<option value="${n}" ${n === selected ? "selected" : ""}>${n || "Auto"}</option>`).join("")}</select></label>`;
+  function columnControl() {
+    const selected = Number(localStorage.getItem("cr.pickerColumns")) || 0;
+    return `<label class="vp-column-control">Columns <select data-card-columns aria-label="Upgrade picker columns">${[0,1,2,3,4,5,6].map(n => `<option value="${n}" ${n === selected ? "selected" : ""}>${n || "Auto"}</option>`).join("")}</select></label>`;
   }
-  function applyColumns(el, view) {
-    const count = Number(localStorage.getItem("cr." + view + "Columns"));
+  function applyColumns(el) {
+    const count = Number(localStorage.getItem("cr.pickerColumns"));
     if (count >= 1 && count <= 6) {
       el.dataset.columns = count;
       el.style.setProperty("--vp-columns", count);
@@ -426,14 +428,6 @@ const Planner = (() => {
           return render(item, placement);
         }).join("")}</div></section>`;
     }).join("");
-  }
-  function upgradeCard(r, placement = "") {
-    const g = M.candidate(rows, active.plan, r), cost = !r.end && price(r.next, r.category);
-    const state = r.end ? "Upgrading" : r.cap && r.level >= r.cap ? "At cap" : r.next ? "Queued" : catalog[r.id]?.note || (catalog[r.id]?.helper ? "Helper" : "No level data");
-    return `<article class="vp-upgrade-card" data-owned="${r.id}-${r.level}" ${placement}>${gameCost(cost)}${artwork(r, r.level, true, r.count)}
-      <strong>${name(r)}</strong>
-      ${cost ? `<small>${cost.seconds === null ? "Time unknown" : cost.seconds ? fmtDuration(cost.seconds) : "Instant"} → ${r.level + 1}</small>` : ""}
-      ${g ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : `<small class="vp-card-state">${esc(state)}</small>`}</article>`;
   }
   function name(r) {
     const link = `#/c/${r.category}/${encodeURIComponent(r.full)}?from=${encodeURIComponent(location.hash)}`;
@@ -541,7 +535,7 @@ const Planner = (() => {
     if (!next) return timers.length ? "Upgrades expected ready" : "No active upgrade timers";
     return `Next up &nbsp; <b>${esc(next.name)}</b> <strong data-end="${next.end}"></strong>`;
   }
-  const emptyPlan = () => '<div class="vp-empty">No upgrades queued.<a href="#/village/upgrades">Choose an upgrade →</a></div>';
+  const emptyPlan = () => '<div class="vp-empty">No upgrades queued.<a href="#/village/plan/edit" data-add>Add upgrades →</a></div>';
   const forecast = (list, upcoming, now = Math.floor(Date.now() / 1000)) => F.schedule({
     raw: current(), rows, plan: active.plan, boosts: active.boosts, builder, catalog,
     costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, goldPassAt(start)),
@@ -565,7 +559,7 @@ const Planner = (() => {
       <div><small>${active.tag === "#DEMO" ? title() : `<button type="button" data-rename title="${active.name ? `${esc(active.tag)} · Change nickname` : "Add a nickname"}">${esc(title())}${pencil}</button>`} &nbsp; / &nbsp; ${builder ? "Builder Base" : "Home Village"}</small>
         <h1>${esc(hall.name)} ${hall.level}</h1>
         <p id="vp-next">${nextUpgrade(timers)}</p>
-        <a href="#/village/upgrades">Browse upgrades →</a>
+        <a href="#/village/plan/edit" data-add>Add upgrades →</a>
       </div>
       <span class="vp-portrait">${hall.image ? img(hall.image, "", "lv") : ""}<img src="crest.svg" alt=""></span>
     </section>
@@ -578,59 +572,10 @@ const Planner = (() => {
               done = sum(items.filter((r) => r.level >= r.cap));
             return `<button class="vp-meter" data-group="${esc(k)}"><span>${esc(k)}</span><small>${done} / ${sum(items)}</small><progress aria-label="${esc(k)} at cap" max="${sum(items)}" value="${done}"></progress></button>`;
           }).join("")}
-          ${note("Owned copies at their current hall cap. Items without level data appear in Upgrades.")}
+          ${note("Owned copies at their current hall cap. Tap one to add its upgrades.")}
         </section>
       </div>
     </div>`;
-  }
-  function upgrades() {
-    const options = (pairs, key) =>
-      pairs
-        .map(([k, t]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(t)}</option>`)
-        .join("");
-    return `<div class="vp-plan-title"><h1>Upgrades</h1><a href="#/village/plan/edit">Plan multiple levels →</a></div>
-      <div class="vp-list-filters"><input type="search" aria-label="Search village" placeholder="Search your village" id="vp-search" value="${esc(search)}">
-      <div id="vp-list-chips"></div></div>
-      <section class="vp-panel"><div class="vp-card-tools">${levelLegend()}<label class="vp-column-control">Show <select id="vp-filter" aria-label="Status">${options(
-        [
-          ["all", "All levels"],
-          ["next", "Can plan"],
-          ["busy", "Upgrading"],
-          ["max", "At cap"],
-        ],
-        filter,
-      )}</select></label>${columnControl("upgrade")}</div><div id="vp-items"></div>${note('For multiple levels or upgrades after a running timer, open <a href="#/village/plan/edit">My plan</a>. Active discounts apply.')}</section>`;
-  }
-  // Same main groups, sub-categories and order as the upgrade picker.
-  function refreshList() {
-    const all = visible().map(r => ({ r, top: topGroup(r), level: r.level })).sort(byPickerOrder);
-    const tops = pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name));
-    if (!tops.includes(group)) group = "";
-    const subs = new Map();
-    for (const p of all) if (p.top === group && !subs.has(subKey(p.r))) subs.set(subKey(p.r), subLabel(p.r));
-    if (!subs.has(listSub)) listSub = "";
-    const label = name => name === "Lab" && builder ? "Star Lab" : name;
-    $("#vp-list-chips").innerHTML = `<div class="vp-groups">${["", ...tops].map(k =>
-      `<button data-list-group="${esc(k)}" aria-pressed="${k === group}">${esc(label(k) || "All")}</button>`).join("")}</div>
-      ${group && subs.size > 1 ? `<div class="vp-groups vp-subgroups">${[...subs].map(([k, t]) =>
-        `<button data-list-sub="${esc(k)}" aria-pressed="${k === listSub}">${esc(t)}</button>`).join("")}</div>` : ""}`;
-    const capped = r => r.cap && r.level >= r.cap && !r.end;
-    let list = all.map(p => p.r).filter(
-      (r) =>
-        (!group || topGroup(r) === group && (!listSub || subKey(r) === listSub)) &&
-        (!search.trim() || searchScore(searchEntry({ name: r.name, key: r.full, extra: r.hero || "" }), searchTokens(search)) > 0) &&
-        (filter === "all" ||
-          (filter === "busy" && r.end) ||
-          (filter === "next" && M.candidate(rows, active.plan, r)) ||
-          (filter === "max" && r.cap && r.level >= r.cap)),
-    );
-    // Like the picker, items already at cap wait behind a toggle.
-    const hidden = filter === "all" && !search.trim() ? list.filter(capped).length : 0;
-    if (hidden && !showCapped) list = list.filter(r => !capped(r));
-    const toggle = hidden ? `<button class="vp-show-unavailable" data-list-capped>${showCapped ? "Hide" : "Show"} ${hidden} at cap</button>` : "";
-    $("#vp-items").innerHTML = (cardGroups(list, upgradeCard, r => r.group, !search.trim()) ||
-      note(hidden ? "Everything here is at cap." : "No matching upgrades.")) + toggle;
-    applyColumns($("#vp-items"), "upgrade");
   }
   const goals = (plan = active.plan) => F.goals(rows, plan, builder, catalog, (level, category) => price(level, category, 0));
   const shortDate = (time) => finishDate.format(time * 1000);
@@ -708,7 +653,8 @@ const Planner = (() => {
   const topRank = p => pickerGroups.findIndex(([name]) => name === p.top);
   const byPickerOrder = (a,b) => topRank(a) - topRank(b) || subRank(a.r) - subRank(b.r) ||
     a.r.group.localeCompare(b.r.group) || a.r.name.localeCompare(b.r.name) || a.level - b.level;
-  let showUnavailable = false, listSub = "", showCapped = false, selectedLane = null, planNext = null;
+  // planNext: open the picker once Edit plan is on screen, for a builder or one category.
+  let showUnavailable = false, selectedLane = null, planNext = null;
   const picked = () => board.options.find((p) => optionKey(p) === choice);
   const isBuilderJob = p => B.track(p.r) === "Builder" && categoryOf(p.r) !== "equip";
   function pickLabel(p) {
@@ -728,7 +674,8 @@ const Planner = (() => {
     }
     const entry = r => searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") });
     board.choices = [...choices.values()].map(p => ({ ...p, top: topGroup(p.r), entry: entry(p.r) })).sort(byPickerOrder);
-    if (!choices.has(choice)) choice = board.choices.length ? optionKey(board.choices.find(p => !p.gate) || board.choices[0]) : "";
+    // While the picker stays open it decides what comes after an upgrade with nothing left to add.
+    if (!choices.has(choice) && !openPicker()) choice = board.choices.length ? optionKey(board.choices.find(p => !p.gate) || board.choices[0]) : "";
     // Owned items without level data (B.O.B's Hut, Helper Hut) have nothing to pick.
     const listed = r => Object.keys(catalog[r.id]?.levels || {}).length || catalog[r.id]?.note;
     board.displayChoices = [...board.choices, ...visible().filter(r => listed(r) && !board.choices.some(p => p.r.id === r.id && p.r.level === r.level)).map(r => ({
@@ -740,9 +687,10 @@ const Planner = (() => {
   // The foot of the picker holds the chosen upgrade and how far to take it.
   function drawFoot() {
     const foot = $("#vp-pick-foot"), p = board.choices.find(p => optionKey(p) === choice);
-    foot.hidden = !p;
+    foot.hidden = !p && !$(".vp-pick-note", picker).textContent;
     foot.innerHTML = "";
-    if (!p) return;
+    // Choosing something else for you would make a second tap on Add queue it.
+    if (!p) return void (foot.innerHTML = "<div><small>Choose another upgrade, or tap Done.</small></div>");
     const levels = [];
     for (let target = p.level + 1; target <= topLevel(p.r); target++) {
       if (!catalog[p.r.id].levels[target]) break;
@@ -750,12 +698,12 @@ const Planner = (() => {
       const hall = waitsFor(p.r, target);
       levels.push(`<option value="${target}">${action}Lv ${target}${hall ? ` · after ${hallTag(hall)}` : ""}</option>`);
     }
-    foot.innerHTML = `${artwork(p.r, p.level, false)}
+    keepPictures(foot, `${artwork(p.r, p.level, false)}
       <div><strong>${esc(p.r.name)}</strong><span class="vp-cost-line"></span><small></small></div>
       <span class="vp-step"><button data-step="-1" aria-label="One level less">−</button>
         <span class="vp-over"><span aria-hidden="true"></span><select id="vp-through" aria-label="Last level to add">${levels.join("")}</select></span>
         <button data-step="1" aria-label="One level more">+</button></span>
-      ${button("queue", "Add", "", "vp-primary")}`;
+      ${button("queue", "Add", "", "vp-primary")}`);
     // A shop copy that is placed instantly starts at level 2, its first real upgrade.
     setThrough(p.r.purchase && p.level === 0 && !p.r.merge && p.r.next.seconds === 0 && levels.length > 1 ? 2 : p.level + 1);
   }
@@ -776,6 +724,19 @@ const Planner = (() => {
       selectedLane && isBuilderJob(p) && `Builder ${selectedLane}`].filter(Boolean).join(" · ");
     $('[data-step="-1"]', foot).disabled = target <= p.level + 1;
     $('[data-step="1"]', foot).disabled = target >= +select.lastElementChild.value;
+  }
+  // Replace an element's contents but keep the pictures it already loaded, so they don't flash.
+  function keepPictures(el, html) {
+    const next = document.createElement("div"), loaded = new Map();
+    next.innerHTML = html;
+    for (const image of el.querySelectorAll("img")) loaded.set(image.src, [...(loaded.get(image.src) || []), image]);
+    for (const image of next.querySelectorAll("img")) {
+      const old = loaded.get(image.src)?.pop();
+      if (!old) continue;
+      old.className = image.className;
+      image.replaceWith(old);
+    }
+    el.replaceChildren(...next.childNodes);
   }
   function dialog(title, body) {
     const box = document.createElement("dialog");
@@ -800,24 +761,37 @@ const Planner = (() => {
       if (M.checkName(field.value) !== (active.name || "")) run(() => save({ ...active, name: field.value }));
     };
   }
+  // Stays open while upgrades are added. Each one is saved at once, so Done only closes it.
   function chooseUpgrade(top = "All", category = "", reveal = false) {
-    const all = board.displayChoices;
-    // What only a planned hall upgrade allows has its own group, so the others stay short.
-    const hallGroup = all.some(p => p.gate) ? `After ${hallTag(hallNow() + 1)}` : "";
-    const hasPurchases = all.some(p => p.r.purchase && !p.gate);
-    const tops = ["All", ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name && !p.gate)), ...(hasPurchases ? [purchaseGroup] : []), ...(hallGroup ? [hallGroup] : [])];
+    let all, hallGroup, tops;
+    function gather() {
+      all = board.displayChoices;
+      // What only a planned hall upgrade allows has its own group, so the others stay short.
+      hallGroup = all.some(p => p.gate) ? `After ${hallTag(hallNow() + 1)}` : "";
+      const hasPurchases = all.some(p => p.r.purchase && !p.gate);
+      tops = ["All", ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name && !p.gate)), ...(hasPurchases ? [purchaseGroup] : []), ...(hallGroup ? [hallGroup] : [])];
+    }
+    gather();
     const topLabel = name => name === "Lab" && builder ? "Star Lab" : name;
-    const box = dialog("Choose upgrade", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
-      <div class="vp-groups">${tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("")}</div>
+    const box = picker = dialog("Add upgrades", `<input type="search" id="vp-find" maxlength="60" placeholder="Search upgrades · aq, edrag, axe…" aria-label="Search upgrades" autofocus>
+      <div class="vp-groups"></div>
       <div class="vp-groups vp-subgroups" hidden></div>
-      <div class="vp-card-tools">${levelLegend()}${columnControl("picker")}</div><div class="vp-options"></div><div id="vp-pick-foot" hidden></div>`);
+      <div class="vp-card-tools">${levelLegend()}${columnControl()}</div><div class="vp-options"></div>
+      <div class="vp-pick-note" role="status"></div><div id="vp-pick-foot" hidden></div>`);
+    box.onclose = () => { box.remove(); if (picker === box) picker = null; };
     const field = $("#vp-find",box), results = $(".vp-options",box), subs = $(".vp-subgroups",box);
-    // Search shares the title row with the close button; the title stays for screen readers.
+    // Search shares the title row with Done; the title stays for screen readers.
+    const done = $(".vp-title button",box);
+    done.className = "vp-pick-done";
+    done.textContent = "Done";
+    done.removeAttribute("aria-label");
     $(".vp-title h2",box).classList.add("vp-sr");
-    $(".vp-title",box).insertBefore(field, $(".vp-title button",box));
+    $(".vp-title",box).insertBefore(field, done);
     let current = tops.includes(top) ? top : "All", sub = category;
-    applyColumns(results, "picker");
+    applyColumns(results);
     // Lab and pet work can't go to the builder being added to.
+    const drawTops = () => $(".vp-groups",box).innerHTML = tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("");
+    drawTops();
     const suits = p => !selectedLane || isBuilderJob(p);
     if (picked() && !suits(picked())) choice = "";
     function showSubs() {
@@ -828,7 +802,8 @@ const Planner = (() => {
       subs.innerHTML = subs.hidden ? "" : [...seen].map(([key, label]) =>
         `<button data-sub-filter="${esc(key)}" aria-pressed="${key === sub}">${esc(label)}</button>`).join("");
     }
-    function filterOptions() {
+    // `added`: something was just queued, so keep the view where it was.
+    function filterOptions(added = false) {
       const tokens = searchTokens(field.value);
       const showPurchases = current === purchaseGroup;
       let matches = all.filter(p => hallGroup && current === hallGroup ? p.gate && (!sub || p.top === sub) :
@@ -847,14 +822,25 @@ const Planner = (() => {
       if (hidden && !showUnavailable) matches = matches.filter(p => !p.unavailable);
       // Keep the chosen upgrade among the ones on show.
       const open = matches.filter(p => !p.unavailable);
-      if (!open.some(p => optionKey(p) === choice)) choice = open.length ? optionKey(open.find(suits) || open[0]) : "";
+      if (!open.some(p => optionKey(p) === choice)) choice = open.length && !added ? optionKey(open.find(suits) || open[0]) : "";
       const toggle = hidden ? `<button class="vp-show-unavailable" data-show-unavailable>${showUnavailable ? "Hide" : "Show"} ${hidden} maxed or queued</button>` : "";
-      results.innerHTML = (cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
+      const top = results.scrollTop, rails = new Map([...results.querySelectorAll(".vp-hero-rail")].map(el => [el.ariaLabel, el.scrollLeft]));
+      keepPictures(results, (cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
         p => showPurchases ? purchaseGroup : p.r.group,
-        !tokens.length) || note(hidden ? "Everything here is maxed or queued." : "No matching upgrades at this hall level.")) + toggle;
-      results.scrollTop = 0;
+        !tokens.length) || note(hidden ? "Everything here is maxed or queued." : "No matching upgrades at this hall level.")) + toggle);
+      results.scrollTop = added ? top : 0;
+      if (added) for (const el of results.querySelectorAll(".vp-hero-rail")) el.scrollLeft = rails.get(el.ariaLabel) || 0;
       drawFoot();
     }
+    // Called after the page behind has caught up with an added upgrade.
+    box.update = () => {
+      const before = tops.join();
+      gather();
+      if (tops.join() !== before) drawTops();
+      if (!tops.includes(current)) { current = "All"; sub = ""; }
+      filterOptions(true);
+      ($("[data-v=queue]",box) || done).focus({ preventScroll: true });
+    };
     field.oninput = () => { current = "All"; sub = ""; filterOptions(); };
     field.onkeydown = e => { if (e.key === "Enter") $("[data-v=queue]",box)?.focus(); };
     box.onchange = e => { if (e.target.id === "vp-through") setThrough(+e.target.value); };
@@ -1154,7 +1140,7 @@ const Planner = (() => {
   }
   // Follows the bottom of the screen while the timeline is in view. A selected bar's details take its place.
   const dock = () => `<div class="vp-dock"><div id="vp-inspect" aria-live="polite" hidden></div>
-    <div class="vp-dock-add"><button id="vp-pick" class="vp-primary" aria-haspopup="dialog">+ Add upgrade</button>
+    <div class="vp-dock-add"><button id="vp-pick" class="vp-primary" aria-haspopup="dialog">+ Add upgrades</button>
       <button data-event="-1" aria-label="Add event" title="Add event">${eventIcon}</button></div></div>`;
   // Share one time scale across ticks, jobs and shaded windows. Only render
   // nearby dates, extending the scroll area as the user approaches its end.
@@ -1797,11 +1783,14 @@ const Planner = (() => {
   setInterval(tick, 1000);
   function header(tab) {
     const tabs = active ? [
-      ["overview", "Overview"], ["upgrades", "Upgrades"], ["plan", "My plan"], ["history", "History"],
+      ["overview", "Overview"], ["plan", "My plan"], ["history", "History"],
     ] : [["overview", "Welcome"], ["import", "Import"]];
     const link = ([key, label]) =>
       `<a href="#/village/${key}" ${tab === key ? 'aria-current="page"' : ""}>${label}</a>`;
-    $("#vp-header").innerHTML = `<div class="vp-bar">
+    // Dialogs live here. An open picker stays while the plan behind it changes.
+    const el = $("#vp-header");
+    for (const child of [...el.children]) if (child !== openPicker()) child.remove();
+    el.insertAdjacentHTML("afterbegin", `<div class="vp-bar">
       <a class="vp-logo" href="#/village"><img src="crest.svg" width="36" height="40" alt="">Clash<span>Plan</span></a>
       <nav class="vp-tabs" aria-label="Planner">${tabs.map(link).join("")}<a href="#/">Reference</a></nav>
       <div class="vp-utilities">${link(["cloud", "Sync"])}
@@ -1811,7 +1800,7 @@ const Planner = (() => {
           </svg><span>Settings</span>
         </button>
       </div>
-    </div>`;
+    </div>`);
     $("#vp-settings").onclick = () => showSettings($("#settings").hidden);
   }
   function toolbar(tab) {
@@ -1841,17 +1830,22 @@ const Planner = (() => {
     setChrome("ClashPlan", false, false);
     await ready();
     if (!location.hash.startsWith("#/village")) return;
+    // The Upgrades page became the picker in Edit plan.
+    if (page() === "upgrades") window.history.replaceState(window.history.state, "", "#/village/plan/edit");
     const tab = page();
-    // Open My plan on its progress once there is one. A fixed address keeps the view
-    // from switching while you add the first upgrades.
-    if (tab === "plan" && active && !planView())
-      window.history.replaceState(window.history.state, "", "#/village/plan/" + (hasProgress() ? "progress" : "edit"));
+    // Open My plan on the view it was left on, or its progress the first time. A fixed address
+    // keeps the view from switching while you add the first upgrades.
+    if (tab === "plan" && active) {
+      if (planView()) localStorage.setItem("cr.planView", planView());
+      else window.history.replaceState(window.history.state, "", "#/village/plan/" +
+        (hasProgress() && localStorage.getItem("cr.planView") !== "edit" ? "progress" : "edit"));
+    }
     header(tab);
     if (error) {
       app.innerHTML = note(esc(error) + " Reload to retry.");
       return;
     }
-    const views = new Map([["upgrades", upgrades], ["plan", planView() === "progress" ? progress : plan], ["history", history]]);
+    const views = new Map([["plan", planView() === "progress" ? progress : plan], ["history", history]]);
     const display = tab === "cloud" ? () => VillageCloud.panel(active)
       : tab === "import" ? importer
       : active ? views.get(tab) || overview
@@ -1859,13 +1853,13 @@ const Planner = (() => {
     app.innerHTML = `<div class="vp">${toolbar(tab)}${VillageCloud.strip(active, tab)}${display()}
       ${previewSite ? '<footer class="vp-preview">ClashPlan preview · <a href="https://clashref.github.io/">Main reference ↗</a></footer>' : ""}</div>`;
     layoutChart();
-    if ($("#vp-items")) refreshList();
+    if (page() === "plan" && openPicker()) picker.update();
     if ($("#vp-date")) scrub();
     // Coming from an overview card, pick straight away for that builder.
     if (planNext && $("#vp-pick")) {
-      selectedLane = +planNext.match(/^Builder (\d+)$/)?.[1] || null;
+      selectedLane = +planNext.worker?.match(/^Builder (\d+)$/)?.[1] || null;
       if (selectedLane > board.count) selectedLane = null;
-      if (board.choices.length) chooseUpgrade(...(planNext === "Pet House" ? ["Heroes", "pets"] : planNext.startsWith("Builder") ? ["Buildings"] : ["Lab"]));
+      if (board.displayChoices.length) chooseUpgrade(...(planNext.view || (planNext.worker === "Pet House" ? ["Heroes", "pets"] : planNext.worker.startsWith("Builder") ? ["Buildings"] : ["Lab"])));
     }
     planNext = null;
     tick();
@@ -1907,8 +1901,6 @@ const Planner = (() => {
     if (act === "home" || act === "builder") {
       builder = act === "builder";
       choice = "";
-      group = search = "";
-      filter = "all";
       return;
     }
     if (act.startsWith("cloud-")) return VillageCloud.action(act, { toast, i });
@@ -1947,12 +1939,15 @@ const Planner = (() => {
       if (!g) return;
       plan.push(g);
     } else if (act === "queue") {
-      const input = picked(), through = +$("#vp-through").value;
+      const input = picked(), through = +$("#vp-through")?.value;
+      if (!input || !through) return;
       const lane = selectedLane && isBuilderJob(input) ? selectedLane : undefined;
       const steps = B.chain(rows, plan, input, through, lane);
       plan.push(...steps);
       choice = optionKey({ r: input.r, level: input.count > 1 ? input.level : through });
-      toast(`${input.r.name} queued through level ${through}${lane ? " on Builder " + lane : ""}`);
+      const before = picker?.added || 0;
+      if (picker) picker.added = before + steps.length;
+      toast(`${input.r.name} queued through level ${through}${lane ? " on Builder " + lane : ""}${before ? ` · ${before + steps.length} added` : ""}`);
     } else if (act === "move") {
       if (value.card != null) {
         if (!B.moveCard(plan,board.cards,value.card,value.anchor,value.after)) throw Error("Earlier levels must come first.");
@@ -2005,7 +2000,7 @@ const Planner = (() => {
       if (left && $(".vp-scroll")) layoutChart(left);
       if (expanded && $(".vp-all")) $(".vp-all").open = true;
     } catch (e) {
-      toast(e instanceof SyntaxError ? "Invalid JSON. Paste the complete export." : e.message);
+      toast(e instanceof SyntaxError ? "Invalid JSON. Paste the complete export." : e.message, null, true);
     } finally {
       writing = false;
       for (const control of controls) control.disabled = false;
@@ -2196,6 +2191,8 @@ const Planner = (() => {
     if (target.open) openSchedules.add(key);
     else openSchedules.delete(key);
   }, true);
+  // Leaving the page leaves its dialog too. This runs before the next page is drawn.
+  addEventListener("hashchange", () => { for (const box of document.querySelectorAll(".vp-dialog")) box.close(); });
   document.addEventListener("keydown", e => {
     const row = e.target.closest(".vp-gear")?.closest("[data-card]");
     if (!row || !["ArrowUp","ArrowDown"].includes(e.key)) return;
@@ -2235,7 +2232,7 @@ const Planner = (() => {
     }
     const upNext = e.target.closest("[data-plan-next]");
     if (upNext) {
-      planNext = overviewBoard.timers[+upNext.dataset.planNext].worker || "Builder";
+      planNext = { worker: overviewBoard.timers[+upNext.dataset.planNext].worker || "Builder" };
       location.hash = "#/village/plan/edit";
       return;
     }
@@ -2293,23 +2290,16 @@ const Planner = (() => {
     if (e.target.closest("[data-today]")) return scrub(road.now);
     const chapter = e.target.closest("[data-chapter]");
     if (chapter) return editChapter(+chapter.dataset.chapter);
-    const chip = e.target.closest("[data-list-group],[data-list-sub],[data-list-capped]");
-    if (chip) {
-      if (chip.hasAttribute("data-list-capped")) showCapped = !showCapped;
-      else if (chip.dataset.listSub !== undefined) listSub = listSub === chip.dataset.listSub ? "" : chip.dataset.listSub;
-      else { group = chip.dataset.listGroup; listSub = ""; }
-      refreshList();
-      return;
-    }
     const meter = e.target.closest(".vp-meter");
     if (meter) {
       const sample = visible().find(r => r.group === meter.dataset.group);
-      group = sample ? topGroup(sample) : "";
-      listSub = sample ? subKey(sample) : "";
-      search = "";
-      filter = "all";
-      delete scrollPositions["#/village/upgrades"];
-      location.hash = "#/village/upgrades";
+      planNext = { view: sample ? [topGroup(sample), subKey(sample)] : [] };
+      location.hash = "#/village/plan/edit";
+      return;
+    }
+    // The link itself opens Edit plan.
+    if (e.target.closest("[data-add]")) {
+      planNext = { view: [] };
       return;
     }
     const snapshot = e.target.closest("[data-compare]");
@@ -2328,21 +2318,14 @@ const Planner = (() => {
   document.addEventListener("change", (e) => {
     const t = e.target;
     if (t.matches("[data-card-columns]")) {
-      const view = t.dataset.cardColumns;
-      localStorage.setItem("cr." + view + "Columns", t.value);
-      applyColumns(view === "picker" ? $(".vp-options",t.closest("dialog")) : $("#vp-items"), view);
+      localStorage.setItem("cr.pickerColumns", t.value);
+      applyColumns($(".vp-options",t.closest("dialog")));
     }
     if (t.matches("[data-lane]")) run(() => handle("assign", +t.dataset.lane, +t.value));
     if (t.matches("[data-cloud-keep]")) run(() => VillageCloud.toggle(+t.dataset.cloudKeep, t.checked).catch((e) => { t.checked = !t.checked; throw e; }));
     if (t.id === "vp-switch") {
       select(t.value, true);
-      group = search = "";
-      filter = "all";
       render();
-    }
-    if (t.id === "vp-filter") {
-      filter = t.value;
-      refreshList();
     }
     if (t.id === "vp-compare") {
       compare = +t.value;
@@ -2362,10 +2345,6 @@ const Planner = (() => {
       const at = +e.target.value;
       cancelAnimationFrame(road.frame);
       road.frame = requestAnimationFrame(() => { if ($("#vp-date")) scrub(at); });
-    }
-    if (e.target.id === "vp-search") {
-      search = e.target.value;
-      refreshList();
     }
   });
   document.addEventListener(

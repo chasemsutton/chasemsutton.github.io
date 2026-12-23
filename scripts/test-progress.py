@@ -159,6 +159,8 @@ try:
         load(village(NOW + 12 * DAY - 60, [(19, 0), (19, 0)], (92, 0), walls=40))
         expect(page.locator("#vtoast")).to_contain_text("Town Hall 17 plan finished: 5 upgrades")
         page.locator('.vp-tabs a[href="#/village/plan"]').click()
+        expect(page).to_have_url(BASE + "#/village/plan/edit")  # Where it was left.
+        page.click('a[href="#/village/plan/progress"]')
         expect(page.locator(".vp-empty")).to_contain_text("Plan finished")
         chapter = page.locator(".vp-chapters details")
         expect(chapter).to_have_count(1)
@@ -213,6 +215,7 @@ try:
         page.fill("#vp-find", "king")
         page.click('[data-option="28000000-92"]')
         page.click('[data-v="queue"]')
+        page.click('.vp-pick-done')
         expect(page.locator(".vp-block[data-drag]")).to_have_count(1)
         assert page.evaluate(stored, False) is True
         expect(page).to_have_url(BASE + "#/village/plan/edit")

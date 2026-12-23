@@ -109,18 +109,22 @@ try:
         expect(today.locator(".vp-time-left")).to_have_text("10h")
         if os.getenv("PLANNER_SCREENSHOTS"):
             page.screenshot(path=str(ROOT.parent / "overview-cards.png"), full_page=True)
-        page.goto("http://127.0.0.1:8794/#/village/upgrades")
-        for query, label in [("930000", None), ("Shield", "Shield Brooch"), ("Prospector", "Prospector")]:
-            if label:
-                page.fill("#vp-search", query)
-                expect(page.locator("#vp-items")).to_contain_text(label)
-                expect(page.locator("#vp-items")).not_to_contain_text("Item #")
-        page.goto("http://127.0.0.1:8794/#/village/plan/edit")
-        page.click("#vp-pick")
+        # The overview's link and level bars open the picker, at the right category.
+        page.click(".vp-hero [data-add]")
+        expect(page.locator('[data-group-filter="All"]')).to_have_attribute("aria-pressed", "true")
+        page.keyboard.press("Escape")
+        page.click('.vp-tabs a[href="#/village/overview"]')
+        page.locator(".vp-meter", has_text="Equipment").click()
+        expect(page.locator('[data-sub-filter="equip"]')).to_have_attribute("aria-pressed", "true")
+        for query in ["Shield Brooch", "Prospector"]:
+            page.fill("#vp-find", query)
+            expect(page.locator(".vp-options")).to_contain_text(query)
+            expect(page.locator(".vp-options")).not_to_contain_text("Item #")
         page.fill("#vp-find", "axe")
         page.click('[data-option="90000063-27"]')
         page.select_option("#vp-through", "30")
         page.click('[data-v="queue"]')
+        page.click('.vp-pick-done')
         expect(page.locator(".vp-gear")).to_contain_text("27 → 30")
         # Plenty of results at multiple viewport sizes must not shrink the categories.
         for width, height in [(320, 568), (402, 874), (402, 460), (1280, 900)]:
@@ -140,7 +144,7 @@ try:
             page.click('[data-group-filter="Lab"]')
             expect(page.locator('[data-group-filter="Lab"]')).to_have_attribute("aria-pressed", "true")
             expect(page.locator(".vp-options h3").first).to_be_visible()
-            page.click('.vp-dialog [aria-label="Close"]')
+            page.click(".vp-pick-done")
         page.set_viewport_size({"width": 402, "height": 874})
         page.goto("http://127.0.0.1:8794/#/village")
         summary = page.locator(".vp-equipment-summary")
@@ -160,6 +164,7 @@ try:
         page.fill("#vp-find", "king")
         page.click('[data-option="28000000-61"]')
         page.click('[data-v="queue"]')
+        page.click('.vp-pick-done')
         page.goto("http://127.0.0.1:8794/#/village")
         first = page.locator(".vp-builders .vp-job-card").filter(has_text="Builder 1")
         expect(first.locator(".vp-job-next")).to_contain_text("Barbarian King")

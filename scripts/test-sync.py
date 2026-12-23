@@ -45,6 +45,7 @@ try:
             page.click("#vp-pick")
             page.fill("#vp-find", search)
             page.locator('[data-v="queue"]').click()
+            page.click(".vp-pick-done")
 
         def look(page):
             page.evaluate("document.activeElement.blur(); dispatchEvent(new Event('online'))")

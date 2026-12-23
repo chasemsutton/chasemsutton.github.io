@@ -159,7 +159,6 @@
 .vp progress::-moz-progress-bar{background:var(--gold)}
 
 /* Upgrades, history and accounts */
-.vp-list-filters{margin-bottom:14px}
 .vp-controls{gap:5px}
 .vp-controls button{padding:7px 10px;font-size:17px}
 .vp-compare{display:grid;gap:10px;padding:0 var(--space) var(--space)}
@@ -401,7 +400,13 @@
 body:has(.vp-dialog[open]){overflow:hidden}
 .vp-dialog::backdrop{background:#090b10bd}
 .vp-dialog .vp-title{padding-inline:0;justify-content:space-between}
-#vp-pick-foot{flex:none;display:flex;align-items:center;gap:9px;margin:0 calc(-1*var(--space)) calc(-1*var(--space));padding:10px 12px;background:#15171c;border-top:1px solid var(--line)}
+.vp .vp-dialog .vp-title .vp-pick-done{padding:8px 14px;font-size:15px;color:var(--gold)}
+/* What was just added, above the row that adds the next one. */
+.vp-pick-note{flex:none;margin:0 calc(-1*var(--space));padding:7px 12px;background:#1d3a35;color:#8fe6d4;font-size:13px;font-weight:600}
+.vp-pick-note:not(.vp-warning):before{content:"✓ "}
+.vp-pick-note.vp-warning{background:#47202a;color:#ffb3bb}
+.vp-pick-note:empty{display:none}
+#vp-pick-foot{flex:none;min-height:79px;display:flex;align-items:center;gap:9px;margin:0 calc(-1*var(--space)) calc(-1*var(--space));padding:10px 12px;background:#15171c;border-top:1px solid var(--line)}
 #vp-pick-foot[hidden]{display:none}
 #vp-pick-foot>.vp-art{width:48px;border-radius:9px}
 #vp-pick-foot small{font-size:12px}
@@ -551,14 +556,6 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-pick-name{font-size:13px;font-weight:700;overflow-wrap:anywhere}
 .vp-pick-name small{font-size:11px;font-weight:400;margin-top:3px}
 .vp-dialog>.vp-level-legend{padding:0 0 10px}
-#vp-items{padding:0 var(--space) 8px}
-.vp-upgrade-card{display:flex;flex-direction:column;align-items:stretch;gap:5px;background:#191c22;border:1px solid #454d59;border-radius:12px;padding:7px;min-width:0;text-align:center}
-.vp-upgrade-card>strong{font-size:14px;line-height:1.2;overflow-wrap:anywhere}
-.vp-upgrade-card>strong{min-height:2.4em}
-.vp-upgrade-card>strong a{color:var(--text)}
-.vp-upgrade-card>small{font-size:12px}
-.vp-upgrade-card .vp-plus{margin-top:auto;background:#323d2a;border-color:#647949}
-.vp-card-state{margin-top:auto;padding:9px 0}
 .vp-game-costs{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;padding:3px 0 5px;min-width:0;height:34px;flex:none}
 .vp-hero-rail .vp-game-costs{height:85px}
 .vp-game-cost{display:flex;align-items:center;justify-content:flex-end;gap:4px;max-width:100%;white-space:nowrap}
@@ -601,13 +598,10 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-dialog>.vp-card-tools{flex:none;padding:0 0 6px;gap:4px 10px}
 .vp-copy-count{position:absolute;top:4px;right:5px;z-index:1;color:white;font-size:clamp(8px,10cqi,11px);font-weight:700;line-height:1.2;text-shadow:0 1px 2px #000,0 0 2px #000;white-space:nowrap}
 .vp-options .vp-pick-state{font-size:11px;color:var(--quiet);margin-top:auto}
-.vp-pick-card,.vp-upgrade-card{container-type:inline-size}
-.vp-pick-card .vp-levels,.vp-upgrade-card .vp-levels{left:clamp(1px,4cqi,5px);right:clamp(1px,4cqi,5px);gap:2px}
-.vp-pick-card .vp-level,.vp-upgrade-card .vp-level{min-width:clamp(9px,18cqi,25px);height:clamp(11px,20cqi,27px);font-size:clamp(6px,14cqi,19px);border-width:clamp(1px,1.5cqi,2px);padding:0 1px}
+.vp-pick-card{container-type:inline-size}
+.vp-pick-card .vp-levels{left:clamp(1px,4cqi,5px);right:clamp(1px,4cqi,5px);gap:2px}
+.vp-pick-card .vp-level{min-width:clamp(9px,18cqi,25px);height:clamp(11px,20cqi,27px);font-size:clamp(6px,14cqi,19px);border-width:clamp(1px,1.5cqi,2px);padding:0 1px}
 .vp-pick-card .vp-level-new{font-size:clamp(6px,10cqi,11px)}
-.vp-upgrade-card .vp-game-cost b{font-size:clamp(8px,10cqi,20px)}
-.vp-upgrade-card .vp-game-cost .resource-icon{width:clamp(10px,14cqi,21px);height:clamp(12px,16cqi,23px)}
-.vp-upgrade-card .vp-game-cost{gap:2px}
 .vp-equipment-controls{display:flex;gap:5px;flex:none;margin-left:auto}
 .vp-equipment-controls button{width:36px;min-height:36px;padding:4px}
 .vp-job{flex-wrap:wrap}
