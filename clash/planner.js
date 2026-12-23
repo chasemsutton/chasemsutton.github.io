@@ -1866,7 +1866,7 @@ const Planner = (() => {
     const list = finishedGroups(finishedSoFar(timers).list.reverse()), from = A.windowStart(active);
     const older = VillageCloud.months(active).filter(m => list.length > most ? m <= A.monthOf(list[most].end) : m < from);
     return `<section class="vp-panel vp-finished">${heading("Finished upgrades", older.length ? "" : counter(list))}
-      ${finishedRows(list.slice(0, 8)) || note("Finished upgrades appear here after your next import.")}
+      ${finishedRows(list.slice(0, 8)) || note(older.length ? "Nothing finished recently." : "Finished upgrades appear here after your next import.")}
       ${list.length > 8 ? `<details><summary>Show ${fmt(Math.min(list.length, most) - 8)} more</summary>${finishedRows(list.slice(8, most))}</details>` : ""}
       ${older.length ? `<details class="vp-year" data-year="earlier" ${digging().open.has("earlier") ? "open" : ""}><summary>Earlier months</summary>${monthList(older, "finished")}</details>` : ""}</section>`;
   }
