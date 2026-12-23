@@ -9,9 +9,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Clash Ref">
 <title>Clash Reference</title>
-<link rel="stylesheet" href="style.css?v=planner1">
+<link rel="stylesheet" href="style.css?v=planner2">
 <link rel="icon" href="crest.svg">
-<link rel="stylesheet" href="planner.css?v=35">
+<link rel="stylesheet" href="planner.css?v=36">
 </head>
 <body>
 <div class="top">
@@ -39,26 +39,34 @@
   <input id="gq" type="search" placeholder="Search everything (try aq, rc, xbow)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" role="combobox" aria-label="Search troops, spells, heroes and buildings" aria-autocomplete="list" aria-controls="gresults" aria-expanded="false">
   <ul id="gresults" class="gresults" role="listbox" aria-label="Search results" hidden></ul>
 </div>
+<!-- Reference opens this under its own header, with its group only. ClashPlan has a Settings page
+     with a tab for each group, plus Sync (planner.js). -->
 <div id="settings" class="settings" hidden>
-  <label>My Town Hall
-    <select id="thSel"></select>
-  </label>
-  <label>Gold Pass boost
-    <select id="gpSel"><option value="0">None</option><option value="10">10%</option><option value="15">15%</option><option value="20">20%</option></select>
-  </label>
-  <p class="settings-hint">Lowers upgrade costs and times everywhere except equipment. Resets each month with the pass.</p>
-  <div class="plan-setting"><label>When I tap Start
+  <div id="settingsHead" class="vp"></div>
+  <div class="set-group" data-group="plan">
+  <div class="set-row"><label>When I tap Start
     <select id="startSel"><option value="now">Started just now</option><option value="planned">Started at the planned time</option></select>
   </label>
   <p class="settings-hint">The planned time is when the builder was free and everything the upgrade needed was ready. Your next import sets the real finish time either way.</p></div>
-  <div class="plan-setting"><label>Time zone
+  <div class="set-row"><label>Time zone
     <select id="zoneSel"></select>
   </label>
   <p class="settings-hint">Your day ends at midnight in this time zone. Cloud saves then keep only the last export of that day. Quiet hours for notifications use it too.</p></div>
-  <div id="eventToggles" class="event-toggles"></div>
-  <label class="chk"><input type="checkbox" id="onlyTH"> Limit “To max” totals to my hall</label>
-  <label>Usage analytics <select id="analyticsChoice"><option value="" disabled>Not chosen</option><option value="allow">Allow</option><option value="deny">No thanks</option></select></label>
-  <details class="analytics-details"><summary>About usage analytics</summary><p>Optional Google Analytics measures visits, return visits and pages viewed using first-party cookies. Google receives usage and browser/device information. Advertising personalization is disabled. Choosing No thanks stops collection and removes this site's Google Analytics cookies.</p><p>Your Town Hall choice is saved separately and works without analytics. Analytics reports estimate browsers/devices, not uniquely identified people. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">How Google uses this information</a></p></details>
+  </div>
+  <div class="set-group" data-group="ref">
+  <div class="set-row"><label>My Town Hall
+    <select id="thSel"></select>
+  </label>
+  <p class="settings-hint" id="thHint"></p></div>
+  <div class="set-row"><label>Gold Pass boost
+    <select id="gpSel"><option value="0">None</option><option value="10">10%</option><option value="15">15%</option><option value="20">20%</option></select>
+  </label>
+  <p class="settings-hint">Lowers upgrade costs and times everywhere except equipment. <span id="gpHint">Resets each month with the pass.</span></p></div>
+  <div id="eventToggles" class="event-toggles set-row"></div>
+  <div class="set-row"><label class="chk"><input type="checkbox" id="onlyTH"> Limit “To max” totals to my hall</label></div>
+  <div class="set-row"><label>Usage analytics <select id="analyticsChoice"><option value="" disabled>Not chosen</option><option value="allow">Allow</option><option value="deny">No thanks</option></select></label>
+  <details class="analytics-details"><summary>About usage analytics</summary><p>Optional Google Analytics measures visits, return visits and pages viewed using first-party cookies. Google receives usage and browser/device information. Advertising personalization is disabled. Choosing No thanks stops collection and removes this site's Google Analytics cookies.</p><p>Your Town Hall choice is saved separately and works without analytics. Analytics reports estimate browsers/devices, not uniquely identified people. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">How Google uses this information</a></p></details></div>
+  </div>
 </div>
 </div>
 <main id="app"><p class="loading">Loading&#8230;</p></main>
@@ -90,8 +98,8 @@
 <script src="journey.js?v=3"></script>
 <script src="archive.js?v=2"></script>
 <script src="sync.js?v=3"></script>
-<script src="cloud.js?v=18"></script>
-<script src="planner.js?v=43"></script>
-<script src="app.js?v=planner7"></script>
+<script src="cloud.js?v=19"></script>
+<script src="planner.js?v=44"></script>
+<script src="app.js?v=planner8"></script>
 </body>
 </html>

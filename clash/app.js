@@ -44,11 +44,35 @@ const fmtMins = (m) => { const d = Math.floor(m / 1440), h = Math.floor((m % 144
 const short = (n) => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0).replace(/\.0$/, "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n);
 
 // ---- settings bar ----
+// Reference opens inside ClashPlan for people who use the planner. Settings is a page there.
+let inPlan = false;
 const thSel = $("#thSel");
 for (let i = 1; i <= MAX_TH; i++) thSel.insertAdjacentHTML("beforeend", `<option value="${i}">Town Hall ${i}</option>`);
-function syncSettings() { thSel.value = S.th; $("#onlyTH").checked = S.only; $("#thBadge").textContent = S.th; syncDiscountControls(); }
+// With a village in ClashPlan, the Town Hall and Gold Pass follow it until one is picked here.
+// Returns whether that changed anything.
+function followPlan() {
+  const plan = Planner.now(), th = !!plan && !localStorage.getItem("cr.thOwn"), gp = !!plan && savedPass() === null;
+  const before = S.th + "|" + S.gp;
+  if (th && S.th !== plan.th) { S.th = plan.th; S.lvl = {}; localStorage.setItem("cr.th", S.th); }
+  S.gp = gp ? plan.gp : loadGoldPass();
+  for (const select of [thSel, gpSel]) {
+    const option = select.querySelector("[value=plan]");
+    if (!plan) option?.remove();
+    else if (!option) select.insertAdjacentHTML("afterbegin", '<option value="plan">Follow ClashPlan</option>');
+  }
+  thSel.value = th ? "plan" : S.th;
+  gpSel.value = gp ? "plan" : S.gp;
+  $("#thHint").textContent = th ? `Town Hall ${S.th} right now.` : "";
+  $("#gpHint").textContent = gp ? `Uses the Gold Pass unlocks planned in ClashPlan, ${S.gp ? S.gp + "%" : "none"} right now.` : "Resets each month with the pass.";
+  return before !== S.th + "|" + S.gp;
+}
+function syncSettings() { const changed = followPlan(); $("#onlyTH").checked = S.only; $("#thBadge").textContent = S.th; syncDiscountControls(); return changed; }
 function selectTownHall(level) { S.th = level; S.lvl = {}; localStorage.setItem("cr.th", S.th); syncSettings(); render(); }
-thSel.onchange = () => selectTownHall(+thSel.value);
+thSel.onchange = () => {
+  const own = thSel.value !== "plan";
+  if (own && Planner.now()) localStorage.setItem("cr.thOwn", "1"); else localStorage.removeItem("cr.thOwn");
+  if (own) selectTownHall(+thSel.value); else render();
+};
 function welcomeTownHall() {
   const dialog = $("#welcomeTH"), select = $("#welcomeTHSelect");
   if (location.hash.startsWith("#/village") || hasSavedTH || typeof dialog.showModal !== "function") return;
@@ -68,7 +92,6 @@ $("#onlyTH").onchange = (e) => { S.only = e.target.checked; localStorage.setItem
 function showSettings(open) {
   $("#settings").hidden = !open;
   $("#settingsBtn").setAttribute("aria-expanded", String(open));
-  $("#vp-settings")?.setAttribute("aria-expanded", String(open));
 }
 $("#settingsBtn").onclick = () => showSettings($("#settings").hidden);
 // A category hidden from Home is shown at the top of the category that leads with it
@@ -230,7 +253,7 @@ function catView(cat) {
   setChrome(cat.label, true, false);
   const list = cat.units;
   app.innerHTML = updateNote(cat) + `<div class="grid units">${list.map((u) => { const m = maxAt(cat, u); return `<a class="tile unit ${m ? "" : "locked"}" href="#/c/${cat.id}/${encodeURIComponent(u.n)}">${img(u.av, u.n)}${levelPill(m, +u.l[u.l.length - 1][0], "Unlock at TH " + u.u)}<span class="lbl">${esc(u.n)}</span></a>`; }).join("")}</div>
-  <p class="note">Badge = max level at TH${S.th}; gray cards show the unlock TH. Tap the TH button at top right to change Town Hall.</p>` + footer();
+  <p class="note">Badge = max level at TH${S.th}; gray cards show the unlock TH. ${inPlan ? 'Change your Town Hall in <a href="#/village/settings/ref">Settings</a>.' : "Tap the TH button at top right to change Town Hall."}</p>` + footer();
   Planner.category();
 }
 function troopConnection(cat, u) {
@@ -309,6 +332,7 @@ function unitView(cat, u) {
       ${unknown ? `<p class="note">${tbaNote(unknown)}</p>` : ""}<p class="note">${esc(discountSummary(cat.id))}</p>`;
   }
   app.innerHTML = html + updateNote(cat) + footer();
+  Planner.detail(cat, u);
   const go = (d) => { const n = levels[idx + d]; if (n) { S.lvl[key] = n; unitView(cat, u); } };
   $("#lvDown").onclick = () => go(-1); $("#lvUp").onclick = () => go(1);
   app.querySelectorAll("tr[data-l]").forEach((tr) => (tr.onclick = () => { S.lvl[key] = +tr.dataset.l; unitView(cat, u); }));
@@ -361,9 +385,10 @@ function reviewTotals(cat, u, table, levels, key) {
 }
 // Source-table previews deliberately do not infer hall limits from troop levels.
 // Multiple tables preserve alternate attack modes, abilities and resource costs.
-function reviewNotice(cat, u) {
-  const gaps = [...(cat.unverified || []).map((x) => `${x.page}: ${x.reason}`), ...(u?.unverified || [])];
-  return `<p class="note">${esc(cat.note)}</p>${u?.note ? `<p class="note">${esc(u.note)}</p>` : ""}${gaps.length ? `<details class="note"><summary>Verification gaps (${gaps.length})</summary><ul>${gaps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}`;
+// "unverified" also holds reminders for whoever keeps the data up to date. Those aren't shown.
+function reviewNotes(u) {
+  const doubts = new Set((u.unverified || []).filter((x) => !/manual (?:review|verification)/.test(x)));
+  return [u.note, ...doubts].filter(Boolean).map((x) => `<p class="note">${esc(x)}</p>`).join("");
 }
 function reviewCategory(cat) {
   const groups = catGroups(cat);
@@ -405,7 +430,7 @@ function reviewCategory(cat) {
     }).join("");
   })() : list.map(renderTile).join("");
   const filter = cat.id === "equip" ? `<div class="equipment-filter"><label for="heroFilter">Hero</label><select id="heroFilter"><option value="">All heroes</option>${heroes.map((name) => `<option value="${esc(name)}" ${name === hero ? "selected" : ""}>${esc(name)}</option>`).join("")}</select>${hero ? `<a href="#/c/equip">All equipment</a>` : ""}</div>` : "";
-  app.innerHTML = reviewHallControl(cat) + filter + reviewNotice(cat) + `<div class="grid units">${tiles}</div>`;
+  app.innerHTML = reviewHallControl(cat) + filter + `<div class="grid units">${tiles}</div>` + reviewNotes(cat);
   bindReviewHall(cat, () => reviewCategory(cat));
   fitQtyPills();
   Planner.category();
@@ -483,7 +508,7 @@ function reviewUnit(cat, u) {
   const selected = levels.includes(stored) ? stored : hallLevels[hallLevels.length - 1] || levels[0] || "1";
   const index = levels.indexOf(selected);
   const D = discountsFor(cat.id);
-  let html = reviewHallControl(cat) + (S.tab === "info" ? "" : reviewNotice(cat, u)) + `<div class="hero">${detailArtwork(cat, u, selected)}${u.quantityByHall ? quantityAtHall(u, reviewHall(cat)) > 0 ? `<p class="cap"><b>Qty ${quantityAtHall(u, reviewHall(cat))}</b> at ${cat.id.startsWith("bb") ? "BH" : "TH"}${reviewHall(cat)}</p>` : levelUnlockNotice(u.unlockHall, reviewHall(cat), cat.id.startsWith("bb") ? "BH" : "TH") : ""}${levels.length ? `<div class="lvpick"><button id="lvDown" ${index <= 0 ? "disabled" : ""} aria-label="Lower level">&minus;</button><div class="lvnum">${u.levelKind === "TH" ? esc(u.levelLabels[selected]) : `${cat.id === "supercharge" ? "Charge" : cat.id === "crafted" ? "Module level" : "Level"} ${esc(selected)}`}<small>${esc(reviewLevelCaption(cat, u))}</small></div><button id="lvUp" ${index >= levels.length - 1 ? "disabled" : ""} aria-label="Higher level">+</button></div>` : ""}${levelUnlockNotice(u.hallByLevel?.[selected], reviewHall(cat), cat.id.startsWith("bb") ? "BH" : "TH")}${u.mergeNotice ? `<p class="merge-notice">${esc(u.mergeNotice)}</p>` : ""}${troopLink(cat, u)}</div>${u.imageNote ? `<p class="note">${esc(u.imageNote)}</p>` : ""}`;
+  let html = reviewHallControl(cat) + `<div class="hero">${detailArtwork(cat, u, selected)}${u.quantityByHall ? quantityAtHall(u, reviewHall(cat)) > 0 ? `<p class="cap"><b>Qty ${quantityAtHall(u, reviewHall(cat))}</b> at ${cat.id.startsWith("bb") ? "BH" : "TH"}${reviewHall(cat)}</p>` : levelUnlockNotice(u.unlockHall, reviewHall(cat), cat.id.startsWith("bb") ? "BH" : "TH") : ""}${levels.length ? `<div class="lvpick"><button id="lvDown" ${index <= 0 ? "disabled" : ""} aria-label="Lower level">&minus;</button><div class="lvnum">${u.levelKind === "TH" ? esc(u.levelLabels[selected]) : `${cat.id === "supercharge" ? "Charge" : cat.id === "crafted" ? "Module level" : "Level"} ${esc(selected)}`}<small>${esc(reviewLevelCaption(cat, u))}</small></div><button id="lvUp" ${index >= levels.length - 1 ? "disabled" : ""} aria-label="Higher level">+</button></div>` : ""}${levelUnlockNotice(u.hallByLevel?.[selected], reviewHall(cat), cat.id.startsWith("bb") ? "BH" : "TH")}${u.mergeNotice ? `<p class="merge-notice">${esc(u.mergeNotice)}</p>` : ""}${troopLink(cat, u)}</div>${u.imageNote ? `<p class="note">${esc(u.imageNote)}</p>` : ""}`;
   const selectableRow = (t, r) => isUpgradeTable(t) && /^charge/i.test(t.columns[0]) === /^charge/i.test(table?.columns[0] || "") && levels.includes(r[0]);
   const renderTable = (t) => {
     const order = tableColumnOrder(t.columns);
@@ -494,7 +519,7 @@ function reviewUnit(cat, u) {
   } else if (S.tab === "max") {
     html += u.quantityByHall ? `<p class="note">${esc(u.quantityNote || "Hero Banners unlock through Hero Hall progression and have no upgrade levels or costs.")}</p>${u.tables.map(renderTable).join("")}` : reviewTotals(cat, u, table, S.only ? hallLevels : levels, key);
   } else if (S.tab === "info") {
-    html += infoCopy(cat, u) + (u.quantityByHall ? u.tables.map(renderTable).join("") : "") + `<details class="info-details"><summary>Technical details &amp; hall caps</summary>${reviewNotice(cat, u)}`;
+    html += infoCopy(cat, u) + (u.quantityByHall ? u.tables.map(renderTable).join("") : "") + `<details class="info-details"><summary>Technical details &amp; hall caps</summary>`;
     html += [...(u.quantityByHall ? [] : u.tables), ...(u.lowerTownHallStats || [])].filter((t) => !/^(?:level|charge(?: level)?)\b/i.test(t.columns[0])).map(renderTable).join("");
     if (u.specialLevelTables?.length) html += `<details class="note"><summary>Event-only levels (excluded from normal caps)</summary>${u.specialLevelTables.map(renderTable).join("")}</details>`;
     if (u.verification && u.hallByLevel) html += renderTable({heading: "Maximum usable level by Town Hall", columns: ["Town Hall", "Max level"], rows: Array.from({length: MAX_TH}, (_, i) => [String(i + 1), String(Math.max(0, ...Object.entries(u.hallByLevel).filter(([, h]) => h <= i + 1).map(([l]) => +l)))])});
@@ -507,8 +532,9 @@ function reviewUnit(cat, u) {
     }
     html += u.tables.map(renderTable).join("");
   }
-  html += `<p class="note">${u.source ? `Source: <a href="${esc(u.source)}" target="_blank" rel="noopener">${esc(u.n)} on Fandom</a> \u00b7 fetched ${esc(cat.updated)}.` : esc(u.sourceNote || "No wiki page yet.")} ${esc(discountSummary(cat.id))}</p>`;
+  html += reviewNotes(u) + `<p class="note">${u.source ? `Source: <a href="${esc(u.source)}" target="_blank" rel="noopener">${esc(u.n)} on Fandom</a> \u00b7 fetched ${esc(cat.updated)}.` : esc(u.sourceNote || "No wiki page yet.")} ${esc(discountSummary(cat.id))}</p>`;
   app.innerHTML = html;
+  Planner.detail(cat, u);
   bindReviewHall(cat, () => reviewUnit(cat, u));
   if ($("#reviewCurrent")) $("#reviewCurrent").onchange = (e) => { S.cur[key] = e.target.value; reviewUnit(cat, u); };
   const go = (d) => { S.lvl[key] = levels[index + d]; reviewUnit(cat, u); };
@@ -564,9 +590,12 @@ async function render() {
       lastRoute = location.hash;
     }
     const planner = location.hash.startsWith("#/village");
+    inPlan = !planner && Planner.member();
     document.body.classList.toggle("vp-mode", planner);
-    $("#vp-header").hidden = !planner;
+    document.body.classList.toggle("vp-ref", inPlan);
+    $("#vp-header").hidden = !planner && !inPlan;
     if (planner) return await Planner.show();
+    if (inPlan) Planner.frame();
     if (!r.cat) { home(); Planner.home(); return; }
     if (r.unit && catGroups(CACHE[r.cat] || {id: r.cat})[r.unit]) { location.hash = `#/c/${r.cat}?group=${groupSlug(r.unit)}`; return; }
     if (r.cat === "townhall" && /^Town Hall\/Giga (?:Tesla|Inferno)(?: \(TH1[3-6]\))?$/.test(r.unit || "")) {
@@ -594,7 +623,6 @@ async function render() {
     if (S.tab === "info" && !INFO) await loadInfo();
     if (version !== scrollVersion) return;
     unitView(cat, u);
-    Planner.detail(cat, u);
   } catch (e) { app.innerHTML = `<p class="loading">Couldn't load data (${esc(e.message)}). Pull to refresh.</p>`; }
   finally { if (changedPage) restorePageScroll(scrollKey, version); if (CATS) prefetchAll(); }
 }
@@ -620,9 +648,10 @@ const GOLD_PASS_EXCLUDED = ["equip", "helpers"]; // ore and gem costs aren't boo
 const DISCOUNT_EVENTS = ACTIVE_EVENTS.filter((e) => e.costMultiplier < 1 || e.timeMultiplier < 1);
 // The pass resets every season, so a saved boost only lasts for the month it was chosen in.
 const seasonKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}`;
-function loadGoldPass() {
-  try { const v = JSON.parse(localStorage.getItem("cr.gp") || "null"); return v && v.season === seasonKey() && GOLD_PASS_STEPS.includes(v.pct) ? v.pct : 0; } catch { return 0; }
+function savedPass() {
+  try { const v = JSON.parse(localStorage.getItem("cr.gp") || "null"); return v && v.season === seasonKey() && GOLD_PASS_STEPS.includes(v.pct) ? v.pct : null; } catch { return null; }
 }
+const loadGoldPass = () => savedPass() ?? 0;
 function loadEventChoices() {
   try { const v = JSON.parse(localStorage.getItem("cr.events") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); }
 }
@@ -669,14 +698,15 @@ function discCell(value, kind, d, shown = fmt(value)) {
   const v = discountValue(value, kind, d);
   return v === null ? esc(shown) : `<span class="disc" title="Normal: ${esc(shown)}">${esc(v)}</span>`;
 }
+const settingsPlace = () => inPlan ? "Settings, under Clash Ref" : "settings (TH button)";
 function discountSummary(catId) {
   const d = discountsFor(catId);
-  if (d.list.length) return `Green values include ${d.list.map((x) => x.label).join(" + ")}. Change this in settings (TH button).`;
+  if (d.list.length) return `Green values include ${d.list.map((x) => x.label).join(" + ")}. Change this in ${settingsPlace()}.`;
   const waiting = DISCOUNT_EVENTS.find((e) => (e.categories || []).includes(catId));
   if (waiting) return `Normal values. ${waiting.name} is on: apply its ${eventOff(waiting)} from the banner or settings.`;
   if (catId === "helpers") return "Helper upgrades cost Gems and are instant. Gold Pass boosts don't apply.";
   if (S.gp && GOLD_PASS_EXCLUDED.includes(catId)) return "Normal values. Gold Pass boosts don't apply to equipment.";
-  return "Normal values. Set your Gold Pass boost in settings (TH button).";
+  return "Normal values. Set your Gold Pass boost in " + settingsPlace() + ".";
 }
 const gpSel = $("#gpSel"), eventToggles = $("#eventToggles"), hja = $("#hja");
 function saveChoice(key, value) { try { localStorage.setItem(key, value); } catch {} }
@@ -684,11 +714,10 @@ function setGoldPass(pct) { S.gp = GOLD_PASS_STEPS.includes(pct) ? pct : 0; save
 function setEventDiscount(name, on) { if (on) S.events.add(name); else S.events.delete(name); saveChoice("cr.events", JSON.stringify([...S.events])); render(); }
 eventToggles.innerHTML = DISCOUNT_EVENTS.map((e, i) => `<label class="chk"><input type="checkbox" data-event="${i}"> Apply ${esc(e.name)} (${esc(eventOff(e))})</label>`).join("");
 hja.innerHTML = DISCOUNT_EVENTS.map((e, i) => `<button type="button" class="hja-btn" data-event="${i}" aria-pressed="false"></button>`).join("");
-gpSel.onchange = () => setGoldPass(+gpSel.value);
+gpSel.onchange = () => { if (gpSel.value !== "plan") return setGoldPass(+gpSel.value); localStorage.removeItem("cr.gp"); render(); };
 eventToggles.onchange = (ev) => { const i = ev.target?.dataset?.event; if (i !== undefined) setEventDiscount(DISCOUNT_EVENTS[+i].name, ev.target.checked); };
 hja.onclick = (ev) => { const b = ev.target?.closest?.("button[data-event]"); if (b) { const e = DISCOUNT_EVENTS[+b.dataset.event]; setEventDiscount(e.name, !S.events.has(e.name)); } };
 function syncDiscountControls() {
-  gpSel.value = String(S.gp);
   eventToggles.querySelectorAll("input[data-event]").forEach((c) => (c.checked = S.events.has(DISCOUNT_EVENTS[+c.dataset.event].name)));
   hja.querySelectorAll("button[data-event]").forEach((b) => {
     const e = DISCOUNT_EVENTS[+b.dataset.event], on = S.events.has(e.name), named = DISCOUNT_EVENTS.length > 1 ? " " + e.name : "";

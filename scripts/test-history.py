@@ -101,14 +101,14 @@ try:
             a.select_option("#vp-compare", choice)
             expect(a.locator("#vp-changes")).to_contain_text(f"Lv {level} → Lv 90")
         # Exports are listed under the days of the chosen time zone.
-        a.click("#vp-settings")
         for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago", ""]:
+            tab(a, "settings/plan")
             a.select_option("#zoneSel", zone)
+            tab(a, "history")
             day, clock = a.evaluate("""([t, zone]) => [{ weekday: "short", month: "short", day: "numeric" }, { hour: "numeric", minute: "2-digit" }]
               .map(style => new Date(t * 1000).toLocaleString(undefined, { timeZone: zone || undefined, ...style }))""", [exports[0]["timestamp"], zone])
             expect(a.locator(".vp-day-exports b").first).to_have_text(day)
             expect(a.locator(".vp-day-exports span").first).to_have_text(clock + " · Latest")
-        a.click("#vp-settings")
         old = month(a, "exports", count - 2)
         old.locator("summary").click()
         pick = old.locator("[data-compare]").first
@@ -123,7 +123,7 @@ try:
         snap(a, "history-phone")
 
         # In the cloud, another device gets the village without its history.
-        tab(a, "cloud")
+        tab(a, "settings/sync")
         a.click('[data-v="cloud-register"]')
         expect(a.locator(".vp-cloud-villages")).to_contain_text("Saved to cloud")
         tab(b, "")
@@ -154,7 +154,7 @@ try:
         assert len(b.asked) == 3, b.asked
 
         # Uploads by API and an offline import both land, on both devices.
-        tab(a, "cloud")
+        tab(a, "settings/sync")
         a.click('[data-v="cloud-token"]')
         key = a.locator("#vp-token").inner_text()
         upload = lambda raw: a.context.request.post(API + "/v1/exports", data=raw, headers={"Authorization": "Bearer " + key})
@@ -204,7 +204,7 @@ try:
         c.evaluate("session => localStorage.setItem('cr.cloud', session)", a.evaluate("localStorage.getItem('cr.cloud')"))
         c.reload()
         expect(c.locator(".vp-hero")).to_contain_text("Town Hall 17")
-        tab(c, "cloud")
+        tab(c, "settings/sync")
         toggle = c.locator(".vp-cloud-villages li", has_text="#L0NG").locator("input")
         c.context.set_offline(True)
         toggle.click()
@@ -222,7 +222,7 @@ try:
 
         # Back in the cloud, and restored on an empty device.
         c.context.set_offline(False)
-        tab(c, "cloud")
+        tab(c, "settings/sync")
         toggle.click()
         expect(c.locator(".vp-cloud-villages")).to_contain_text("Saved to cloud")
         d = device(390)

@@ -13,6 +13,7 @@ const VillageCloud = (() => {
   const remembered = "cr.cloud", unwanted = "cr.cloudSkip";
   const recall = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const remember = (key, value) => { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+  const syncPage = "#/village/settings/sync";
   let auth = endpoint ? recall(remembered, null) : null,
     account = null,
     issued = "",
@@ -253,7 +254,7 @@ const VillageCloud = (() => {
     }).finally(() => {
       busy = null;
       paint();
-      if (!now && location.hash === "#/village/cloud" && JSON.stringify([account, trouble]) !== before) host.refresh();
+      if (!now && location.hash === syncPage && JSON.stringify([account, trouble]) !== before) host.refresh();
       if (again) {
         const full = again === "full";
         again = "";
@@ -297,15 +298,15 @@ const VillageCloud = (() => {
     if (location.origin !== oldHome) return "";
     return line(`<b>ClashPlan has a new address.</b> ${auth ? "Get a code here, open the new address, choose <b>Use a code</b> there and make a passkey. Your villages and plans come along."
       : "Download a backup of each village under Import here, then import it there."}`,
-      (auth ? btn("code", "Get a code", "vp-primary") : "") + `<a href="${home}/#/village/cloud" target="_blank" rel="noopener">Open new address ↗</a>` + btn("moved", "I’m done here"));
+      (auth ? btn("code", "Get a code", "vp-primary") : "") + `<a href="${home}/#/village" target="_blank" rel="noopener">Open new address ↗</a>` + btn("moved", "I’m done here"));
   }
   function choice(v, tab) {
-    if (!endpoint || !v || v.tag === demoTag || tab === "import" || tab === "cloud") return "";
+    if (!endpoint || !v || v.tag === demoTag || tab === "import" || tab === "settings") return "";
     const i = host.villages().indexOf(v);
     if (auth && conflicts.has(v.tag) && !stays(v)) return line("<b>This plan changed on two devices.</b> Which one do you want to keep? Exports from both are kept.",
       btn("keep-device", "This device’s", "", i) + btn("keep-cloud", "The other one", "", i));
     if (auth || v.localOnly || tab !== "overview") return "";
-    const open = (text) => `<a class="vp-primary" href="#/village/cloud">${text}</a>`;
+    const open = (text) => `<a class="vp-primary" href="${syncPage}">${text}</a>`;
     return v.cloud ? line("<b>Cloud saves are paused.</b> Sign in to keep this village up to date everywhere.", open("Sign in") + btn("local", "Keep on this device", "", i))
       : line("<b>Only saved in this browser.</b> Turn on cloud saves to back it up and use it on your other devices.", open("Turn on") + btn("local", "Keep on this device", "", i));
   }
@@ -371,7 +372,7 @@ const VillageCloud = (() => {
     const empty = !host.villages().length;
     sign(await call("/auth/finish", { id, credential: credential.toJSON(), name: device() }));
     await sync({ now: true });
-    location.hash = empty && host.villages().length ? "#/village" : "#/village/cloud";
+    location.hash = empty && host.villages().length ? "#/village" : syncPage;
   }
   // What to call a passkey made here.
   function device() {
@@ -383,7 +384,7 @@ const VillageCloud = (() => {
   function useCode({ dialog, toast }) {
     const form = $("form", dialog("Use a code", `<form class="vp-event-form vp-hook-form">
         <label>Code<input name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="60" placeholder="XXXXX-XXXXX"></label>
-        <p class="vp-muted">On a device that’s signed in, open Sync and choose <b>Get a code for another device</b>. A recovery code works too. You’ll make a passkey here next.</p>
+        <p class="vp-muted">On a device that’s signed in, open Settings, then Sync, and choose <b>Get a code for another device</b>. A recovery code works too. You’ll make a passkey here next.</p>
         <p role="alert" class="vp-warning" hidden></p>
         <div class="vp-buttons"><button class="vp-primary">Continue</button></div></form>`));
     const box = form.closest("dialog"), warning = $(".vp-warning", form), button = $("button", form);
@@ -523,7 +524,8 @@ const VillageCloud = (() => {
     };
   }
 
-  function panel(active) {
+  // `titled` when the page already has a heading.
+  function panel(active, titled = !!active) {
     if (!endpoint)
       return box(
         "Saved on this device",
@@ -545,12 +547,12 @@ const VillageCloud = (() => {
       return box("Cloud saves", trouble
         ? `<p>${esc(trouble)} Your changes are safe on this device and will upload when it works again.</p><div class="vp-buttons">${btn("refresh", "Try again", "vp-primary")}${btn("logout", "Sign out")}</div>`
         : "<p>Connecting…</p>");
-    return (active ? "" : "<h1>Sync</h1>") + '<div class="vp-columns"><div>' + saves() + passkeys() +
+    return (titled ? "" : "<h1>Sync</h1>") + '<div class="vp-columns"><div>' + saves() + passkeys() +
       '</div><div>' + notifications() +
       box(
         "Upload API",
         `<p>POST a village JSON export to</p><code>${esc(endpoint)}/v1/exports</code>
-      <p class="vp-muted">Use Content-Type application/json and Authorization Bearer followed by your token. Up to 24 uploads per village a day. Every finished upgrade is kept, with the last export of each day. Your days end at midnight in ${esc(placeOf(zone()))}, which you can change in Settings. Tokens only allow uploads. Keep yours private.</p>
+      <p class="vp-muted">Use Content-Type application/json and Authorization Bearer followed by your token. Up to 24 uploads per village a day. Every finished upgrade is kept, with the last export of each day. Your days end at midnight in ${esc(placeOf(zone()))}, which you can change under <a href="#/village/settings/plan">ClashPlan</a>. Tokens only allow uploads. Keep yours private.</p>
       ${issued ? `<p>Copy your new token now. It appears only once.</p><code id="vp-token">${esc(issued)}</code>` : ""}
       <div class="vp-buttons">${btn("token", account.hasToken ? "Replace token" : "Create token")}${account.hasToken ? btn("revoke", "Revoke") : ""}</div>`,
       ) +
@@ -610,7 +612,7 @@ const VillageCloud = (() => {
       const recovery = act === "cloud-recovery";
       if (recovery && account?.recovery && !confirm("Replace your recovery code? The old one stops working.")) return;
       shown = await call("/codes", { recovery });
-      location.hash = "#/village/cloud";
+      location.hash = syncPage;
     }
     if (act === "cloud-passkey-remove") {
       const { id, name } = account.passkeys[i];

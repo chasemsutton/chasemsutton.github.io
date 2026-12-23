@@ -30,9 +30,100 @@ try:
         page.on("pageerror", lambda e: errors.append(str(e)))
         # Local noon. Date.now can advance independently to exercise midnight and expiry.
         page.add_init_script("window.testNow=Date.parse('2026-12-20T20:00:00Z'); Date.now=()=>window.testNow")
+        # Someone who only looks things up gets Reference's own header and settings.
+        header, rows = page.locator("#vp-header"), page.locator(".set-row:visible")
+        page.goto("http://127.0.0.1:8794/#/c/defenses", wait_until="domcontentloaded")
+        page.click("#welcomeTHForm button[type=submit]")
+        expect(page.locator("a.unit").first).to_be_visible()
+        expect(header).to_be_hidden()
+        page.click("#settingsBtn")
+        expect(page.locator("#thSel")).to_be_visible()
+        expect(page.locator("#startSel")).to_be_hidden()
+        expect(page.locator("#settingsHead")).to_be_hidden()
+        page.goto("http://127.0.0.1:8794/#/village/settings")
+        expect(page.locator("#settingsHead")).to_have_text("Settings")
+        expect(rows.first).to_contain_text("My Town Hall")
+        expect(page.locator("#zoneSel")).to_be_hidden()
+        assert page.url.endswith("#/village/settings/ref"), page.url
+        page.goto("http://127.0.0.1:8794/#/village/settings/sync")  # Signing in is on the first page.
+        expect(page).to_have_url(re.compile("#/village/overview$"))
         page.goto("http://127.0.0.1:8794/#/village", wait_until="domcontentloaded")
         page.click('[data-v="demo"]')
         expect(page.locator('.vp-hero')).to_be_visible()
+        # With a village here, Reference is a tab of the planner and Settings has three.
+        page.click('.vp-tabs a[href="#/"]')
+        expect(page.locator("a.tile").first).to_be_visible()
+        expect(header.locator("[aria-current]")).to_have_text("Reference")
+        expect(page.locator("#settingsBtn")).to_be_hidden()
+        page.goto("http://127.0.0.1:8794/#/c/defenses/Cannon")
+        expect(page.locator("#title")).to_have_text("Cannon")
+        page.mouse.wheel(0, 900)
+        page.wait_for_function("scrollY > 200")
+        expect(page.locator("#gq")).to_be_in_viewport(ratio=1)
+        expect(header).not_to_be_in_viewport()
+        page.evaluate("scrollTo(0, 0)")
+        page.click("#vp-settings")
+        tabs = page.locator("#settingsHead nav a")
+        expect(tabs).to_have_text(["ClashPlan", "Sync", "Clash Ref"])
+        for i, (key, shown) in enumerate([("plan", "#zoneSel"), ("sync", ".vp-box"), ("ref", "#gpSel")]):
+            tabs.nth(i).click()
+            expect(page.locator("#settingsHead [aria-current]")).to_have_text(tabs.nth(i).inner_text())
+            expect(page.locator(shown).first).to_be_visible()
+            for other in {"#zoneSel", ".vp-box", "#gpSel"} - {shown}:
+                expect(page.locator(other).first).to_be_hidden()
+            assert page.url.endswith("/settings/" + key) and page.evaluate("document.documentElement.scrollWidth<=innerWidth"), page.url
+        page.goto("http://127.0.0.1:8794/#/village/cloud")  # The address Sync used to have.
+        expect(page).to_have_url(re.compile("#/village/settings/sync$"))
+        page.goto("http://127.0.0.1:8794/#/village")
+        page.reload(wait_until="domcontentloaded")
+        page.click("#vp-settings")  # Opens on the tab it was left on.
+        expect(page).to_have_url(re.compile("#/village/settings/sync$"))
+        page.go_back()
+        expect(page.locator(".vp-hero")).to_be_visible()
+        expect(page.locator("#settings")).to_be_hidden()
+        # An item opens with its picture, then your copies. Reminders for whoever keeps the data stay out.
+        page.goto("http://127.0.0.1:8794/#/c/defenses/Cannon")
+        mine = page.locator(".hero + #vp-detail")
+        expect(mine).to_contain_text("more to TH13 max")
+        expect(page.locator("main > :first-child")).to_have_class("hero")
+        expect(page.locator("main")).not_to_contain_text("manual review")
+        page.click("#lvDown")  # Another level's picture keeps your copies in view.
+        expect(page.locator(".lvnum")).to_contain_text("Level 18")
+        expect(mine).to_be_visible()
+        # Town Hall and Gold Pass follow the planner until one is picked, and can go back to that.
+        cost = page.locator(".props", has_text="Build Cost").locator("div", has_text="Build Cost").locator("span").last
+        def pick(select, value):
+            page.goto("http://127.0.0.1:8794/#/village/settings/ref")
+            page.select_option(select, value)
+            page.goto("http://127.0.0.1:8794/#/c/defenses/Cannon")
+        page.goto("http://127.0.0.1:8794/#/village/settings/ref")
+        expect(page.locator("#thSel")).to_have_value("plan")
+        expect(page.locator("#thHint")).to_have_text("Town Hall 13 right now.")
+        expect(page.locator("#gpSel")).to_have_value("plan")
+        expect(page.locator("#gpHint")).to_contain_text("none right now")
+        pick("#thSel", "16")
+        expect(page.locator(".lvnum")).to_contain_text("at TH16")
+        page.reload(wait_until="domcontentloaded")
+        expect(mine).to_be_visible()
+        expect(page.locator(".lvnum")).to_contain_text("at TH16")
+        normal = cost.inner_text()
+        page.evaluate("""async () => {  // 20% was unlocked on December 5.
+          const db = await new Promise(done => { const r = indexedDB.open("clashref-planner-v1"); r.onsuccess = () => done(r.result); });
+          const store = db.transaction("villages", "readwrite").objectStore("villages");
+          store.getAll().onsuccess = e => { const v = e.target.result[0];
+            store.put({ ...v, goldPass: [{ pct: 20, start: Date.parse("2026-12-05T20:00:00Z") / 1000, repeat: "once", zone: "America/Los_Angeles" }] }); };
+          await new Promise(done => store.transaction.oncomplete = done); db.close(); }""")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator(".props .disc").first).to_be_visible()
+        followed = cost.inner_text()
+        assert int(followed.replace(",", "")) * 10 == int(normal.replace(",", "")) * 8, (normal, followed)
+        pick("#gpSel", "0")
+        expect(page.locator(".props").first).to_be_visible()
+        expect(page.locator(".props .disc")).to_have_count(0)
+        pick("#gpSel", "plan")
+        expect(page.locator(".props .disc").first).to_be_visible()
+        pick("#thSel", "plan")
+        expect(page.locator(".lvnum")).to_contain_text("at TH13")
         raw = page.evaluate("VillageModel.demo()")
         raw["tag"] = "#TEST123"
         raw["buildings"] = [{"data": 1000001, "lvl": 17}, {"data": 1000015, "lvl": 1, "cnt": 5},
@@ -189,9 +280,9 @@ try:
         page.evaluate("testNow+=40000")  # The shortest timer ends; the card offers Start without a reload.
         expect(first.locator('[data-v="start"]')).to_have_attribute("aria-label", re.compile(r"^Start Barbarian King, [\d,]+ Dark Elixir$"))
         # Settings can count Start from when the builder became free instead.
-        page.click("#vp-settings")
+        page.goto("http://127.0.0.1:8794/#/village/settings/plan")
         page.select_option("#startSel", "planned")
-        page.click("#vp-settings")
+        page.goto("http://127.0.0.1:8794/#/village")
         first.locator('[data-v="start"]').click()
         expect(first).to_have_attribute("data-work-start", str(raw["timestamp"] + 30))
         expect(page.get_by_text(re.compile(r"Barbarian King started on Builder 1 at 12:00\sPM"))).to_be_visible()

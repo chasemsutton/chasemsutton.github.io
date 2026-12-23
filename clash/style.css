@@ -97,6 +97,7 @@ tbody tr.over td{color:#89909d}
 .level-unlock{margin:8px 0 0;padding:8px 12px;border:1px solid var(--acc2);border-radius:8px;background:#ffb02015;color:var(--acc2);font-size:14px;font-weight:700;text-align:center}
 td.cost{color:var(--elix)}
 .note{color:var(--mut);font-size:12px;margin:10px 4px}
+.note a{color:var(--acc2)}
 .info-copy{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;line-height:1.6;margin:12px 0}
 .info-copy h3{font-size:20px;margin:0 0 10px;color:var(--acc2)}
 .info-copy h4{font-size:15px;margin:20px 0 6px;color:var(--acc2)}

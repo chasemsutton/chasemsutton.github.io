@@ -2,10 +2,40 @@
 .vp-mode{padding-bottom:env(safe-area-inset-bottom)}
 .vp-mode .top{position:relative}
 .vp-mode .bar,.vp-mode .gsearch{display:none}
-body:not(.vp-mode) .plan-setting{display:none}
-.plan-setting .settings-hint{margin-top:4px}
-.plan-setting select{max-width:min(320px,65vw)}
-.vp-mode #settings{padding:18px max(3%,(100% - 1100px)/2);--acc:#ffbd53}
+
+/* Settings. Reference shows its own group as a plain list under its header; ClashPlan has a page. */
+.set-group,.set-row{display:contents}
+body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([data-tab=plan]) [data-group=plan],.vp-mode #settings:not([data-tab=ref]) [data-group=ref]{display:none}
+.vp-mode #settings{display:block;width:min(1100px,94%);margin:auto;padding:25px 0 0;background:none;border:0;--acc:#ffbd53}
+.vp-mode .top:has(#settings:not([hidden]))+main{padding-top:0}
+#settingsHead h1{margin-bottom:16px}
+#settingsHead .vp-plan-tabs{margin-bottom:20px}
+.vp-mode .set-group{display:block;max-width:700px;background:#21242b;border:1px solid #393d46;border-radius:18px;font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+.vp-mode .set-row{display:block;padding:16px 22px}
+.vp-mode .set-row:empty{display:none}
+.vp-mode .set-row:not(:empty)~.set-row{border-top:1px solid #393d46}
+.vp-mode .set-row label:not(.chk){display:flex;align-items:center;justify-content:space-between;gap:14px;font-weight:600}
+.vp-mode .set-row select{flex:none;max-width:min(300px,62%);margin:0;padding:9px 12px;background:#191b20;border-radius:10px}
+.settings-hint:empty{display:none}
+.vp-mode .set-row .settings-hint{margin:8px 0 0;font-size:13px;color:#afb5c1}
+.vp-mode .set-row .analytics-details{margin-top:8px}
+
+/* Reference inside ClashPlan. The ClashPlan header scrolls away, the title and search stay. */
+.vp-ref{--acc:#ffbd53;--wide:1100px}
+.vp-ref:has(#tabs:not([hidden])){--wide:760px}
+.vp-ref .top{top:calc(-1*var(--vp-head,0px));display:grid;grid-template-columns:minmax(3%,1fr) minmax(0,calc(var(--wide) - 340px)) minmax(0,340px) minmax(3%,1fr);align-items:center;background:#17191e;border-bottom:1px solid #2b2f37}
+.vp-ref .top>*{grid-column:1/-1}
+/* An event banner goes above the title, so the title and search share a row. */
+.vp-ref .top>#vp-header{order:-2}
+.vp-ref .top>#hj{order:-1}
+.vp-ref .top>.bar{grid-column:2;display:flex;gap:4px;min-height:56px;padding:6px 16px 6px 0;background:none;border:0;box-shadow:none}
+.vp-ref .top>.gsearch{grid-column:3;padding:6px 0;background:none;border:0}
+.vp-ref .bar h1{text-align:left;font:800 22px/1.2 "Segoe UI",system-ui,sans-serif;letter-spacing:-.4px;text-transform:none;color:var(--text)}
+.vp-ref .bar .back{width:34px;margin-left:-10px}
+.vp-ref .gear{display:none}
+.vp-ref .gresults{left:0;right:0}
+.vp-ref main{width:min(var(--wide),94%);max-width:none;padding:14px 0}
+.vp-ref :is(.tabs button.on,.lvpick button){color:#32210d}
 .vp-mode main,.vp-bar{width:min(1100px,94%);margin:auto;max-width:none}
 .vp-mode main{padding:25px 0 56px}
 .vp{color-scheme:dark;--panel:#21242b;--line:#393d46;--text:#f6f3ed;--quiet:#afb5c1;--gold:#ffbd53;--space:22px;color:var(--text);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
@@ -34,15 +64,15 @@ body:not(.vp-mode) .plan-setting{display:none}
 #vp-header{padding-top:env(safe-area-inset-top);background:#1c1e23;border-bottom:1px solid var(--line)}
 .vp-bar{gap:clamp(22px,5vw,70px);min-height:74px}
 .vp-bar .vp-logo{color:var(--text);font-size:23px;letter-spacing:-.8px;font-weight:800}
-.vp-logo span,.vp-bar [aria-current],.vp-bar button[aria-expanded=true]{color:var(--gold)}
+.vp-logo span,.vp-bar [aria-current]{color:var(--gold)}
 .vp-logo img{margin-right:9px}
 .vp-tabs{align-self:stretch;gap:clamp(14px,2.3vw,36px)}
-.vp-bar a,#vp-settings{color:var(--quiet);font-size:15px}
+.vp-bar a{color:var(--quiet);font-size:15px}
 .vp-utilities{margin-left:auto;gap:22px}
-#vp-settings{display:flex;align-items:center;gap:8px;background:none;border:0;padding:9px 0}
+#vp-settings{display:flex;align-items:center;gap:8px;padding:9px 0}
 .vp-tabs a{height:100%;display:grid;align-items:center;white-space:nowrap;border-bottom:3px solid transparent;padding-top:3px}
 .vp-tabs a[aria-current]{border-color:var(--gold)}
-.vp-bar a:hover,#vp-settings:hover{color:white;text-decoration:none}
+.vp-bar a:hover{color:white;text-decoration:none}
 .vp-toolbar{margin-bottom:22px;gap:14px}
 .vp-toolbar h1{margin:0}
 .vp-tools .vp-primary{display:flex;gap:8px;align-items:center}
@@ -347,8 +377,14 @@ body:not(.vp-mode) .plan-setting{display:none}
 .vp-entry>a{gap:16px;background:linear-gradient(90deg,#231f2a 2%,#272331ed 40%,#2f263544),url(ridge.svg) center 57%/cover;border:1px solid #56404a;border-radius:16px;padding:15px 18px}
 .vp-entry strong{font-size:19px;color:var(--text)}
 .vp-entry>a>b{font-size:30px;margin-left:auto}
-#vp-detail{margin-bottom:12px}
-#vp-detail .vp-title{justify-content:space-between}
+#vp-detail{margin:0 0 12px}
+.vp-own-row{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 14px;border-top:1px solid #333740}
+.vp-own-row .vp-cost-line{flex:1;min-width:0;color:var(--quiet)}
+.vp-own-row>.vp-plus{margin:0;padding:7px 12px}
+.vp-own-row .vp-job-arrow{margin:0}
+.vp-own-head{min-height:40px;border:0}
+.vp-own-head a{flex:1;font-weight:700}
+.vp-own-head .vp-cost-line{flex:none;max-width:78%;justify-content:flex-end}
 .tile.unit .lbl .vp-owned{display:block;color:#ffd291;font-weight:700;font-size:11px;line-height:1.35;margin-top:4px;letter-spacing:0;text-transform:none}
 .tile.unit .lbl .vp-owned.vp-max{color:#a1efac}
 
@@ -399,7 +435,6 @@ body:not(.vp-mode) .plan-setting{display:none}
 @media(max-width:385px){
   .vp-tabs a{font-size:12px}
   .vp-tabs{gap:6px}
-  #vp-settings span{display:none}
   .vp-row:has(.vp-controls){flex-wrap:wrap}
   .vp-controls{margin-left:auto}
   .vp-row:has(.vp-controls)>div:first-of-type{min-width:65%}
@@ -749,3 +784,20 @@ body:has(.vp-dialog[open]){overflow:hidden}
   .vp-plan-bar>.vp-base>*,.vp-plan-bar .vp-primary{font-size:12px}
 }
 @media(max-width:570px){.vp-road-names b{padding-right:8px}}
+
+@media(min-width:680px){
+  .vp-ref .grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+  .vp-ref .grid.units{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+}
+@media(max-width:680px){
+  .vp-mode #settings{padding-top:14px}
+  .vp-mode .set-row{padding:14px 15px}
+  .vp-mode .set-row select{padding-inline:8px;font-size:16px}
+  #settingsHead .vp-plan-tabs{display:flex;width:100%;margin-bottom:14px}
+  #settingsHead .vp-plan-tabs a{flex:1;padding:8px 4px;text-align:center}
+  .vp-ref .top>:is(.bar,.gsearch){grid-column:2/-2}
+  .vp-ref .top>.bar{min-height:46px;padding:4px 0 0}
+  .vp-ref .top>.gsearch{padding:6px 0 8px}
+  /* The highlighted tab already says Reference. */
+  .vp-ref .bar:has(#back[hidden]){display:none}
+}

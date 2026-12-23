@@ -43,6 +43,6 @@ for id,d in data.items():
    u['hallByLevel']=rows
    u['unverified']=[x for x in u['unverified'] if not x.startswith('Town Hall / Builder Hall')]
    u['unverified'].append('Calculated upgrade totals and patch-note cross-check require manual review before unlock.')
- d['note']='Hidden review data from current wiki tables. Normal values; no discounts applied. See verification gaps before unlocking.'
+ d['note']=''
  (ROOT/(id+'.json')).write_text(json.dumps(d,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 print('Verified hall mappings:',sum('hallByLevel' in u for d in data.values() if d.get('format')=='wiki-review-v1' for u in d['units']))

@@ -18,7 +18,8 @@ const Planner = (() => {
     builder = false;
   let error = "",
     loading,
-    writing = false;
+    writing = false,
+    loaded = false;
   const current = () => active?.latest;
   const page = () => location.hash.split("/")[2] || "overview";
   const dates = (t) =>
@@ -75,13 +76,15 @@ const Planner = (() => {
       if (apply) {
         const bh = rows.find((r) => r.id === 1000034);
         if (bh) localStorage.setItem("cr.bh", bh.level);
-        S.th = rows.find((r) => r.id === 1000001).level;
-        S.lvl = {};
-        localStorage.setItem("cr.th", S.th);
-        syncSettings();
       }
-    }
+    } else for (const key of ["cr.current", "cr.thOwn"]) localStorage.removeItem(key);
   }
+  // People who use the planner: signed in, or with a village here. Until the villages have
+  // loaded, the last one shown says so.
+  const hasVillage = () => loaded ? !!active : !!localStorage.getItem("cr.current");
+  const member = () => VillageCloud.signedIn() || hasVillage();
+  // What Reference's Town Hall and Gold Pass follow. Without unlock dates there is no pass.
+  const now = () => active ? { th: hallLevel(false), gp: active.goldPass?.length ? goldPassAt() : 0 } : null;
   // Browser storage. `villages` holds the newest export, the plan and what is running.
   // `months` holds everything older, a record per village and month: { tag, month, log, exports }.
   const monthsOf = (tag, from = 0) => IDBKeyRange.bound([tag, from], [tag, Infinity]);
@@ -159,6 +162,7 @@ const Planner = (() => {
     for (const v of await answer(db.transaction("villages").objectStore("villages").getAll())) if (v.exports) await fileOld(v);
     villages = (await readAll()).map((v) => ({ ...v, plan: M.checkPlan(v.plan) }));
     select(localStorage.getItem("cr.current"));
+    loaded = true;
     VillageCloud.start(cloudHost);
   }
   const ready = () =>
@@ -322,7 +326,9 @@ const Planner = (() => {
             : "Village saved",
     );
   }
+  const previewNote = () => previewSite ? '<footer class="vp-preview">ClashPlan preview · <a href="https://clashref.github.io/">Main reference ↗</a></footer>' : "";
   function home() {
+    if (member()) return app.insertAdjacentHTML("beforeend", `<div class="vp">${previewNote()}</div>`);
     app.insertAdjacentHTML(
       "afterbegin",
       `<div class="vp vp-entry"><a href="#/village"><img src="crest.svg" width="40" height="45" alt=""><span><strong>ClashPlan</strong><small id="vp-summary">Import an export or try the sample planner</small></span><b>›</b></a>${previewSite ? '<div class="vp-preview">Planner preview · <a href="https://clashref.github.io/">Main reference ↗</a></div>' : ""}</div>`,
@@ -359,6 +365,19 @@ const Planner = (() => {
       label.append(badge);
     }
   }
+  // On a Reference item, under its picture: your copies, their next upgrade and what's left.
+  const brief = n => n < 1e4 ? spaced(n) : n < 1e6 ? +(n / 1e3).toFixed(1) + "K" : +(n / 1e6).toFixed(2) + "M";
+  function ownRow(r) {
+    const square = n => n ? levelSquare(n, capColor(r, n), "Level") : levelSquare("New", "vp-level-new", "Unbuilt");
+    const next = !r.end && r.next && price(r.next, r.category), add = M.candidate(rows, active.plan, r);
+    const time = next && (next.seconds ? compactTime(next.seconds) : next.seconds === 0 ? "Instant" : "");
+    const state = r.end ? `Done ${esc(clockDate(r.end))}` : next ? `${gameCost(next, brief)}<small>${time}</small>`
+      : r.cap && r.level >= r.cap ? r.cap === r.gameCap ? "Max level" : `Max for ${r.builder ? "Builder Hall" : "Town Hall"} ${hallLevel(r.builder)}`
+      : esc(catalog[r.id]?.note || "No data");
+    return `<div class="vp-own-row">${square(r.level)}${r.count > 1 ? `<b>×${r.count}</b>` : ""}${r.end || next ? chevron + square(r.level + 1) : ""}
+      <span class="vp-cost-line">${state}</span>${add ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : next ? "<small>Planned</small>" : ""}</div>`;
+  }
+  const hallLevel = base => rows.find(r => r.id === (base ? 1000034 : 1000001))?.level;
   function remaining(own) {
     const totals = new Map();
     let seconds = 0,
@@ -376,30 +395,19 @@ const Planner = (() => {
       }
     }
     if (!steps) return "";
-    const parts = [...totals].map(([k, n]) => fmt(n) + " " + k);
-    parts.push(seconds ? fmtDuration(seconds) : "Instant");
-    return note(
-      "<b>To your hall cap · " +
-        fmt(steps) +
-        " upgrade" +
-        (steps === 1 ? "" : "s") +
-        "</b><br>" +
-        esc(parts.join(" · ")) +
-        "<br>Across owned copies, excluding upgrades in progress." +
-        (missing ? " Some costs or times are unavailable." : ""),
-    );
+    const why = "All your copies, not counting upgrades in progress." + (missing ? " Some costs or times are unavailable." : "");
+    return `<span class="vp-cost-line" title="${why}"><small>${fmt(steps)} more to ${own[0].builder ? "BH" : "TH"}${hallLevel(own[0].builder)} max</small>${gameCost({ costs: [...totals] }, brief)}${
+      seconds ? `<small>${compactTime(seconds)}</small>` : ""}</span>`;
   }
   async function detail(cat, u) {
     const hash = location.hash;
     await ready();
     if (hash !== location.hash || !active) return;
     const own = rows.filter((r) => r.full === u.n && r.category === cat.id);
-    if (!own.length) return;
     $("#vp-detail")?.remove();
-    app.insertAdjacentHTML(
-      "afterbegin",
-      `<div id="vp-detail" class="vp vp-panel">${heading(`<a href="#/village">${esc(title())}</a>`, "Your levels")}${own.map((r) => row(r, true)).join("")}${remaining(own)}</div>`,
-    );
+    if (!own.length) return;
+    $(".hero", app).insertAdjacentHTML("afterend", `<div id="vp-detail" class="vp vp-panel">
+      <div class="vp-own-row vp-own-head"><a href="#/village">${villages.length > 1 ? esc(title()) : "Yours"}</a>${remaining(own)}</div>${own.map(ownRow).join("")}</div>`);
   }
   function icon(r) {
     return `<span class="vp-icon" aria-hidden="true"><b>${esc(r.name[0])}</b>${r.image ? img(r.image, "") : ""}</span>`;
@@ -503,15 +511,6 @@ const Planner = (() => {
     const pass = GOLD_PASS_EXCLUDED.includes(category) ? 0 : goldPass;
     return { costs, seconds, pass, text: [...costs.map(([k, n]) => fmt(n) + " " + k), time,
       ...(pass ? [`Gold Pass ${pass}%`] : [])].join(" · ") };
-  }
-  function row(r, compact = false) {
-    const max = r.cap && r.level >= r.cap,
-      g = M.candidate(rows, active.plan, r);
-    const state = r.end ? "Upgrading" : max ? "At cap" : r.next ? "Planned" :
-      catalog[r.id]?.helper ? "Helper" : catalog[r.id]?.note || "No data";
-    return `<div class="vp-row">${compact ? "" : icon(r)}<div>${compact ? "" : `<strong>${name(r)}</strong>`}<small>Lv ${r.level}${r.cap ? " / " + r.cap : ""}${r.count > 1 ? " × " + r.count : ""}</small>
-      ${r.next && !r.end ? `<small>${esc(price(r.next, r.category).text)}</small>` : ""}</div>
-      ${g ? button("add", "+ Plan", rows.indexOf(r), "vp-plus") : `<small>${state}</small>`}</div>`;
   }
   const chevron = '<svg class="vp-job-arrow" width="9" height="14" viewBox="0 0 9 14" aria-hidden="true"><path d="M1.5 1.5 7 7l-5.5 5.5"/></svg>';
   // The weekday is enough within a week; later finishes add the date.
@@ -1088,7 +1087,7 @@ const Planner = (() => {
         <button type="button" data-gold-pass="${entry.i}" aria-label="Edit ${entry.pct}% Gold Pass unlock">Edit</button></div>`;
     }).join("");
     const help = note(entries.length ? "Tiers reset each season. Upgrades keep the savings from their start."
-      : "Add unlock dates to forecast your tiers. The Reference setting applies until you add a schedule.");
+      : "Add unlock dates to forecast your tiers. The boost picked in Settings, under Clash Ref, applies until you do.");
     return schedulePanel("gold-pass", "Gold Pass", entries.length, "+ Unlock", rows + help,
       `${goldPassAt()}% off new upgrades now`);
   }
@@ -1823,7 +1822,7 @@ const Planner = (() => {
   const exportMonths = () => VillageCloud.months(active).filter(m => VillageCloud.count(active, m));
   const monthName = m => new Date(Math.floor(m / 100), m % 100 - 1, 15).toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const missingNote = files => files.some(f => f.unread) ? note("This part of the history couldn’t be read.") : files.some(f => f.partial) ? note(VillageCloud.signedIn()
-    ? "Some of this is only in the cloud, which can’t be reached right now." : "Some of this is only in the cloud. Sign in under Sync to load it.") : "";
+    ? "Some of this is only in the cloud, which can’t be reached right now." : "Some of this is only in the cloud. Sign in under Settings, then Sync, to load it.") : "";
   // This year's months, with earlier years folded up.
   function monthList(months, kind, side = () => "") {
     const row = m => `<details class="vp-month" data-month="${m}" data-kind="${kind}" ${digging().open.has(kind + m) ? "open" : ""}><summary>${monthName(m)}<small>${side([m])}</small></summary><div>${note("Loading…")}</div></details>`;
@@ -1918,7 +1917,7 @@ const Planner = (() => {
     if (!one.hidden) one.value = against, one.textContent = exportDate(against);
     select.value = against;
     for (const el of document.querySelectorAll("[data-compare]")) el.setAttribute("aria-pressed", +el.dataset.compare === older?.timestamp);
-    if (!older) { box.innerHTML = note(VillageCloud.signedIn() ? "Older exports can’t be reached right now." : "Older exports are in the cloud. Sign in under Sync to load them."); return; }
+    if (!older) { box.innerHTML = note(VillageCloud.signedIn() ? "Older exports can’t be reached right now." : "Older exports are in the cloud. Sign in under Settings, then Sync, to load them."); return; }
     const [before, after] = [older, current()].map(raw => M.inventory(raw, catalog).filter(r => r.builder === builder));
     const levels = (list, id) => {
       const counts = new Map();
@@ -1946,7 +1945,7 @@ const Planner = (() => {
       ${note("In Clash of Clans, open Settings → More Settings and copy your village data. Paste the JSON below or choose a saved export or backup.")}
       <textarea rows="4" aria-label="Village JSON" placeholder="Paste village JSON here" id="vp-json" spellcheck="false"></textarea>
       <div class="vp-buttons">${button("paste", "Import JSON", "", "vp-primary")}${button("file", "Choose file")}<input type="file" id="vp-file" accept=".json,.txt,application/json,text/plain" hidden></div>
-      ${note("Saved in this browser, and in the cloud once you sign in under Sync. Clearing site data removes villages that are only on this device, so download a backup first.")}
+      ${note("Saved in this browser, and in the cloud once you sign in under Settings, then Sync. Clearing site data removes villages that are only on this device, so download a backup first.")}
       ${active ? "" : button("demo", "Try a sample village →", "", "vp-sample")}</div>
       ${
         active
@@ -1989,8 +1988,16 @@ const Planner = (() => {
     }
   }
   setInterval(tick, 1000);
+  // Reference pages keep this header for people who use the planner.
+  function frame() {
+    header("reference");
+    ready().then(() => {
+      if (location.hash.startsWith("#/village")) return;
+      if (syncSettings() || !member()) render(); else header("reference");
+    });
+  }
   function header(tab) {
-    const tabs = active ? [
+    const tabs = hasVillage() ? [
       ["overview", "Overview"], ["plan", "My plan"], ["history", "History"],
     ] : [["overview", "Welcome"], ["import", "Import"]];
     const link = ([key, label]) =>
@@ -2000,24 +2007,48 @@ const Planner = (() => {
     for (const child of [...el.children]) if (child !== openPicker()) child.remove();
     el.insertAdjacentHTML("afterbegin", `<div class="vp-bar">
       <a class="vp-logo" href="#/village"><img src="crest.svg" width="36" height="40" alt="">Clash<span>Plan</span></a>
-      <nav class="vp-tabs" aria-label="Planner">${tabs.map(link).join("")}<a href="#/">Reference</a></nav>
-      <div class="vp-utilities">${link(["cloud", "Sync"])}
-        <button id="vp-settings" aria-controls="settings" aria-expanded="${!$("#settings").hidden}" aria-label="Settings">
+      <nav class="vp-tabs" aria-label="Planner">${tabs.map(link).join("")}<a href="#/" ${tab === "reference" ? 'aria-current="page"' : ""}>Reference</a></nav>
+      <div class="vp-utilities">
+        <a id="vp-settings" href="#/village/settings${tab === "reference" ? "/ref" : ""}" ${tab === "settings" ? 'aria-current="page"' : ""}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <circle cx="12" cy="12" r="3.4"/><path d="M10 2h4l.6 2.6 2 .9 2.4-1.2 2.2 3.4-2 2 .1 2.6 2.2 1.8-1.8 3.7-2.7-.6-2 1.6-.5 2.9h-5L9 19l-2.1-1.5-2.8.6-1.7-3.7 2.3-2-.1-2.5-2-1.8 2.2-3.7L7.3 5.5l2.1-1z"/>
           </svg><span>Settings</span>
-        </button>
+        </a>
       </div>
     </div>`);
-    $("#vp-settings").onclick = () => { showSettings($("#settings").hidden); zoneSetting(); };
-    zoneSetting();
+  }
+  // On Reference pages this header scrolls away and leaves the title and search in view.
+  new ResizeObserver(([{ target }]) => document.documentElement.style.setProperty("--vp-head", target.offsetHeight + "px")).observe(document.getElementById("vp-header"));
+
+  // ---- settings ----
+  // Someone who only looks things up gets Reference's settings and nothing else.
+  const sections = () => member() ? [["plan", "ClashPlan"], ["sync", "Sync"], ["ref", "Clash Ref"]] : [["ref", "Clash Ref"]];
+  const section = () => location.hash.split("/")[3];
+  // The address says which tab is open. Without one, it's the last of the planner's own two.
+  function settingsAddress() {
+    const known = sections().map(([key]) => key);
+    if (page() === "cloud") return "settings/sync";
+    if (known.includes(section())) {
+      if (section() !== "ref") localStorage.setItem("cr.settingsTab", section());
+      return "";
+    }
+    if (section() === "sync") return "overview"; // Signed out with nothing here, that's where signing in is.
+    return "settings/" + (known.includes(localStorage.getItem("cr.settingsTab")) ? localStorage.getItem("cr.settingsTab") : known[0]);
+  }
+  function settingsPage() {
+    const tabs = sections();
+    $("#settings").dataset.tab = section();
+    $("#settingsHead").innerHTML = `<h1>Settings</h1>${tabs.length < 2 ? "" : `<nav class="vp-base vp-plan-tabs" aria-label="Settings">${tabs.map(([key, label]) =>
+      `<a href="#/village/settings/${key}" ${section() === key ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`}`;
     $("#startSel").value = startPlanned() ? "planned" : "now";
     $("#startSel").onchange = (e) => localStorage.setItem("cr.startAt", e.target.value);
+    syncSettings();
+    if (section() === "plan") zoneSetting();
   }
-  // Every time zone the browser knows, by region. Only filled in while Settings is open.
+  // Every time zone the browser knows, by region.
   function zoneSetting() {
     const select = $("#zoneSel"), { chosen, detected, placeOf } = VillageCloud, regions = new Map();
-    if ($("#settings").hidden || document.activeElement === select) return;
+    if (document.activeElement === select) return;
     const known = Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [];
     for (const zone of new Set(["UTC", ...known, chosen() || "UTC"])) {
       const region = zone.includes("/") ? zone.split("/")[0] : "";
@@ -2035,7 +2066,7 @@ const Planner = (() => {
     };
   }
   function toolbar(tab) {
-    if (!active) return "";
+    if (!active || tab === "settings") return "";
     const bases = ["home", "builder"].map((key, i) =>
       `<button data-v="${key}" aria-pressed="${builder === Boolean(i)}">${i ? 'Builder<span class="vp-long"> Base</span>' : 'Home<span class="vp-long"> Village</span>'}</button>`
     ).join("");
@@ -2047,10 +2078,10 @@ const Planner = (() => {
       <div class="vp-tools"><small class="vp-fresh">${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)}</small>
         ${villages.length > 1 ? `<select aria-label="Village" id="vp-switch">${options}</select>` : ""}${importLink}</div></div>`;
     return `<div class="vp-toolbar">
-      ${["import","cloud"].includes(tab) ? `<h1>${tab === "import" ? "Import" : "Sync"}</h1>` : `<div class="vp-base">${bases}</div>`}
+      ${tab === "import" ? "<h1>Import</h1>" : `<div class="vp-base">${bases}</div>`}
       <div class="vp-tools">
         ${villages.length > 1 ? `<small class="vp-fresh">${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)}</small>` : ""}
-        ${villages.length > 1 || tab === "cloud" || tab === "import"
+        ${villages.length > 1 || tab === "import"
           ? `<select aria-label="Village" id="vp-switch">${options}</select>`
           : `<small>${active.tag === "#DEMO" ? "Sample data" : "Exported " + dates(current().timestamp)} · ${VillageCloud.state(active)}</small>`}
         ${tab === "import" ? "" : importLink}
@@ -2063,6 +2094,10 @@ const Planner = (() => {
     if (!location.hash.startsWith("#/village")) return;
     // The Upgrades page became the picker in Edit plan.
     if (page() === "upgrades") window.history.replaceState(window.history.state, "", "#/village/plan/edit");
+    if (["settings", "cloud"].includes(page())) {
+      const to = settingsAddress();
+      if (to) window.history.replaceState(window.history.state, "", "#/village/" + to);
+    }
     const tab = page();
     // Open My plan on the view it was left on, or its progress the first time. A fixed address
     // keeps the view from switching while you add the first upgrades.
@@ -2072,17 +2107,19 @@ const Planner = (() => {
         (hasProgress() && localStorage.getItem("cr.planView") !== "edit" ? "progress" : "edit"));
     }
     header(tab);
+    if (tab === "settings") settingsPage();
+    showSettings(tab === "settings");
     if (error) {
       app.innerHTML = note(esc(error) + " Reload to retry.");
       return;
     }
     const views = new Map([["plan", planView() === "progress" ? progress : plan], ["history", history]]);
-    const display = tab === "cloud" ? () => VillageCloud.panel(active)
+    const display = tab === "settings" ? () => section() === "sync" ? VillageCloud.panel(active, true) : ""
       : tab === "import" ? importer
       : active ? views.get(tab) || overview
       : VillageCloud.available ? () => VillageCloud.panel(null) : importer;
     app.innerHTML = `<div class="vp">${toolbar(tab)}${VillageCloud.strip(active, tab)}${display()}
-      ${previewSite ? '<footer class="vp-preview">ClashPlan preview · <a href="https://clashref.github.io/">Main reference ↗</a></footer>' : ""}</div>`;
+      ${previewNote()}</div>`;
     layoutChart();
     if (page() === "plan" && openPicker()) picker.update();
     if ($("#vp-date")) scrub();
@@ -2096,7 +2133,7 @@ const Planner = (() => {
     }
     planNext = null;
     tick();
-    if (tab === "cloud") VillageCloud.visit();
+    if (section() === "sync") VillageCloud.visit();
   }
   async function handle(act, i, value) {
     if (act === "demo") {
@@ -2595,5 +2632,5 @@ const Planner = (() => {
     },
     true,
   );
-  return { home, show, detail, category };
+  return { home, show, detail, category, member, frame, now };
 })();

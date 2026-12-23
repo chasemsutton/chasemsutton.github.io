@@ -100,17 +100,17 @@ try:
 
         # Days end by this device's clock until someone chooses a time zone.
         def zone(page, pick=None):
-            page.click("#vp-settings")
+            tab(page, "settings/plan")
             select = page.locator("#zoneSel")
             if pick is not None:
                 with page.expect_response(lambda r: r.url.endswith("/account") and r.ok) as told:
                     select.select_option(pick)
-                expect(page.locator(".vp-box", has_text="Upload API")).to_contain_text("Your days end at midnight in " + (pick.split("/")[-1] or city))
                 answer = told.value.json()
             shown = select.evaluate("el => [el.value, el.selectedOptions[0].text]")
             snap(page, "settings-zone-" + str(page.viewport_size["width"]))
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            page.click("#vp-settings")
+            tab(page, "settings/sync")
+            expect(page.locator(".vp-box", has_text="Upload API")).to_contain_text("Your days end at midnight in " + (shown[0].split("/")[-1] or city))
             return shown if pick is None else (answer["zone"], answer["auto"])
         home = a.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")
         city = home.split("/")[-1].replace("_", " ")
@@ -132,7 +132,7 @@ try:
         expect(b.locator(".vp-hero")).to_contain_text("Town Hall 17")
         state(b, "Saved to cloud")
         assert zone(b) == ["Asia/Tokyo", "Tokyo"]  # A choice counts on every device.
-        tab(b, "cloud")
+        tab(b, "settings/sync")
         assert zone(b, "") == (home, True)
         tab(b, "plan/edit")
         bars(b, 1)
@@ -171,7 +171,7 @@ try:
         bars(a, 3)
 
         # An upload and an offline edit combine without asking.
-        tab(a, "cloud")
+        tab(a, "settings/sync")
         a.click('[data-v="cloud-token"]')
         key = a.locator("#vp-token").inner_text()
         b.context.set_offline(True)
@@ -210,7 +210,7 @@ try:
         expect(a.locator(".vp-block", has_text="Archer Tower").or_(a.locator('.vp-block[title*="Archer Tower"]')).first).to_be_attached()
 
         # A village can leave the cloud. Other devices keep their copy.
-        tab(b, "cloud")
+        tab(b, "settings/sync")
         expect(b.locator(".vp-cloud-villages")).to_contain_text("War base")
         snap(b, "sync-page-wide")
         toggle = b.locator(".vp-cloud-villages li", has_text="#SYNCTEST").locator("input")
@@ -221,7 +221,7 @@ try:
         toggle.click()
         expect(toggle).not_to_be_checked()
         expect(b.locator(".vp-cloud-villages")).to_contain_text("Saved on this device")
-        tab(a, "cloud")
+        tab(a, "settings/sync")
         look(a)
         expect(mine.locator("input")).not_to_be_checked()
         expect(a.locator(".vp-box", has_text="Cloud saves").first).to_contain_text("0 of 5 villages")
@@ -232,7 +232,7 @@ try:
         tab(a, "import")
         a.click('[data-v="delete"]')
         expect(a.locator("#vp-switch")).to_have_value("#HERE0NLY")
-        tab(a, "cloud")
+        tab(a, "settings/sync")
         expect(mine).to_contain_text("In the cloud, not on this device")
         expect(mine).to_contain_text("War base")
         snap(a, "sync-away")
