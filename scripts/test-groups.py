@@ -213,6 +213,25 @@ try:
             assert abs(bright["x"] - part.bounding_box()["x"]) < 1
             days = (seams[1] - bright["x"]) / bright["width"] * 2
             assert abs(days - 2 - levels["19"]["seconds"] / 86400) < .1, (zoom, days)
+        # Each seam names the level done there, unless the name or the seam before is in the way.
+        marks, seen = part.locator("u > .vp-level"), []
+        expect(marks).to_have_text(["18", "19"])
+        for zoom, x in [("week", 0), ("fit", 0), ("day", 0), ("day", 120), ("day", 240), ("day", 0)]:
+            page.click(f'[data-zoom="{zoom}"]')
+            page.locator(".vp-scroll").evaluate("(el, x) => el.scrollLeft = x", x)
+            page.wait_for_timeout(80)
+            name = part.locator(".vp-bar-content").bounding_box()
+            room = name["x"] + name["width"]
+            for mark, line in zip(marks.all(), part.locator("u").all()):
+                box, edge = mark.bounding_box(), line.bounding_box()["x"]
+                if not box:  # Too short a bar for more than its picture.
+                    assert part.bounding_box()["width"] < 80
+                    continue
+                assert 3 < edge - box["x"] - box["width"] < 8, (zoom, x, box, edge)
+                seen.append("vp-covered" not in mark.get_attribute("class"))
+                assert seen[-1] == (box["x"] >= room), (zoom, x, box, room)
+                room = max(room, edge)
+        assert seen[-2:] == [True, True] and False in seen, seen
         # What is still to pay leaves out the level that is running.
         expect(details.locator(".vp-game-cost")).to_have_attribute("aria-label", f"{levels['19']['cost'] + levels['20']['cost']:,} Gold")
         expect(details).to_contain_text("for levels 19–20")

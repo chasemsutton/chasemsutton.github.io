@@ -1280,7 +1280,7 @@ const Planner = (() => {
         const live = g.live ? g : g.running, begun = live && from < now ? startOf(live.r) : now;
         const share = time => (time - g.start) / (g.end - g.start) * 100 + "%";
         return `${begun < now ? `<span class="vp-elapsed" aria-hidden="true" style="${position(begun,now)}"></span>` : ""}<button class="vp-block ${g.live ? "vp-live" : g.running ? "vp-part" : ""} ${conflict ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} ${g.running ? "data-loose" : ""} aria-label="${esc(label)}" title="${esc(label)}"
-          style="${position(g.start,g.end)}">${g.running ? `<s style="width:${share(g.running.end)}"></s>` : ""}${g.steps.slice(1).map(s => `<u style="left:${share(s.start)}"></u>`).join("")}<div class="vp-bar-content">${artwork(g.r, g.steps[0].target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, `vp-level-target ${capColor(g.r, g.target)}`, "After upgrade")}<span class="vp-bar-copy"><b>${conflict ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>${next && B.linkable(g.steps, next.steps)
+          style="${position(g.start,g.end)}">${g.running ? `<s style="width:${share(g.running.end)}"></s>` : ""}${g.steps.slice(1).map((s, n) => `<u style="left:${share(s.start)}"><span class="vp-level ${capColor(g.r, g.steps[n].target)}">${g.steps[n].target}</span></u>`).join("")}<div class="vp-bar-content">${artwork(g.r, g.steps[0].target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, `vp-level-target ${capColor(g.r, g.target)}`, "After upgrade")}<span class="vp-bar-copy"><b>${conflict ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>${next && B.linkable(g.steps, next.steps)
           ? `<button class="vp-seam" data-v="link" data-i="${next.i}" aria-label="${esc(linkLabel(lane, j))}" title="${esc(linkLabel(lane, j))}"
           style="left:calc(var(--day) * ${(next.start-from)/86400});--room:calc(var(--day) * ${Math.min(g.end - g.start, next.end - next.start)/86400})">${linkIcon}</button>` : ""}`;
       }).join("");
@@ -1344,6 +1344,19 @@ const Planner = (() => {
       else date.setTime(origin + i * step * 1000);
       return date.getTime() / 1000;
     };
+    // A seam shows the level done there, where that fits between the name or the seam before and it.
+    const seams = [...scroll.querySelectorAll(".vp-block:has(>u)")].map(bar => ({ copy: $(".vp-bar-content", bar), marks: [...bar.querySelectorAll("u>span")] }));
+    function markSeams() {
+      const hidden = seams.map(({ copy, marks }) => {
+        let edge = copy.getBoundingClientRect().right;
+        return marks.map(mark => {
+          const { left, right } = mark.getBoundingClientRect(), hide = left < edge;
+          edge = Math.max(edge, right + 6);
+          return hide;
+        });
+      });
+      seams.forEach(({ marks }, i) => marks.forEach((mark, n) => mark.classList.toggle("vp-covered", hidden[i][n])));
+    }
     function draw() {
       const x = scroll.scrollLeft;
       if (x + width * 2 > extent) {
@@ -1402,8 +1415,9 @@ const Planner = (() => {
       scroll.scrollLeft = target;
       restore = null;
       draw();
+      markSeams();
     }
-    scroll.onscroll = draw;
+    scroll.onscroll = () => { draw(); markSeams(); };
     // Keep the time under the fingers fixed while changing pixels per day.
     // Reuse the canvas so a pinch never replaces the active touch targets.
     scaleChart = (nextDay, clientX, focalTime) => {

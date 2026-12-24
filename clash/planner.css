@@ -271,7 +271,9 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp button.vp-part :is(.vp-bar-arrow,.vp-bar-copy),.vp button.vp-part>i{color:#fff;text-shadow:1px 1px 0 #111,-1px -1px 0 #111,1px -1px 0 #111,-1px 1px 0 #111,0 1px 2px #000}
 .vp .vp-group-steps .vp-now-step{color:var(--gold)}
 /* Levels grouped in one bar, and the button between bars that could be one group. */
-.vp-block>u{position:absolute;inset-block:0;width:0;max-width:none;padding:0;border-left:1.5px solid #b9843480}
+.vp-block>u{position:absolute;inset-block:0;width:0;max-width:none;padding:0;border-left:1.5px solid #b9843480;overflow:visible;text-decoration:none}
+.vp .vp-block>u>.vp-level{position:absolute;top:50%;right:5px;transform:translateY(-50%);min-width:20px;height:20px;padding:0 2px;border-width:1.5px;border-radius:5px;font-size:12px;opacity:.6;transition:opacity .15s}
+.vp .vp-block>u>.vp-covered{opacity:0}
 /* The picture and level stay in view while a long bar scrolls past the names. */
 .vp button.vp-block{overflow:clip}
 .vp-block>.vp-bar-content{position:sticky;left:var(--rail);align-self:flex-start}
@@ -655,7 +657,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-grid span{position:absolute;inset-block:0;border-left:1px solid #373b44}
 @container (width < 185px){.vp-bar-copy{display:none}}
 @container (width < 105px){.vp-bar-content .vp-art{width:34px;height:34px}.vp-block>.vp-bar-content{gap:1px;padding-inline:1px}.vp-bar-content .vp-bar-arrow{font-size:14px}.vp-bar-content>.vp-level{min-width:21px;font-size:13px;height:24px;padding-inline:1px}}
-@container (width < 80px){.vp-bar-content>.vp-level,.vp-bar-content>.vp-bar-arrow{display:none}.vp-block>.vp-bar-content{justify-content:center;width:100%}}
+@container (width < 80px){.vp-block>u>.vp-level{display:none}.vp-bar-content>.vp-level,.vp-bar-content>.vp-bar-arrow{display:none}.vp-block>.vp-bar-content{justify-content:center;width:100%}}
 @container (width < 38px){.vp-block>.vp-bar-content{display:none}.vp-block>i{display:block;padding:0 1px;text-align:center;width:100%;font-size:11px}}
 @container (width >= 38px){.vp-block>i{display:none}}
 @media(max-width:570px){
