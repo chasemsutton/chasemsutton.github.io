@@ -1,0 +1,180 @@
+"""Levels added together: the picker keeps their level, and the timeline moves, separates and links them."""
+import json
+import threading
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+URL = "http://127.0.0.1:8799/"
+CANNON, QUEEN = 1000008, 28000001
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT / "clash"), **kwargs)
+
+    def log_message(self, *args):
+        pass
+
+
+ThreadingHTTPServer.request_queue_size = 64
+server = ThreadingHTTPServer(("127.0.0.1", 8799), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+try:
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        context = browser.new_context(viewport={"width": 402, "height": 874}, timezone_id="America/Los_Angeles", has_touch=True)
+        page = context.new_page()
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("Date.now=()=>Date.parse('2026-12-20T10:00:00-08:00')")
+        page.goto(URL + "#/village/import")
+        raw = {"tag": "#GROUPS", "timestamp": page.evaluate("Date.now() / 1000"), "buildings": [
+            {"data": 1000001, "lvl": 16}, {"data": 1000015, "lvl": 1, "cnt": 3}, {"data": 1000007, "lvl": 9},
+            {"data": 1000071, "lvl": 9}, {"data": CANNON, "lvl": 17, "cnt": 2}, {"data": CANNON, "lvl": 18},
+            {"data": 1000009, "lvl": 19}], "heroes": [{"data": QUEEN, "lvl": 78}], "units": [{"data": 4000008, "lvl": 6}]}
+        page.fill("#vp-json", json.dumps(raw))
+        page.click('[data-v="paste"]')
+        expect(page.locator(".vp-hero")).to_contain_text("Town Hall 16")
+        page.goto(URL + "#/village/plan/edit")
+
+        through, add, most = page.locator("#vp-through"), page.locator('[data-v="queue"]'), page.locator("[data-most]")
+        foot, bars, details = page.locator("#vp-pick-foot"), page.locator(".vp-block[data-drag]"), page.locator("#vp-inspect")
+        cannons = page.locator('.vp-block[data-drag][aria-label^="Cannon"]')
+        saved = lambda: page.evaluate("""() => new Promise(done => {
+            const open = indexedDB.open('clashref-planner-v1');
+            open.onsuccess = () => { const all = open.result.transaction('villages').objectStore('villages').getAll();
+                all.onsuccess = () => { open.result.close(); done(all.result.find(v => v.tag === '#GROUPS').plan); }; };
+        })""")
+
+        def pick(option, search):
+            page.click("#vp-pick")
+            page.fill("#vp-find", search)
+            page.click(f'[data-option="{option}"]')
+
+        # Max stops at what this hall, Laboratory and Hero Hall allow today, even with more to choose from.
+        top = page.evaluate("""([id, hall]) => { const levels = CLASH_LEVELS[id].levels;
+            return Math.max(...Object.keys(levels).map(Number).filter(n => levels[n].th <= 16 && (levels[n].hh || 0) <= hall)); }""".replace("CLASH_LEVELS",
+            json.dumps({str(QUEEN): json.loads((ROOT / "clash/data/planner.json").read_text(encoding="utf-8"))[str(QUEEN)]})), [str(QUEEN), 9])
+        pick(f"{QUEEN}-78", "archer queen")
+        most.click()
+        expect(through).to_have_value(str(top))
+        assert int(page.locator("#vp-through option").last.get_attribute("value")) >= top
+        expect(most).to_be_disabled()
+        page.click('[data-step="-1"]')
+        expect(most).to_be_enabled()
+        page.fill("#vp-find", "dragon")
+        page.click('[data-option="4000008-6"]')
+        expect(most).to_be_disabled()  # Level 7 needs a higher Laboratory.
+        expect(most).to_have_attribute("title", "Nothing you can do right now")
+
+        # One level for all copies: the same tap adds each, then the copy one level higher, then nothing.
+        page.fill("#vp-find", "cannon")
+        page.click(f'[data-option="{CANNON}-17"]')
+        page.select_option("#vp-through", "19")
+        for n in range(1, 4):
+            expect(through).to_have_value("19")
+            expect(foot.locator(".vp-art .vp-level")).to_have_text("18" if n == 3 else "17")
+            add.click()
+            expect(cannons).to_have_count(n)
+        expect(add).to_have_count(0)
+        expect(foot).to_contain_text("Choose another upgrade")
+        assert [(g["target"], bool(g.get("joined"))) for g in saved()] == [(18, False), (19, True)] * 2 + [(19, False)]
+        # Another item starts at its own next level.
+        page.fill("#vp-find", "archer tower")
+        page.click('[data-option="1000009-19"]')
+        expect(through).to_have_value("20")
+        page.click(".vp-pick-done")
+
+        # A group is one bar with its whole cost, and the levels with their dates below.
+        page.click('[data-zoom="day"]')
+        group = page.locator('.vp-block[title*="2 levels"]')
+        expect(group).to_have_count(2)
+        expect(group.first.locator("u")).to_have_count(1)
+        group.first.click()
+        levels = json.loads((ROOT / "clash/data/planner.json").read_text(encoding="utf-8"))[str(CANNON)]["levels"]
+        expect(details.locator(".vp-game-cost")).to_have_attribute("aria-label", f"{levels['18']['cost'] + levels['19']['cost']:,} Gold")
+        expect(details.locator(".vp-group-steps .vp-level")).to_have_text(["18", "19"])
+        for width in [320, 360, 402, 1280]:
+            page.set_viewport_size({"width": width, "height": 874})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
+            box, button = details.bounding_box(), details.locator('[data-v="split"]').bounding_box()
+            assert button["x"] >= box["x"] and button["x"] + button["width"] <= box["x"] + box["width"] and button["height"] >= 28, width
+        page.set_viewport_size({"width": 402, "height": 874})
+        # Choosing a builder counts for every level.
+        page.select_option("#vp-inspect [data-lane]", "3")
+        expect(page.locator('[data-track="2"] .vp-block[title*="2 levels"]')).to_have_count(1)
+        assert [g.get("lane") for g in saved()].count(3) == 2
+
+        def drag(bar, target, x):
+            page.locator(".vp-chart").evaluate("el => el.scrollIntoView({ block: 'center' })")
+            a, b = bar.bounding_box(), target.bounding_box()
+            page.mouse.move(a["x"] + 20, a["y"] + a["height"] / 2)
+            page.mouse.down()
+            expect(page.locator(".vp-drag-chip")).to_be_visible(timeout=1500)
+            page.mouse.move(b["x"] + x, b["y"] + b["height"] / 2, steps=8)
+            page.wait_for_timeout(120)
+            page.mouse.up()
+            expect(page.locator(".vp-drag-chip")).to_have_count(0)
+
+        # Dragging takes both levels along.
+        page.click('[data-zoom="fit"]')
+        row = lambda n: page.locator(f'[data-track="{n}"] .vp-gantt')
+        drag(row(2).locator('.vp-block[title*="2 levels"]'), row(0), 2)
+        expect(row(2).locator(".vp-block")).to_have_count(0)
+        assert sorted(g.get("lane") or 0 for g in saved() if g["target"] == 18) == sorted(g.get("lane") or 0 for g in saved() if g.get("joined"))
+        assert 1 in [g.get("lane") for g in saved() if g.get("joined")]
+
+        # Taken apart, the details stay open and offer to link the levels again.
+        first = row(0).locator('.vp-block[title*="2 levels"]').first
+        first.click()
+        details.locator('[data-v="split"]').click()
+        expect(group).to_have_count(1)
+        expect(cannons).to_have_count(4)
+        expect(details.locator('[data-v="link"]')).to_have_text("Link levels 18–19")
+        # Moved to another builder, the level can't be linked. Dragged back into the row, it can.
+        page.click("[data-close-card]")
+        expect(page.locator(".vp-seam")).to_have_count(1)
+        higher = row(0).locator('.vp-block[aria-label^="Cannon → 19"]:not([title*="levels"])').first
+        drag(higher, row(2), 200)
+        expect(page.locator(".vp-seam")).to_have_count(0)
+        moved = row(2).locator('.vp-block[aria-label^="Cannon → 19"]')
+        expect(moved).to_have_count(1)
+        box = row(0).locator('.vp-block[aria-label^="Cannon → 18"]').bounding_box()
+        drag(moved, row(0), box["x"] + box["width"] - row(0).bounding_box()["x"] + 4)
+        seam = page.locator(".vp-seam")
+        expect(seam).to_have_count(1)
+        expect(seam).to_have_attribute("aria-label", "Link Cannon levels 18–19")
+        page.click('[data-zoom="day"]')  # Room for the button between the bars.
+        seam.click()
+        expect(group).to_have_count(2)
+        expect(seam).to_have_count(0)
+        expect(details).to_contain_text("Separate")
+        page.reload()
+        expect(group).to_have_count(2)
+
+        # Adding the next level on its own can be linked to the group before it. Removing a group takes it whole.
+        group.first.click()
+        page.click("[data-add-after]")
+        expect(through).to_have_value("20")
+        add.click()
+        page.click(".vp-pick-done")
+        # It runs after the second group in that row. Copies are alike, so it can join that one.
+        expect(seam).to_have_count(1)
+        group.nth(1).click()
+        expect(details.locator('[data-v="link"]')).to_have_text("Link levels 18–20")
+        details.locator('[data-v="link"]').click()
+        expect(page.locator('.vp-block[title*="3 levels"]')).to_have_count(1)
+        before = len(saved())
+        details.locator('[data-v="remove"]').click()  # No question: nothing else depends on it.
+        expect(page.locator('.vp-block[title*="3 levels"]')).to_have_count(0)
+        assert len(saved()) == before - 3
+        page.click(".vp-all summary")
+        expect(page.locator(".vp-all .vp-row").filter(has_text="Cannon")).to_have_count(2)  # A group is one row here too.
+        assert not errors, errors
+        browser.close()
+        print("Kept level, Max, grouped bars, dragging, separating and linking passed")
+finally:
+    server.shutdown()

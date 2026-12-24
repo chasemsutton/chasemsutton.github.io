@@ -58,8 +58,9 @@ globalThis.VillageModel = (() => {
     )
       throw Error("Invalid plan or more than 1,000 entries.");
     return plan.filter((g) => !camp(g.id) || g.target === 1)
-      .map(({ id, target, quantity, builder, lane, source }) => ({
+      .map(({ id, target, quantity, builder, lane, source, joined }) => ({
         id, target, quantity, builder, ...(lane && { lane }), ...(source && { source }),
+        ...(source && joined === true && { joined }),
       }));
   }
   function checkEvents(events = []) {
@@ -354,7 +355,10 @@ globalThis.VillageModel = (() => {
     for (const x of plan) {
       if (x.id !== g.id || x.builder !== g.builder) continue;
       if (x.target === g.target && x.quantity > g.quantity) x.quantity--;
-      if (x.target === g.target + 1 && x.source === g.quantity) delete x.source;
+      if (x.target === g.target + 1 && x.source === g.quantity) {
+        delete x.source;
+        delete x.joined;
+      }
       else if (x.target === g.target + 1 && x.source > g.quantity) x.source--;
     }
   }

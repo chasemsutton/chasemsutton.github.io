@@ -103,6 +103,7 @@ try:
         expect(cannon.locator(".vp-pips .vp-on")).to_have_count(0)
         expect(toggle).to_contain_text("8 days ago")
         page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#vp-date")).to_be_visible()
         expect(page.locator("#vp-day-body")).to_be_hidden()
         slide(4)
         toggle.click()

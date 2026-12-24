@@ -121,6 +121,7 @@ test("dragging changes priority and assignment while preserving the other base a
   const cannon = B.chain(rows, [], options.find(p => p.r.id === 1000008 && !p.ready), 16, 3)[0];
   const other = {id:1000041, builder:true, target:7, quantity:1, lane:1};
   const plan = [king[0], other, king[1], cannon];
+  B.split(plan, 0);
   B.move(plan, 3, {anchor:0, after:false, lane:2});
   assert.deepEqual(plan, [cannon, other, ...king]);
   assert.equal(cannon.lane, 2);
@@ -185,6 +186,7 @@ test("active timers, extra builders, chained levels and priority changes", () =>
   assert.equal(first.count, 3);
   const input = first.options.find((p) => p.r.id === 1000041);
   const plan = B.chain(rows, [], input, 8, 1);
+  B.split(plan, 0);
   plan[1].lane = 2;
   assert.deepEqual(M.checkPlan(plan), plan);
   assert.throws(() => M.checkPlan([{...plan[0],lane:4}]));
@@ -396,6 +398,71 @@ test("identical copies go to whichever upgrade can use them soonest", () => {
     assert.equal(second.start, goals[0].end);
     assert.equal(second.after, goals[0]);
   }
+});
+
+test("levels added together run back to back, move whole and can be taken apart and linked", () => {
+  const now = 1760000000, hour = 3600, id = 1000008;
+  const rows = inventory({ tag: "#TEST123", timestamp: now, buildings: [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 2 },
+    { data: id, lvl: 17, cnt: 2 }, { data: 1000009, lvl: 20 }, { data: 1000009, lvl: 19, timer: 30 * hour }] }, false);
+  const option = (plan, id, level) => B.schedule(rows, jobs(rows, plan), false, now).options.find(p => p.r.id === id && p.level === level);
+  const draw = plan => {
+    const goals = jobs(rows, M.checkPlan(plan)), board = B.schedule(rows, goals, false, now);
+    return { goals, bars: board.lanes.map(l => B.bars(l.jobs).map(steps => steps.map(g => g.i ?? "live"))) };
+  };
+  const plan = [];
+  plan.push(...B.chain(rows, plan, option(plan, id, 17), 20));
+  plan.push(...B.chain(rows, plan, option(plan, id, 17), 20));
+  plan.push(...B.chain(rows, plan, option(plan, 1000009, 20), 21));
+  assert.deepEqual(plan.map(g => !!g.joined), [false, true, true, false, true, true, false]);
+  assert.deepEqual(B.group(plan, 4), [3, 4, 5]);
+  // Each set of levels is one bar on one builder.
+  assert.deepEqual(draw(plan).bars, [[["live"], [3, 4, 5]], [[0, 1, 2], [6]]]);
+  // Any level moves its whole group, and nothing lands between two of its levels.
+  B.move(plan, 4, { anchor: 1, after: false, lane: 1 });
+  assert.deepEqual(plan.map(g => [g.quantity, g.lane]), [[2, 1], [2, 1], [2, 1], [1, undefined], [1, undefined], [1, undefined], [1, undefined]]);
+  B.move(plan, 6, { anchor: 3, after: true, lane: 2 });
+  assert.deepEqual(plan.map(g => g.id === id), [true, true, true, true, true, true, false]);
+  assert.deepEqual(draw(plan).bars, [[["live"], [0, 1, 2]], [[3, 4, 5], [6]]]);
+  // Apart, each level is its own bar again. In a row they can be linked, but not across items.
+  B.split(plan, 4);
+  let { goals, bars } = draw(plan);
+  assert.deepEqual(bars[1], [[3], [4], [5], [6]]);
+  assert(B.linkable([goals[3]], [goals[4]]) && !B.linkable([goals[5]], [goals[6]]) && !B.linkable([goals[3]], [goals[5]]));
+  // Linking the next level of another copy swaps the two copies.
+  B.split(plan, 0);
+  plan[4].lane = 1;
+  B.link(plan, 0, 4);
+  assert.deepEqual([plan[4].source, plan[1].source, plan[4].joined, plan[1].joined, plan[4].lane], [2, 1, true, undefined, 1]);
+  B.link(plan, 0, 1);
+  B.link(plan, 3, 4);
+  assert.deepEqual([plan[1].source, plan[4].source, plan[3].lane], [2, 1, 1]);
+  assert.throws(() => B.link(plan, 3, 6));
+  // Without its first level the rest is still one group. A flag without a source is dropped.
+  B.link(plan, 1, 2);
+  M.remove(plan, 0);
+  assert.deepEqual(B.group(plan, 0), [0, 1]);
+  assert.equal("joined" in M.checkPlan(plan)[0], false);
+  assert.throws(() => B.move(plan, 0, { anchor: 99 }));
+});
+
+test("a group waits for a higher hall only where it has to", () => {
+  const now = 1760000000, id = 1000008;
+  const rows = inventory({ tag: "#TEST123", timestamp: now, buildings: [{ data: 1000001, lvl: 13 }, { data: 1000015, lvl: 1, cnt: 2 },
+    { data: id, lvl: 18 }] }, false);
+  const top = rows.find(r => r.id === id).cap;
+  const hall = { id: 1000001, builder: false, target: 14, quantity: 1 };
+  const list = B.schedule(rows, jobs(rows, [hall]), false, now, { purchases: [] });
+  const input = { ...list.options.find(p => p.r.id === id), r: { ...rows.find(r => r.id === id), later: top + 1 } };
+  rows.find(r => r.id === id).later = top + 1;
+  const plan = [hall, ...B.chain(rows, [hall], input, top + 1)];
+  const goals = jobs(rows, plan), board = B.schedule(rows, goals, false, now, { needs: g => M.needs(catalog, g) });
+  const last = goals.at(-1);
+  assert.equal(last.start, goals[0].end);
+  assert.equal(last.waits, goals[0].end);
+  assert.equal(goals.at(-2).start < goals[0].end, true);
+  const bars = board.lanes.flatMap(l => B.bars(l.jobs)).filter(steps => steps[0].id === id);
+  assert.deepEqual(bars.map(steps => steps.length), [plan.length - 2, 1]);
+  assert.equal(B.linkable(...bars), false);  // They already are one group.
 });
 
 test("running upgrades keep their builder number across imports", () => {

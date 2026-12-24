@@ -154,7 +154,12 @@ try:
         page.select_option("#vp-through","64")
         click("queue")
         page.click(".vp-pick-done")
+        # Levels added together are one bar. Taken apart, each moves on its own.
+        expect(page.locator(".vp-block[data-drag]")).to_have_count(1)
+        job(0).click()
+        page.click('.vp-group [data-v="split"]')
         expect(page.locator(".vp-block[data-drag]")).to_have_count(3)
+        page.click("[data-close-card]")
         assert page.locator(".vp-live[data-drag]").count()==0
         center()
         drag(job(2),track(4),x=.08)
@@ -312,7 +317,7 @@ try:
             page.select_option("#vp-through","10")
             click("queue")
             page.click(".vp-pick-done")
-            expect(page.locator(".vp-block[data-drag]")).to_have_count(6)
+            expect(page.locator(".vp-block[data-drag]")).to_have_count(1)
             fits()
             click("home")
             pick("90000063-27","axe")

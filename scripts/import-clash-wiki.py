@@ -95,9 +95,9 @@ def unit(page):
     for t in soup.select('table.wikitable'):
         heading=t.find_previous(re.compile('^h[1-6]$'))
         section=heading.get_text(' ',strip=True) if heading else ''
-        if any(x in section.lower() for x in ['history','trivia','strategy','comparisons']): continue
+        if any(x in section.lower() for x in ['history','trivia','strategy','comparison','audio']): continue
         grid=table_data(t)
-        if len(grid)>1 and any(re.search(r'level|cost|damage|hitpoint|capacity|production|duration|speed|range',c,re.I) for c in grid[0]):
+        if len(grid)>1 and grid[0][0] not in ['Sound Effect','Home Village Army'] and any(re.search(r'level|cost|damage|hitpoint|capacity|production|duration|speed|range',c,re.I) for c in grid[0]):
             tables.append({'heading':section,'columns':grid[0],'rows':grid[1:]})
     files=re.findall(r'\[\[File:([^|\]]+)',raw,re.I)
     stem=page.split('/')[0].replace(' ','_')

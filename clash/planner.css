@@ -265,6 +265,12 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp-drag-chip.vp-drag-none:after{border-top-color:#9aa0aa}
 .vp-drag-chip.vp-drag-none.vp-drag-below:after{border-bottom-color:#9aa0aa}
 .vp-block i{display:none}
+/* Levels grouped in one bar, and the button between bars that could be one group. */
+.vp-block>u{position:absolute;inset-block:0;width:0;max-width:none;padding:0;border-left:1.5px solid #b9843480}
+/* The picture and level stay in view while a long bar scrolls past the names. */
+.vp button.vp-block{overflow:clip}
+.vp-block>.vp-bar-content{position:sticky;left:var(--rail);align-self:flex-start}
+.vp button.vp-seam{position:absolute;z-index:1;bottom:0;display:grid;place-items:center;overflow:hidden;width:clamp(0px,(var(--room) - 60px)*99,20px);height:20px;padding:0;border:0;border-radius:50%;transform:translateX(-50%);background:#20232a;box-shadow:inset 0 0 0 1px #b98434;color:var(--gold)}
 @container (width < 126px){
   .vp-block>b{display:none}
   .vp-block>i{display:block;padding:0;width:100%;text-align:center;font-weight:700;font-style:normal}
@@ -299,11 +305,19 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp-card-row>div,#vp-pick-foot>div{flex:1;min-width:0;line-height:1.3}
 .vp-card-row strong,#vp-pick-foot strong{display:block;font-size:15px;overflow-wrap:anywhere}
 .vp-card-row em{font-style:normal;color:var(--gold)}
+.vp-nowrap{white-space:nowrap}
 .vp-card-row>.vp-art{width:52px;border-radius:10px}
 .vp-card-row .vp-levels,#vp-pick-foot .vp-levels{left:1px;right:1px;bottom:1px}
 .vp-card-row .vp-levels .vp-level,#vp-pick-foot .vp-levels .vp-level{min-width:18px;height:18px;font-size:12px;padding:0 1px;border-width:1px;border-radius:4px}
 .vp-card-row .vp-art-image,#vp-pick-foot .vp-art-image{padding:2px}
 .vp-tools-row{display:flex;gap:2px}
+.vp-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 7px 7px 10px;border-top:1px solid var(--line);font-size:13px}
+.vp-group-steps{flex:1 1 140px;min-width:0;display:flex;gap:12px;overflow-x:auto;scrollbar-width:none;padding:3px 16px 3px 0;color:var(--quiet);-webkit-mask:linear-gradient(90deg,#000 calc(100% - 18px),#0000);mask:linear-gradient(90deg,#000 calc(100% - 18px),#0000)}
+.vp-group-steps>span{flex:none;display:flex;align-items:center;gap:5px}
+.vp-group .vp-group-steps .vp-level{min-width:18px;height:18px;padding:0 2px;font-size:12px;border-width:1px;border-radius:4px}
+.vp .vp-group button{display:flex;align-items:center;gap:5px;padding:6px 8px;border:0;background:none;color:var(--quiet);font-size:13px}
+.vp .vp-group button:hover{color:#fff;background:#383d46}
+.vp .vp-group [data-v=link]{color:var(--gold)}
 .vp .vp-tool{display:grid;place-items:center;flex:none;width:32px;height:36px;padding:0;background:none;border:0;color:var(--quiet)}
 .vp .vp-tool:hover{color:#fff;background:#383d46}
 .vp-card-row>.vp-tool{margin-left:-7px}
@@ -457,9 +471,10 @@ body:has(.vp-dialog[open]){overflow:hidden}
 #vp-pick-foot[hidden]{display:none}
 #vp-pick-foot>.vp-art{width:48px;border-radius:9px}
 #vp-pick-foot small{font-size:12px}
-.vp-step{display:flex;align-items:center;gap:3px;flex:none;padding:3px;background:var(--panel2);border-radius:11px}
-.vp .vp-step button{width:32px;height:36px;padding:0;border:0;background:none;color:var(--gold);font-size:20px;line-height:1}
+.vp-step{display:grid;grid-template-columns:auto auto auto;place-items:center;gap:0 3px;flex:none;padding:3px;background:var(--panel2);border-radius:11px}
+.vp .vp-step button{width:32px;height:34px;padding:0;border:0;background:none;color:var(--gold);font-size:20px;line-height:1}
 .vp .vp-step button:disabled{opacity:.35}
+.vp .vp-step [data-most]{grid-column:1/-1;width:100%;height:26px;font-size:13px;font-weight:600}
 .vp-step .vp-over>span{display:block}
 .vp-step .vp-level{min-width:30px;height:30px}
 .vp-dialog .vp-title button,.vp-job>button:last-child{font-size:19px;padding:4px 11px;color:var(--quiet)}
@@ -616,7 +631,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-cost-or{font-size:10px}
 
 /* Timeline: starting artwork/level, arrow, resulting level. */
-.vp-block>.vp-bar-content{display:flex;align-items:center;gap:5px;padding:3px 5px;width:100%;height:100%;overflow:hidden}
+.vp-block>.vp-bar-content{display:flex;align-items:center;gap:5px;padding:3px 5px;height:100%;overflow:hidden}
 .vp-bar-content .vp-art{width:38px;height:38px;border-radius:8px}
 .vp-bar-content .vp-art-image{padding:1px}
 .vp-bar-content .vp-levels{left:1px;right:1px;bottom:1px}
@@ -631,7 +646,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-grid span{position:absolute;inset-block:0;border-left:1px solid #373b44}
 @container (width < 185px){.vp-bar-copy{display:none}}
 @container (width < 105px){.vp-bar-content .vp-art{width:34px;height:34px}.vp-block>.vp-bar-content{gap:1px;padding-inline:1px}.vp-bar-content .vp-bar-arrow{font-size:14px}.vp-bar-content>.vp-level{min-width:21px;font-size:13px;height:24px;padding-inline:1px}}
-@container (width < 80px){.vp-bar-content>.vp-level,.vp-bar-content>.vp-bar-arrow{display:none}.vp-block>.vp-bar-content{justify-content:center}}
+@container (width < 80px){.vp-bar-content>.vp-level,.vp-bar-content>.vp-bar-arrow{display:none}.vp-block>.vp-bar-content{justify-content:center;width:100%}}
 @container (width < 38px){.vp-block>.vp-bar-content{display:none}.vp-block>i{display:block;padding:0 1px;text-align:center;width:100%;font-size:11px}}
 @container (width >= 38px){.vp-block>i{display:none}}
 @media(max-width:570px){

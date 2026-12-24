@@ -179,9 +179,10 @@ try:
         bars = page.locator('.vp-block[aria-label^="Cannon"]')
         expect(note).to_be_hidden()
         for copy in range(1, 3):
-            page.select_option('#vp-through', '21')
+            if copy == 1: page.select_option('#vp-through', '21')
+            expect(page.locator('#vp-through')).to_have_value('21')  # The second copy keeps the level.
             add.click()
-            expect(bars).to_have_count(2 * copy)  # The plan behind keeps up.
+            expect(bars).to_have_count(copy)  # The plan behind keeps up, with one bar per copy.
             expect(note).to_have_text('Cannon queued through level 21' + (' · 4 added' if copy == 2 else ''))
             expect(page.locator('dialog[open]')).to_have_count(1)
             assert page.evaluate("document.querySelector('.vp-options').scrollTop") == 40
@@ -211,6 +212,12 @@ try:
         expect(queued).to_contain_text('Queued to 21')
         expect(queued.locator('.vp-level[title="Current level"]')).to_have_text('19')
         page.click(".vp-pick-done")
+        # The rest looks at single levels, so take both groups apart.
+        for copy in range(2):
+            page.locator('.vp-block[title*="2 levels"]').first.click()
+            page.click('.vp-group [data-v="split"]')
+            expect(bars).to_have_count(3 + copy)
+        page.click('[data-close-card]')
         # Resources: each range sums the upgrades that start in it; the plan total never changes.
         cost = {n: CATALOG['1000008']['levels'][str(n)]['cost'] for n in (20, 21)}
         for key in ['today', 'tomorrow', 'week']:

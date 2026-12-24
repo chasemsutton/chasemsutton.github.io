@@ -7159,51 +7159,6 @@
               "Ground & Air"
             ]
           ]
-        },
-        {
-          "heading": "Generic [ ]",
-          "columns": [
-            "Sound Effect",
-            "Captions",
-            "Description"
-          ],
-          "rows": [
-            [
-              "https://clashofclans.fandom.com/wiki/File:HeroEquipment_Upgrade.ogg",
-              "Buildings merge",
-              "When an Archer Tower and a Scattershot fuse together"
-            ],
-            [
-              "https://clashofclans.fandom.com/wiki/File:Archer_Tower_Select.ogg",
-              "Archer Tower selected*",
-              "When the Firecracker Tower is selected"
-            ],
-            [
-              "https://clashofclans.fandom.com/wiki/File:Archer_Tower_Place.ogg",
-              "Archer Tower placed*",
-              "When the Firecracker Tower is placed"
-            ]
-          ]
-        },
-        {
-          "heading": "Unique [ ]",
-          "columns": [
-            "Sound Effect",
-            "Captions",
-            "Description"
-          ],
-          "rows": [
-            [
-              "https://clashofclans.fandom.com/wiki/File:FirecrackerTower_fire1.mp3 https://clashofclans.fandom.com/wiki/File:FirecrackerTower_fire2.mp3 https://clashofclans.fandom.com/wiki/File:FirecrackerTower_fire3.mp3",
-              "Firecracker Tower fires",
-              "When a Firecracker Tower attacks"
-            ],
-            [
-              "https://clashofclans.fandom.com/wiki/File:FirecrackerTower_hit1.mp3 https://clashofclans.fandom.com/wiki/File:FirecrackerTower_hit2.mp3",
-              "Large rocket explodes and twinkles",
-              "When the Firecracker Tower's projectile hits something"
-            ]
-          ]
         }
       ],
       "images": [
@@ -7284,51 +7239,6 @@
               "Single Target",
               "Ground & Air",
               "Like a Thorn"
-            ]
-          ]
-        },
-        {
-          "heading": "Generic [ ]",
-          "columns": [
-            "Sound Effect",
-            "Captions",
-            "Description"
-          ],
-          "rows": [
-            [
-              "https://clashofclans.fandom.com/wiki/File:Generic_Tap.ogg",
-              "Decoration selected*",
-              "When the Spiky Tower is selected"
-            ],
-            [
-              "https://clashofclans.fandom.com/wiki/File:Cannon_place.ogg",
-              "Cannon placed",
-              "When the Spiky Tower is placed or swapped with another building"
-            ]
-          ]
-        },
-        {
-          "heading": "Unique [ ]",
-          "columns": [
-            "Sound Effect",
-            "Captions",
-            "Description"
-          ],
-          "rows": [
-            [
-              "https://clashofclans.fandom.com/wiki/File:SpikyTower_deploy1.mp3",
-              "Spiky Tower emerges",
-              "When the Spiky Tower readies itself for defense against an enemy unit"
-            ],
-            [
-              "File:SpikyTower reflect1.mp3 https://clashofclans.fandom.com/wiki/File:SpikyTower_reflectloop1.mp3",
-              "Spiky Tower spins and retaliates",
-              "When the Tower reflects a spike back at the attacker"
-            ],
-            [
-              "https://clashofclans.fandom.com/wiki/File:SpikyTower_hit1.mp3",
-              "Seeking spikes hit",
-              "When the Spiky Tower's spikes hit something"
             ]
           ]
         }

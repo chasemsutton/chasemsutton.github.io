@@ -60,7 +60,16 @@ try:
         page.click('[data-v="queue"]')
         page.click(".vp-pick-done")
         blocks = page.locator(".vp-block[data-drag]")
+        # The five levels are one bar whose price counts the event for the four that start in it.
+        expect(blocks).to_have_count(1)
+        blocks.first.dispatch_event("click")
+        card = page.locator("#vp-inspect")
+        total = sum(int(amount(level, .5 if level < 21 else 1).replace(",", "")) for level in range(17, 22))
+        expect(card.locator(".vp-game-cost")).to_have_attribute("aria-label", f"{total:,} Gold")
+        expect(card).to_contain_text("Test Jam on 4 of 5")
+        page.click('.vp-group [data-v="split"]')
         expect(blocks).to_have_count(5)
+        page.click("[data-close-card]")
         during = 0
         starts = page.evaluate("""() => [...document.querySelectorAll('.vp-block[data-drag]')].map(b => b.title.split(' · ')[1])""")
         for i in range(5):

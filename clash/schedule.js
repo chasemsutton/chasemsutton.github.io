@@ -30,6 +30,40 @@ globalThis.BuilderSchedule = (() => {
     return seats;
   }
 
+  // Levels added together stay one group: `joined` marks an upgrade that moves and runs
+  // with the level before it, which `source` names.
+  const alike = (a, b) => a.id === b.id && a.builder === b.builder;
+  const joins = (g, prior) => g.joined && g.source === prior.quantity && g.target === prior.target + 1 && alike(g, prior);
+  // Where a group's upgrades are in the saved plan, lowest level first.
+  function group(plan, i) {
+    const places = [i];
+    for (let at; (at = plan.findIndex(p => joins(plan[places[0]], p))) >= 0;) places.unshift(at);
+    for (let at; (at = plan.findIndex(p => joins(p, plan[places.at(-1)]))) >= 0;) places.push(at);
+    return places;
+  }
+  function split(plan, i) {
+    for (const n of group(plan, i)) delete plan[n].joined;
+  }
+  // Group an upgrade with the next level of the same item. Copies are alike, so whatever
+  // followed the first one trades places with it.
+  function link(plan, i, j) {
+    const first = plan[i], next = plan[j];
+    if (!first || !next || !alike(first, next) || next.target !== first.target + 1) throw Error("Only levels that follow each other can be linked.");
+    const other = plan.find(g => g !== next && alike(g, first) && g.target === next.target && g.source === first.quantity);
+    if (other) {
+      delete other.joined;
+      if (next.source) other.source = next.source;
+      else delete other.source;
+    }
+    next.source = first.quantity;
+    next.joined = true;
+    const lane = first.lane || next.lane;
+    for (const n of group(plan, i)) {
+      if (lane) plan[n].lane = lane;
+      else delete plan[n].lane;
+    }
+  }
+
   // The export groups identical copies. Consume one copy at the previous
   // level for each upgrade, then offer its output to the next level.
   const cap = (r) => r.later ?? r.cap;  // `later` counts hall upgrades still in the plan.
@@ -40,6 +74,7 @@ globalThis.BuilderSchedule = (() => {
     const pending = goals.filter((g) => g.status === "Planned")
       .sort((a,b) => a.target - b.target || Number(!!b.source) - Number(!!a.source) || a.quantity - b.quantity);
     for (const g of pending) {
+      Object.assign(g, { lead: g, steps: [g] });
       const matches = (p) => p.count && p.r.id === g.id && p.level === g.target - 1;
       const input = (g.source && pool.find((p) => matches(p) && p.after?.quantity === g.source))
         || pool.find(matches);
@@ -50,6 +85,7 @@ globalThis.BuilderSchedule = (() => {
       }
       input.count--;
       g.after = input.after;
+      if (g.after && joins(g, g.after)) (g.lead = g.after.lead).steps.push(g);
       g.ready = input.ready;
       g.geared = input.r.geared;
       g.hall = input.r.hall;
@@ -122,7 +158,7 @@ globalThis.BuilderSchedule = (() => {
       const { have, busy } = M.progress(rows, { id, builder, target });
       const prior = plan.filter((g) => g.builder === builder && g.id === id && g.target === target);
       const quantity = Math.max(have + busy, ...prior.map((g) => g.quantity)) + 1;
-      steps.push({ id, builder, target, quantity, ...(lane && { lane }), ...(source && { source }) });
+      steps.push({ id, builder, target, quantity, ...(lane && { lane }), ...(source && { source }), ...(steps.length && { joined: true }) });
       source = quantity;
     }
     return steps;
@@ -130,16 +166,17 @@ globalThis.BuilderSchedule = (() => {
 
   // Queue indices refer to the saved plan, which interleaves the two bases.
   // Keep the other base in its original slots and move the entire goal,
-  // including its copy number and any link to a previous level.
+  // including its copy number and any link to a previous level. Groups move whole,
+  // and nothing lands inside one.
   function move(plan, i, { anchor, after, lane }) {
-    const goal = plan[i];
-    if (lane) goal.lane = lane;
-    if (anchor == null || anchor === i) return;
-    const indices = plan.map((_, j) => j).filter((j) => plan[j].builder === goal.builder);
-    const order = indices.filter((j) => j !== i);
-    const at = order.indexOf(anchor);
-    if (at < 0) throw Error("Choose an upgrade from the same base.");
-    order.splice(at + Number(!!after), 0, i);
+    const moving = group(plan, i);
+    if (lane) for (const j of moving) plan[j].lane = lane;
+    if (anchor == null || moving.includes(anchor)) return;
+    const indices = plan.map((_, j) => j).filter((j) => plan[j].builder === plan[i].builder);
+    const order = indices.filter((j) => !moving.includes(j));
+    if (!order.includes(anchor)) throw Error("Choose an upgrade from the same base.");
+    const spots = group(plan, anchor).map((j) => order.indexOf(j));
+    order.splice(after ? Math.max(...spots) + 1 : Math.min(...spots), 0, ...moving);
     const sorted = order.map((j) => plan[j]);
     indices.forEach((j, pos) => { plan[j] = sorted[pos]; });
   }
@@ -363,14 +400,29 @@ globalThis.BuilderSchedule = (() => {
       if (lane && !lane.jobs.length) lane.jobs.push({ r, start: now, end: r.end, target: r.level + 1, live: true });
     }
     // When a building reaches a level: 0 if it has, null if nothing planned gets it there.
-    function arrival({ id, level }) {
+    // `settled` leaves planned work without a date alone and answers Infinity.
+    function arrival({ id, level }, settled) {
       const own = rows.filter(r => r.id === id), goal = goals.find(g => g.id === id && g.target === level && g.status === "Planned");
       if (own.some(r => r.level >= level)) return 0;
       const live = own.filter(r => r.end && r.level + 1 >= level).map(r => r.end);
       if (live.length) return Math.min(...live);
+      if (settled && goal && !goal.end && !goal.blocked) return Infinity;
       if (goal) place(goal);
       // An export without the building says nothing about its level.
       return goal?.end ?? (own.length || goal ? null : 0);
+    }
+    // When the buildings an upgrade needs are there, and the ones nothing planned gets there.
+    // Null without its hall.
+    function waits(g, settled) {
+      const hall = M.hallId(builder), missing = [];
+      let ready = now;
+      for (const need of [...(g.hall ? [{ id: hall, level: g.hall }] : []), ...needs(g)]) {
+        const at = arrival(need, settled);
+        if (at === null && need.id === hall) return null;
+        if (at === null) missing.push(need);
+        else ready = Math.max(ready, at);
+      }
+      return { ready, missing };
     }
     // Copies of the same item at the same level are interchangeable. Upgrades that could
     // swap the copy they use are listed together.
@@ -379,15 +431,23 @@ globalThis.BuilderSchedule = (() => {
     for (const g of goals) if (g.status === "Planned" && !g.blocked)
       (twins.get(kind(g)) || twins.set(kind(g), []).get(kind(g))).push(g);
     const copyReady = g => Math.max(g.ready || 0, g.after?.end || 0);
-    // The earliest place for an upgrade whose copy comes from `after`.
-    function fit(g, ready, after) {
-      const length = g.cost.seconds;
-      if (!length) return { start: ready, end: ready, cost: costAt(g, ready), lane: { name: "Instant" } };
+    // The earliest place for upgrades that run back to back, on a copy that comes from `after`.
+    // The run ends early at a level that would have to wait for something.
+    function fit(run, ready, after) {
+      const [{ g }] = run;
+      if (!g.cost.seconds) return { start: ready, end: ready, parts: [{ g, start: ready, end: ready, cost: costAt(g, ready) }], lane: { name: "Instant" } };
       const choices = track(g.r) === "Builder" && workers[g.lane - 1] ? [workers[g.lane - 1]] : slots(g.r);
       const windows = spans(g.r);
       const quote = start => {
-        const cost = costAt(g, start);
-        return { cost, end: finish(start, cost.seconds, windows) };
+        const parts = [];
+        let end = start;
+        for (const step of run) {
+          if (parts.length && step.ready > end) break;
+          const cost = costAt(step.g, end), begin = end;
+          end = finish(begin, cost.seconds, windows);
+          parts.push({ g: step.g, start: begin, end, cost });
+        }
+        return { parts, end };
       };
       // The next level of an upgrade stays with the builder doing the previous one
       // when that builder can start it just as early.
@@ -412,38 +472,40 @@ globalThis.BuilderSchedule = (() => {
     function place(g) {
       if (g.status !== "Planned" || g.blocked || g.end) return;
       if (g.after) place(g.after);
-      let ready = now;
-      const hall = M.hallId(builder);
-      for (const need of [...(g.hall ? [{ id: hall, level: g.hall }] : []), ...needs(g)]) {
-        const at = arrival(need);
-        if (at === null && need.id === hall || g.after?.blocked) {
-          g.blocked = g.after?.blocked ? "Previous level missing" : "Needs a higher hall in the plan first";
-          return;
-        }
-        if (at === null) (g.missing ||= []).push(need);
-        else ready = Math.max(ready, at);
+      if (g.end) return;  // Placed together with the level before it.
+      const own = g.after?.blocked ? null : waits(g);
+      if (!own) {
+        g.blocked = g.after?.blocked ? "Previous level missing" : "Needs a higher hall in the plan first";
+        return;
       }
-      let best = fit(g, Math.max(ready, copyReady(g)), g.after), from = g;
+      const { ready } = own, run = [{ g, ...own }];
+      // The rest of its group comes along while nothing holds it up.
+      for (const step of g.cost.seconds ? g.lead.steps.slice(g.lead.steps.indexOf(g) + 1) : []) {
+        const rest = step.cost.seconds ? waits(step, true) : null;
+        if (!rest) break;
+        run.push({ g: step, ...rest });
+      }
+      let best = fit(run, Math.max(ready, copyReady(g)), g.after), from = g;
       if (!best) {
         g.blocked = "No builder available";
         return;
       }
       // Use the copy that lets this start soonest. When several do, take the one ready
       // last and leave the others for upgrades that could use them earlier.
-      for (const x of twins.get(kind(g))) {
-        if (x === g || x.end || x.blocked || (x.after && !x.after.end)) continue;
+      for (const x of g.lead === g ? twins.get(kind(g)) : []) {
+        if (x === g || x.lead !== x || x.end || x.blocked || (x.after && !x.after.end)) continue;
         const at = copyReady(x);
         if (at === copyReady(from)) continue;
-        const spot = fit(g, Math.max(ready, at), x.after);
+        const spot = fit(run, Math.max(ready, at), x.after);
         if (spot.start < best.start || (spot.start === best.start && at > copyReady(from))) [best, from] = [spot, x];
       }
       if (from !== g) [g.after, g.ready, from.after, from.ready] = [from.after, from.ready, g.after, g.ready];
-      g.start = best.start;
-      g.end = best.end;
-      g.cost = best.cost;
-      g.worker = best.lane.name;
+      best.parts.forEach((part, n) => {
+        Object.assign(part.g, { start: part.start, end: part.end, cost: part.cost, worker: best.lane.name, waits: run[n].ready });
+        if (run[n].missing.length) part.g.missing = run[n].missing;
+        best.lane.jobs?.push(part.g);
+      });
       if (!best.lane.jobs) return;
-      best.lane.jobs.push(g);
       best.lane.jobs.sort((a,b) => a.start - b.start);
     }
     goals.forEach(place);
@@ -452,6 +514,23 @@ globalThis.BuilderSchedule = (() => {
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
     return { count, lanes, options, now, end, timers, uses, spans };
   }
-  return { schedule, chain, track, project, move, claim, seats, equipment, moveCard, conflicts, localTime, parseLocal,
+  // One bar per group on the timeline, as long as its levels run back to back.
+  function bars(jobs) {
+    const list = [];
+    for (const g of jobs) {
+      const steps = list.at(-1), last = steps?.at(-1);
+      if (last && !g.live && g.after === last && g.lead === last.lead && g.start === last.end) steps.push(g);
+      else list.push([g]);
+    }
+    return list;
+  }
+  // Whether the first upgrade of `next` could be linked to the last one of `steps`, the bar
+  // right before it: the next level of the same kind of item, held up by nothing else.
+  function linkable(steps, next) {
+    const last = steps.at(-1), [g] = next;
+    return !last.live && !g.live && alike(last, g) && g.target === last.target + 1 && !!last.geared === !!g.geared &&
+      last.lead.steps.at(-1) === last && g.lead === g && g.waits <= last.end;
+  }
+  return { schedule, chain, track, project, group, split, link, bars, linkable, move, claim, seats, equipment, moveCard, conflicts, localTime, parseLocal,
     wallClock, wallToUnix, workBetween, goldPassSeason, goldPassDiscount };
 })();

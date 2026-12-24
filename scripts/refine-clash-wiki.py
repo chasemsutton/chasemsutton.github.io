@@ -19,7 +19,7 @@ def refine(args):
     if 0<=index<len(labels): village.append(labels[index].get_text(' ',strip=True))
   if any(x in ['Clan Capital','Builder Base' if not id.startswith('bb') else 'Home Village'] for x in village): continue
   heading=t.find_previous(re.compile('^h[1-6]$')); section=heading.get_text(' ',strip=True) if heading else ''
-  if any(x in section.lower() for x in ['history','trivia','strategy','comparisons','migration','lower town hall','achievements']): continue
+  if any(x in section.lower() for x in ['history','trivia','strategy','comparison','audio','migration','lower town hall','achievements']): continue
   grid=w.table_data(t)
   header=t.find('tr')
   if header and grid:
@@ -29,7 +29,7 @@ def refine(args):
     expanded.extend([resources]*int(cell.get('colspan',1)))
    for i,resources in enumerate(expanded):
     if i<len(grid[0]) and 'Cost' in grid[0][i] and resources:grid[0][i]+=' ('+' / '.join(dict.fromkeys(resources))+')' 
-  if len(grid)<2 or not any(re.search(r'level|cost|damage|hitpoint|capacity|production|duration|speed|range',c,re.I) for c in grid[0]): continue
+  if len(grid)<2 or grid[0][0] in ['Sound Effect','Home Village Army'] or not any(re.search(r'level|cost|damage|hitpoint|capacity|production|duration|speed|range',c,re.I) for c in grid[0]): continue
   # A second header row contains equipment ability names and ore types.
   if len(grid)>2 and grid[0][0]==grid[1][0] and not re.search(r'\d',grid[1][0]):
    grid=[[(a+' / '+b if a!=b else a) for a,b in zip(grid[0],grid[1])]]+grid[2:]
