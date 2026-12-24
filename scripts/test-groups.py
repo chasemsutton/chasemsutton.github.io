@@ -1,5 +1,6 @@
-"""Levels added together: the picker keeps their level, and the timeline moves, separates and links them."""
+"""Levels added together: the picker keeps their level, and the timeline moves, separates and links them, also to a running upgrade."""
 import json
+import re
 import threading
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -173,6 +174,93 @@ try:
         assert len(saved()) == before - 3
         page.click(".vp-all summary")
         expect(page.locator(".vp-all .vp-row").filter(has_text="Cannon")).to_have_count(2)  # A group is one row here too.
+
+        # The levels after a running upgrade can be linked to it, from the seam or from either bar's details.
+        raw["timestamp"] += 60
+        raw["buildings"] = [b for b in raw["buildings"] if b["data"] not in (CANNON, 1000009)] + [
+            {"data": CANNON, "lvl": 17, "timer": 2 * 86400}, {"data": 1000009, "lvl": 18}]
+        page.goto(URL + "#/village/import")
+        page.fill("#vp-json", json.dumps(raw))
+        page.click('[data-v="paste"]')
+        expect(page.locator(".vp-hero")).to_be_visible()
+        page.goto(URL + "#/village/plan/edit")
+        page.wait_for_selector("#vp-pick")
+        while len(saved()):  # Removing one can bring back another that had no copy left to use.
+            bars.last.click()
+            details.locator('[data-v="remove"]').click()
+            expect(details.locator('[data-v="remove"]')).to_have_count(0)
+        pick(f"{CANNON}-18", "cannon")
+        page.select_option("#vp-through", "20")
+        add.click()
+        page.click(".vp-pick-done")
+        page.click('[data-zoom="day"]')
+        live, part = page.locator('.vp-live[aria-label^="Cannon"]'), page.locator('.vp-part[aria-label^="Cannon"]')
+        plan = lambda: [(g["target"], g.get("source"), bool(g.get("joined"))) for g in saved()]
+        expect(live).to_have_count(1)
+        assert plan() == [(19, None, False), (20, 1, True)], plan()
+        expect(seam).to_have_attribute("aria-label", "Link Cannon levels 18–20")
+        live.click()
+        details.locator('[data-v="link"]').click()
+        expect(part).to_have_count(1)
+        expect(part).to_have_attribute("aria-label", re.compile("Cannon → 20 .* 3 levels · 18 in progress"))
+        expect(live).to_have_count(0)
+        assert plan() == [(19, 1, True), (20, 1, True)], plan()
+        # One bar, bright up to the end of the level that is running.
+        for zoom in ["day", "week", "fit"]:
+            page.click(f'[data-zoom="{zoom}"]')
+            bright, seams = part.locator("s").bounding_box(), [u.bounding_box()["x"] for u in part.locator("u").all()]
+            assert len(seams) == 2 and abs(bright["x"] + bright["width"] - seams[0]) < 1, (zoom, bright, seams)
+            assert abs(bright["x"] - part.bounding_box()["x"]) < 1
+            days = (seams[1] - bright["x"]) / bright["width"] * 2
+            assert abs(days - 2 - levels["19"]["seconds"] / 86400) < .1, (zoom, days)
+        # What is still to pay leaves out the level that is running.
+        expect(details.locator(".vp-game-cost")).to_have_attribute("aria-label", f"{levels['19']['cost'] + levels['20']['cost']:,} Gold")
+        expect(details).to_contain_text("for levels 19–20")
+        expect(details.locator(".vp-now-step .vp-level")).to_have_text(["18"])
+        expect(details.locator("[data-lane]")).to_have_count(0)
+        page.reload()
+        expect(part).to_have_count(1)
+
+        # Dragging takes only the levels that haven't started. Back in the row, they can be linked again.
+        page.click('[data-zoom="fit"]')
+        home = part.locator("xpath=ancestor::*[@data-track]").get_attribute("data-track")
+        away = "2" if home != "2" else "1"
+        drag(part, row(away), 200)
+        expect(live).to_have_count(1)
+        expect(row(away).locator('.vp-block[title*="2 levels"]')).to_have_count(1)
+        expect(seam).to_have_count(0)
+        box = live.bounding_box()
+        drag(row(away).locator('.vp-block[title*="2 levels"]'), row(home), box["x"] + box["width"] - row(home).bounding_box()["x"] + 4)
+        page.click('[data-zoom="day"]')
+        seam.click()
+        expect(part).to_have_count(1)
+        # Taken apart, one tap links the whole string again. Removing it leaves the running level.
+        details.locator('[data-v="split"]').click()
+        expect(live).to_have_count(1)
+        expect(cannons).to_have_count(2)
+        expect(details.locator('[data-v="link"]')).to_have_text("Link levels 18–20")
+        details.locator('[data-v="link"]').click()
+        expect(part).to_have_count(1)
+        assert plan() == [(19, 1, True), (20, 1, True)], plan()
+        details.locator('[data-v="remove"]').click()
+        expect(live).to_have_count(1)
+        assert plan() == [], plan()
+
+        # Starting the first level of a group keeps the group in one bar.
+        pick("1000009-18", "archer tower")
+        page.select_option("#vp-through", "20")
+        add.click()
+        page.click(".vp-pick-done")
+        page.goto(URL + "#/village")
+        page.locator('[data-v="start"][aria-label^="Start Archer Tower"]').click()
+        expect(page.get_by_text(re.compile("Archer Tower started on Builder"))).to_be_visible()
+        page.goto(URL + "#/village/plan/edit")
+        tower = page.locator('.vp-part[aria-label^="Archer Tower"]')
+        expect(tower).to_have_attribute("aria-label", re.compile("2 levels · 19 in progress"))
+        tower.click()
+        details.locator('[data-v="undo-start"]').click()
+        expect(tower).to_have_count(0)
+        expect(page.locator('.vp-block[data-drag][aria-label^="Archer Tower"][title*="2 levels"]')).to_have_count(1)
         assert not errors, errors
         browser.close()
         print("Kept level, Max, grouped bars, dragging, separating and linking passed")

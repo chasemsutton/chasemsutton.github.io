@@ -44,10 +44,11 @@ globalThis.BuilderSchedule = (() => {
   function split(plan, i) {
     for (const n of group(plan, i)) delete plan[n].joined;
   }
-  // Group an upgrade with the next level of the same item. Copies are alike, so whatever
-  // followed the first one trades places with it.
+  // Group an upgrade, or one that is running, with the next level of the same item. Copies are
+  // alike, so whatever followed the first one trades places with it. Work that follows a running
+  // upgrade goes first in the plan, so it still comes next once that is done.
   function link(plan, i, j) {
-    const first = plan[i], next = plan[j];
+    const first = i?.live ? i : plan[i], next = plan[j];
     if (!first || !next || !alike(first, next) || next.target !== first.target + 1) throw Error("Only levels that follow each other can be linked.");
     const other = plan.find(g => g !== next && alike(g, first) && g.target === next.target && g.source === first.quantity);
     if (other) {
@@ -58,10 +59,11 @@ globalThis.BuilderSchedule = (() => {
     next.source = first.quantity;
     next.joined = true;
     const lane = first.lane || next.lane;
-    for (const n of group(plan, i)) {
+    for (const n of group(plan, j)) {
       if (lane) plan[n].lane = lane;
       else delete plan[n].lane;
     }
+    if (first.live) move(plan, j, { anchor: plan.findIndex(g => g.builder === next.builder), after: false });
   }
 
   // The export groups identical copies. Consume one copy at the previous
@@ -72,12 +74,13 @@ globalThis.BuilderSchedule = (() => {
       r, level: r.level + Number(!!r.end), count: r.count, ready: r.end || 0,
     })).sort((a,b) => a.ready - b.ready);
     const pending = goals.filter((g) => g.status === "Planned")
-      .sort((a,b) => a.target - b.target || Number(!!b.source) - Number(!!a.source) || a.quantity - b.quantity);
+      .sort((a,b) => a.target - b.target || Number(!!b.joined) - Number(!!a.joined) || Number(!!b.source) - Number(!!a.source) || a.quantity - b.quantity);
     for (const g of pending) {
       Object.assign(g, { lead: g, steps: [g] });
       const matches = (p) => p.count && p.r.id === g.id && p.level === g.target - 1;
+      const running = g.joined && pool.find((p) => matches(p) && !p.after && p.r.copy === g.source);
       const input = (g.source && pool.find((p) => matches(p) && p.after?.quantity === g.source))
-        || pool.find(matches);
+        || running || pool.find(matches);
       if (!input || !(g.target <= cap(input.r)) || g.cost?.seconds == null) {
         g.blocked = !input ? "Previous level missing" : g.target > cap(input.r) && g.target <= input.r.gameCap
           ? "Needs a higher hall in the plan first" : "Check hall cap or level data";
@@ -86,6 +89,7 @@ globalThis.BuilderSchedule = (() => {
       input.count--;
       g.after = input.after;
       if (g.after && joins(g, g.after)) (g.lead = g.after.lead).steps.push(g);
+      else if (running) g.behind = running.r;
       g.ready = input.ready;
       g.geared = input.r.geared;
       g.hall = input.r.hall;
@@ -377,6 +381,10 @@ globalThis.BuilderSchedule = (() => {
       ...r, end: finish(r.startedAt || stamp, r.end - (r.startedAt || stamp), spans(r)), workEnd: r.end,
     } : r);
     const timers = rows.filter(r => r.end);
+    // Which copy a running upgrade makes, counted like the plan's quantities: after the ones
+    // that have the level, soonest first.
+    for (const r of timers) r.copy = M.progress(rows, { ...r, target: r.level + 1 }).have + 1 +
+      timers.filter(x => x.id === r.id && x.level === r.level).sort((a,b) => a.end - b.end).indexOf(r);
     const options = project([...rows, ...purchases], goals);
     const busy = rows.filter((r) => r.end > now).sort((a,b) => a.end - b.end);
     const seated = seats(timers, builder);
@@ -397,8 +405,21 @@ globalThis.BuilderSchedule = (() => {
     }
     for (const r of busy) {
       const lane = track(r) === "Builder" ? workers[seated.get(r) - 1] : slots(r)[0];
-      if (lane && !lane.jobs.length) lane.jobs.push({ r, start: now, end: r.end, target: r.level + 1, live: true });
+      if (!lane || lane.jobs.length) continue;
+      const job = { id: r.id, builder: r.builder, r, geared: r.geared, start: now, end: r.end, target: r.level + 1, quantity: r.copy, live: true };
+      Object.assign(job, { lead: job, steps: [job], ...(track(r) === "Builder" && { lane: seated.get(r) }) });
+      lane.jobs.push(job);
     }
+    // The rest of a group whose lower level is running stays right behind it, and still comes
+    // first when that is done.
+    const tied = goals.filter(g => {
+      const job = g.behind && lanes.flatMap(l => l.jobs).find(j => j.r === g.behind);
+      if (!job) return false;
+      g.after = job;
+      for (const step of g.steps) step.lead = job;
+      job.steps.push(...g.steps);
+      return true;
+    });
     // When a building reaches a level: 0 if it has, null if nothing planned gets it there.
     // `settled` leaves planned work without a date alone and answers Infinity.
     function arrival({ id, level }, settled) {
@@ -436,7 +457,8 @@ globalThis.BuilderSchedule = (() => {
     function fit(run, ready, after) {
       const [{ g }] = run;
       if (!g.cost.seconds) return { start: ready, end: ready, parts: [{ g, start: ready, end: ready, cost: costAt(g, ready) }], lane: { name: "Instant" } };
-      const choices = track(g.r) === "Builder" && workers[g.lane - 1] ? [workers[g.lane - 1]] : slots(g.r);
+      const held = after?.live && g.lead === after && lanes.find(l => l.jobs.includes(after));
+      const choices = held ? [held] : track(g.r) === "Builder" && workers[g.lane - 1] ? [workers[g.lane - 1]] : slots(g.r);
       const windows = spans(g.r);
       const quote = start => {
         const parts = [];
@@ -508,7 +530,7 @@ globalThis.BuilderSchedule = (() => {
       if (!best.lane.jobs) return;
       best.lane.jobs.sort((a,b) => a.start - b.start);
     }
-    goals.forEach(place);
+    [...tied, ...goals.filter(g => g.behind), ...goals].forEach(place);
     checkMerges(rows, goals);
     if (hallNeeds) checkHalls(rows, goals, builder, hallNeeds);
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));
@@ -528,7 +550,7 @@ globalThis.BuilderSchedule = (() => {
   // right before it: the next level of the same kind of item, held up by nothing else.
   function linkable(steps, next) {
     const last = steps.at(-1), [g] = next;
-    return !last.live && !g.live && alike(last, g) && g.target === last.target + 1 && !!last.geared === !!g.geared &&
+    return !g.live && alike(last, g) && g.target === last.target + 1 && !!last.geared === !!g.geared &&
       last.lead.steps.at(-1) === last && g.lead === g && g.waits <= last.end;
   }
   return { schedule, chain, track, project, group, split, link, bars, linkable, move, claim, seats, equipment, moveCard, conflicts, localTime, parseLocal,

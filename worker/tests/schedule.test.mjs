@@ -445,6 +445,65 @@ test("levels added together run back to back, move whole and can be taken apart 
   assert.throws(() => B.move(plan, 0, { anchor: 99 }));
 });
 
+test("levels linked to a running upgrade stay right behind it", () => {
+  const now = 1760000000, hour = 3600, id = 1000008;
+  const raw = { tag: "#TEST123", timestamp: now, buildings: [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 3 },
+    { data: id, lvl: 17, timer: 20 * hour }, { data: id, lvl: 17, timer: 50 * hour }, { data: id, lvl: 17 }, { data: 1000009, lvl: 19 }] };
+  const rows = inventory(raw, false);
+  const draw = (plan, list = rows, at = now) => {
+    const goals = jobs(list, M.checkPlan(plan)), board = B.schedule(list, goals, false, at, { stamp: now });
+    return { goals, board, bars: board.lanes.map(l => B.bars(l.jobs).map(steps => steps.map(g => g.i ?? "live"))) };
+  };
+  const goal = (target, quantity, more) => ({ id, builder: false, target, quantity, ...more });
+  const tower = { id: 1000009, builder: false, target: 20, quantity: 1, lane: 1 };
+  const plan = [tower, goal(19, 1, { lane: 2 }), goal(20, 1, { source: 1, joined: true, lane: 2 })];
+  let { board } = draw(plan);
+  const [, second] = board.lanes, [live, next] = B.bars(second.jobs);
+  assert.deepEqual(board.lanes.slice(0, 2).map(l => l.jobs[0].quantity), [1, 2]);
+  assert(B.linkable(live, next));
+  B.link(plan, live[0], next[0].i);
+  // Linked to the later of two running copies, the levels follow that one, on its builder, and
+  // come first in the plan.
+  assert.deepEqual(plan.map(g => [g.target, g.source, g.joined, g.lane]), [[19, 2, true, 2], [20, 1, true, 2], [20, undefined, undefined, 1]]);
+  assert.deepEqual(draw(plan).bars, [[["live"], [2]], [["live", 0, 1]], []]);
+  plan.unshift(plan.pop());
+  // They stay there ahead of other work, even when that comes first in the plan.
+  tower.lane = 2;
+  let shown = draw(plan);
+  assert.deepEqual(shown.bars, [[["live"]], [["live", 1, 2], [0]], []]);
+  assert.equal(shown.goals[1].start, now + 50 * hour);
+  assert.equal(shown.goals[0].start, shown.goals[2].end);
+  assert.equal(B.linkable(shown.board.lanes[1].jobs.slice(0, 1), shown.board.lanes[1].jobs.slice(1, 3)), false);
+  // The earlier copy finishing changes nothing. Once their own is done, they are a normal group.
+  assert.deepEqual(draw(plan, rows, now + 30 * hour).bars[1], [["live", 1, 2], [0]]);
+  shown = draw(plan, rows, now + 60 * hour);
+  assert.deepEqual(shown.bars.flat(), [[1, 2], [0]]);
+  assert.equal(shown.goals[1].start, now + 60 * hour);
+  // Apart, the next level can use the copy that is ready sooner.
+  B.split(plan, 1);
+  for (const g of plan) delete g.lane;
+  shown = draw(plan);
+  assert.equal(shown.goals[1].start, now + 20 * hour);
+  assert(shown.bars.flat().every(steps => steps.length === 1));
+});
+
+test("starting the first level of a group keeps the rest with it", () => {
+  const now = 1760000000, hour = 3600, id = 1000008;
+  const rows = inventory({ tag: "#TEST123", timestamp: now - hour, buildings: [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 3 },
+    { data: id, lvl: 17, cnt: 3 }] }, false);
+  const plan = [];
+  for (let n = 0; n < 3; n++) plan.push(...B.chain(rows, plan, B.schedule(rows, jobs(rows, plan), false, now).options.find(p => p.level === 17 && p.r.id === id), 19));
+  // The third group's first level starts, so it becomes the first copy.
+  B.claim(plan, 4, rows);
+  assert.deepEqual([plan[4].quantity, plan[5].source, plan[0].quantity, plan[1].source], [1, 1, 3, 3]);
+  const begun = M.begin(rows, M.checkStarted([{ id, builder: false, target: 18, start: now, seconds: 9 * hour, lane: 2 }]), catalog, now - hour);
+  const goals = jobs(begun, plan), board = B.schedule(begun, goals, false, now + hour, { stamp: now - hour });
+  assert.equal(goals[4].status, "In progress");
+  assert.deepEqual(B.bars(board.lanes[1].jobs).map(steps => steps.map(g => g.i ?? "live")), [["live", 5]]);
+  assert.equal(goals[5].start, now + 9 * hour);
+  assert.deepEqual(board.lanes.flatMap(l => B.bars(l.jobs)).map(steps => steps.length), [2, 2, 2]);
+});
+
 test("a group waits for a higher hall only where it has to", () => {
   const now = 1760000000, id = 1000008;
   const rows = inventory({ tag: "#TEST123", timestamp: now, buildings: [{ data: 1000001, lvl: 13 }, { data: 1000015, lvl: 1, cnt: 2 },

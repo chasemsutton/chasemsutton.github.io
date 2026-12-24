@@ -265,6 +265,11 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp-drag-chip.vp-drag-none:after{border-top-color:#9aa0aa}
 .vp-drag-chip.vp-drag-none.vp-drag-below:after{border-bottom-color:#9aa0aa}
 .vp-block i{display:none}
+/* A group whose first level is running: bright up to where that level is done. */
+.vp-block>s{position:absolute;inset-block:0;left:0;max-width:none;padding:0;border-radius:8px 0 0 8px;background:linear-gradient(115deg,#ffcc70,#f5ac46)}
+.vp-block:is(:hover,[aria-pressed=true])>s{box-shadow:inset 2px 0 #fffd,inset 0 2px #fffd,inset 0 -2px #fffd}
+.vp button.vp-part :is(.vp-bar-arrow,.vp-bar-copy),.vp button.vp-part>i{color:#fff;text-shadow:1px 1px 0 #111,-1px -1px 0 #111,1px -1px 0 #111,-1px 1px 0 #111,0 1px 2px #000}
+.vp .vp-group-steps .vp-now-step{color:var(--gold)}
 /* Levels grouped in one bar, and the button between bars that could be one group. */
 .vp-block>u{position:absolute;inset-block:0;width:0;max-width:none;padding:0;border-left:1.5px solid #b9843480}
 /* The picture and level stay in view while a long bar scrolls past the names. */
@@ -318,6 +323,10 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp .vp-group button{display:flex;align-items:center;gap:5px;padding:6px 8px;border:0;background:none;color:var(--quiet);font-size:13px}
 .vp .vp-group button:hover{color:#fff;background:#383d46}
 .vp .vp-group [data-v=link]{color:var(--gold)}
+@media(max-width:600px){
+  .vp-group:has([data-v=undo-start]) .vp-group-steps{flex-basis:100%}
+  .vp-group-steps+[data-v=undo-start]{margin-left:auto}
+}
 .vp .vp-tool{display:grid;place-items:center;flex:none;width:32px;height:36px;padding:0;background:none;border:0;color:var(--quiet)}
 .vp .vp-tool:hover{color:#fff;background:#383d46}
 .vp-card-row>.vp-tool{margin-left:-7px}

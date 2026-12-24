@@ -717,23 +717,24 @@ const Planner = (() => {
       .filter(Boolean).join(" · ");
   }
   // What a bar or row shows for upgrades grouped together: the first level to the last, with
-  // their costs and warnings summed up.
+  // their costs and warnings summed up. The lowest level can already be `running`; its cost is paid.
   function barOf(steps) {
-    const [first] = steps, last = steps.at(-1);
-    if (steps.length === 1) return { ...first, steps };
+    if (steps.length === 1) return { ...steps[0], steps };
+    const running = steps[0].live ? steps[0] : null, planned = running ? steps.slice(1) : steps;
+    const [first] = planned, last = steps.at(-1), { start } = steps[0];
     const costs = new Map(), from = new Map();
-    for (const { cost } of steps) {
+    for (const { cost } of planned) {
       for (const [k, n] of cost.costs) costs.set(k, (costs.get(k) || 0) + n);
       for (const label of cost.from) from.set(label, (from.get(label) || 0) + 1);
     }
-    const cost = { costs: [...costs], from: [...from].map(([label, n]) => n < steps.length ? `${label} on ${n} of ${steps.length}` : label) };
+    const cost = { costs: [...costs], from: [...from].map(([label, n]) => n < planned.length ? `${label} on ${n} of ${planned.length}` : label) };
     // Each building once, at the highest level or count any of the levels asks for.
     const most = key => [...steps.flatMap(g => g[key] || []).reduce((all, n) => {
       const id = n.id + (n.level ? "-level" : ""), prior = all.get(id);
       return !prior || (n.level || n.count) > (prior.level || prior.count) ? all.set(id, n) : all;
     }, new Map()).values()];
-    return { ...first, steps, target: last.target, end: last.end, hallWarnings: most("hallWarnings"), missing: most("missing"),
-      cost: { ...cost, text: [...cost.costs.map(([k, n]) => fmt(n) + " " + k), last.end ? fmtDuration(last.end - first.start) || "Instant" : "", ...cost.from].filter(Boolean).join(" · ") } };
+    return { ...first, steps, running, start, target: last.target, end: last.end, hallWarnings: most("hallWarnings"), missing: most("missing"),
+      cost: { ...cost, text: [...cost.costs.map(([k, n]) => fmt(n) + " " + k), last.end ? fmtDuration(last.end - start) || "Instant" : "", ...cost.from].filter(Boolean).join(" · ") } };
   }
   const levelRange = steps => `level${steps.length > 1 ? "s" : ""} ${steps[0].target}${steps.length > 1 ? "–" + steps.at(-1).target : ""}`;
   function goalRow(g, editable = false) {
@@ -1275,11 +1276,12 @@ const Planner = (() => {
         const warning = planWarning(g), conflict = g.conflicts.length || warning, next = lane.bars[j + 1];
         if (conflict) conflicts++;
         const label = [`${isMerge(g.steps[0]) ? "Merge " : ""}${g.r.name} → ${g.target}`, `${shortDate(g.start)} – ${shortDate(g.end)}`,
-          g.steps.length > 1 && `${g.steps.length} levels`, g.conflicts.length && "Conflict with " + g.conflicts.join(", "), warning].filter(Boolean).join(" · ");
-        const begun = g.live && from < now ? startOf(g.r) : now;
-        return `${begun < now ? `<span class="vp-elapsed" aria-hidden="true" style="${position(begun,now)}"></span>` : ""}<button class="vp-block ${g.live ? "vp-live" : ""} ${conflict ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} aria-label="${esc(label)}" title="${esc(label)}"
-          style="${position(g.start,g.end)}">${g.steps.slice(1).map(s => `<u style="left:${(s.start - g.start) / (g.end - g.start) * 100}%"></u>`).join("")}<div class="vp-bar-content">${artwork(g.r, g.steps[0].target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, `vp-level-target ${capColor(g.r, g.target)}`, "After upgrade")}<span class="vp-bar-copy"><b>${conflict ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>${next && B.linkable(g.steps, next.steps)
-          ? `<button class="vp-seam" data-v="link" data-i="${g.i}" aria-label="${esc(linkLabel(lane, j))}" title="${esc(linkLabel(lane, j))}"
+          g.steps.length > 1 && `${g.steps.length} levels`, g.running && `${g.running.target} in progress`, g.conflicts.length && "Conflict with " + g.conflicts.join(", "), warning].filter(Boolean).join(" · ");
+        const live = g.live ? g : g.running, begun = live && from < now ? startOf(live.r) : now;
+        const share = time => (time - g.start) / (g.end - g.start) * 100 + "%";
+        return `${begun < now ? `<span class="vp-elapsed" aria-hidden="true" style="${position(begun,now)}"></span>` : ""}<button class="vp-block ${g.live ? "vp-live" : g.running ? "vp-part" : ""} ${conflict ? "vp-conflict" : ""}" data-block="${i}-${j}" ${g.live ? "" : `data-drag="${g.i}"`} ${g.running ? "data-loose" : ""} aria-label="${esc(label)}" title="${esc(label)}"
+          style="${position(g.start,g.end)}">${g.running ? `<s style="width:${share(g.running.end)}"></s>` : ""}${g.steps.slice(1).map(s => `<u style="left:${share(s.start)}"></u>`).join("")}<div class="vp-bar-content">${artwork(g.r, g.steps[0].target - 1, false)}<span class="vp-bar-arrow" aria-hidden="true">→</span>${levelSquare(g.target, `vp-level-target ${capColor(g.r, g.target)}`, "After upgrade")}<span class="vp-bar-copy"><b>${conflict ? "⚠ " : ""}${esc(g.r.name)}</b><small>${compactTime(g.end-g.start)}</small></span></div><i>${g.target}</i></button>${next && B.linkable(g.steps, next.steps)
+          ? `<button class="vp-seam" data-v="link" data-i="${next.i}" aria-label="${esc(linkLabel(lane, j))}" title="${esc(linkLabel(lane, j))}"
           style="left:calc(var(--day) * ${(next.start-from)/86400});--room:calc(var(--day) * ${Math.min(g.end - g.start, next.end - next.start)/86400})">${linkIcon}</button>` : ""}`;
       }).join("");
       const done = (past.get(lane.name) || []).map((j, k) => {
@@ -1499,8 +1501,9 @@ const Planner = (() => {
     const lane = +i < board.count ? +i + 1 : null, length = g.end - g.start;
     // A group lists when each level is done, and can be taken apart again.
     const more = g.steps.length > 1 || a < b ? `<div class="vp-group">${g.steps.length > 1 ? `<div class="vp-group-steps">${g.steps.map(s =>
-        `<span title="${shortDate(s.start)} – ${shortDate(s.end)}">${levelSquare(s.target, capColor(s.r, s.target), "Level")}${railDate.format(s.end * 1000)}</span>`).join("")}</div>` : ""}
-      ${a < b ? button("link", `${linkIcon} Link ${levelRange([track.bars[a].steps[0], track.bars[b].steps.at(-1)])}`, g.i) : ""}
+        `<span ${s.live ? 'class="vp-now-step"' : ""} title="${s.live ? "In progress, done " : shortDate(s.start) + " – "}${shortDate(s.end)}">${levelSquare(s.target, capColor(s.r, s.target), s.live ? "In progress: level" : "Level")}${railDate.format(s.end * 1000)}</span>`).join("")}</div>` : ""}
+      ${a < b ? button("link", `${linkIcon} Link ${levelRange([track.bars[a].steps[0], track.bars[b].steps.at(-1)])}`, track.bars[b].i) : ""}
+      ${g.running?.r.startedAt ? button("undo-start", "Undo start", g.running.r.started) : ""}
       ${g.steps.length > 1 ? button("split", splitIcon + " Separate", g.i) : ""}</div>` : "";
     const [start, end] = [g.start, g.end].map(t => railDate.format(t * 1000));
     const when = g.live ? `Done ${railWeekday.format(g.end * 1000)}, ${shortDate(g.end)}`
@@ -1508,9 +1511,9 @@ const Planner = (() => {
     showCard(block, `${artwork(g.r, g.steps[0].target - 1, false)}
       <div><strong>${isMerge(g.steps[0]) ? "Merge " : ""}${esc(g.r.name)} <span class="vp-nowrap"><em>→</em> ${g.target}</span></strong>
         <small title="${shortDate(g.start)} – ${shortDate(g.end)}">${when}</small>
-        ${g.live ? "<small>In progress</small>" : `<span class="vp-cost-line">${gameCost(g.cost)}${g.cost.from.map(s => `<small>${esc(s)}</small>`).join("")}</span>`}</div>
+        ${g.live ? "<small>In progress</small>" : `<span class="vp-cost-line">${gameCost(g.cost)}${g.cost.from.map(s => `<small>${esc(s)}</small>`).join("")}${g.running ? `<small>for ${levelRange(g.steps.slice(1))}</small>` : ""}</span>`}</div>
       ${g.live ? g.r.startedAt ? button("undo-start", "Undo start", g.r.started) : ""
-        : lane ? `<span class="vp-over vp-assign"><span aria-hidden="true"><b>B<span class="vp-long">uilder </span>${lane}</b>${glyph('<path d="m7 10 5 5 5-5"/>', 14)}</span><select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select></span>` : ""}
+        : lane && !g.running ? `<span class="vp-over vp-assign"><span aria-hidden="true"><b>B<span class="vp-long">uilder </span>${lane}</b>${glyph('<path d="m7 10 5 5 5-5"/>', 14)}</span><select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select></span>` : ""}
       <span class="vp-tools-row"><button class="vp-tool" data-add-after="${g.r.id}-${g.target}" aria-label="Add an upgrade${lane ? ` to Builder ${lane}` : ""}" title="Add an upgrade${lane ? ` to Builder ${lane}` : ""}">${plusIcon}</button>
         ${g.live ? "" : `<button class="vp-tool" data-v="remove" data-i="${g.i}" aria-label="Remove from plan" title="Remove from plan">${binIcon}</button>`}</span>`, alertStrip(g), more);
     // Anything added from here goes to this bar's builder.
@@ -1556,7 +1559,7 @@ const Planner = (() => {
     board.cards = B.equipment(list);
     for (const c of board.cards) c.warning = planWarning({ missing: list.find(g => g.i === c.indices.at(-1))?.missing });
     const others = list.filter(g => g.r.category !== "equip" || g.blocked || g.status !== "Planned")
-      .filter(g => g.blocked || !g.lead || g.lead === g).map(g => barOf(g.blocked || !g.lead ? [g] : g.steps.filter(s => !s.blocked)));
+      .filter(g => g.blocked || !g.lead || g.lead === g || g.lead.live && g.lead.steps[1] === g).map(g => barOf(g.blocked || !g.lead ? [g] : g.steps.filter(s => !s.blocked)));
     gatherChoices();
     return `<h1 class="vp-sr">Edit plan</h1>
       <div class="vp-planner">${timeline()}${dock()}</div>
@@ -2320,6 +2323,7 @@ const Planner = (() => {
         if (!B.moveCard(plan,board.cards,value.card,value.anchor,value.after)) throw Error("Earlier levels must come first.");
       } else {
         for (const n of value.pins || []) plan[n] = { ...plan[n], lane: value.lane };
+        if (value.loose) delete plan[i].joined;
         B.move(plan, i, value);
       }
     } else if (act === "assign") {
@@ -2334,8 +2338,13 @@ const Planner = (() => {
       const lane = board.lanes.find(l => l.bars.some(b => b.i === i));
       if (!lane) return;
       const at = lane.bars.findIndex(b => b.i === i), [a, b] = stringOf(lane, at), linked = lane.bars.slice(a, b + 1);
-      linked.slice(1).forEach((bar, n) => B.link(plan, linked[n].steps.at(-1).i, bar.i));
-      reopen = i;
+      const own = plan[i];
+      // From the end, as linking to a running upgrade moves the rest up in the plan.
+      for (let n = linked.length - 1; n; n--) {
+        const last = linked[n - 1].steps.at(-1);
+        B.link(plan, last.live ? last : last.i, linked[n].i);
+      }
+      reopen = plan.indexOf(own);
     } else if (act === "remove") {
       const list = goals();
       forecast(visible(), list); // Which level follows which, as the timeline shows it.
@@ -2439,6 +2448,8 @@ const Planner = (() => {
       for (const n of moving) plan[n] = { ...plan[n] };
       const moved = plan[d.i];
       for (const n of pins) plan[n] = { ...plan[n], lane };
+      // The running level can't move, so the rest leaves it behind.
+      if (d.loose) delete moved.joined;
       B.move(plan, d.i, { ...option, lane });
       const list = goals(plan);
       forecast(visible(), list, board.now);
@@ -2448,7 +2459,7 @@ const Planner = (() => {
       if (!best || score < best.score) best = { ...option, score, job };
     }
     if (!best) return;
-    return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins,
+    return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins, loose: d.loose,
       mark: (best.job.start - board.from) / 86400 * day, label: best.job.worker + " · " + shortDate(best.job.start) };
   }
   let drag;
@@ -2500,7 +2511,7 @@ const Planner = (() => {
     if (!source || writing || drag || !e.isPrimary || e.button !== 0) return;
     const i = +source.dataset.drag;
     const d = drag = { source, i, id: e.pointerId, x: e.clientX, y: e.clientY,
-      block: source.closest(".vp-block"), card: source.closest("[data-card]")?.dataset.card,
+      block: source.closest(".vp-block"), loose: source.hasAttribute("data-loose"), card: source.closest("[data-card]")?.dataset.card,
       title: source.getAttribute("aria-label").split(" · ").slice(0,2).join(" · ") };
     d.timer = setTimeout(() => {
       if (drag !== d || !source.isConnected || writing) return stopDrag();
