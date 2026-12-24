@@ -1344,18 +1344,21 @@ const Planner = (() => {
       else date.setTime(origin + i * step * 1000);
       return date.getTime() / 1000;
     };
-    // A seam shows the level done there, where that fits between the name or the seam before and it.
+    // A seam shows the level done there. It fades as the name, which stays in view, slides over it,
+    // and where the seam before leaves too little room.
     const seams = [...scroll.querySelectorAll(".vp-block:has(>u)")].map(bar => ({ copy: $(".vp-bar-content", bar), marks: [...bar.querySelectorAll("u>span")] }));
     function markSeams() {
-      const hidden = seams.map(({ copy, marks }) => {
-        let edge = copy.getBoundingClientRect().right;
+      const shown = seams.map(({ copy, marks }) => {
+        const name = copy.getBoundingClientRect().right;
+        let prior = -Infinity;
         return marks.map(mark => {
-          const { left, right } = mark.getBoundingClientRect(), hide = left < edge;
-          edge = Math.max(edge, right + 6);
-          return hide;
+          const { left, right } = mark.getBoundingClientRect();
+          const show = Math.max(0, Math.min(1, (left - name + 8) / 28, (left - prior) / 8));
+          prior = right + 6;
+          return show.toFixed(2);
         });
       });
-      seams.forEach(({ marks }, i) => marks.forEach((mark, n) => mark.classList.toggle("vp-covered", hidden[i][n])));
+      seams.forEach(({ marks }, i) => marks.forEach((mark, n) => mark.style.setProperty("--show", shown[i][n])));
     }
     function draw() {
       const x = scroll.scrollLeft;

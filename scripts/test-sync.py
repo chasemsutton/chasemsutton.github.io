@@ -103,7 +103,8 @@ try:
             tab(page, "settings/plan")
             select = page.locator("#zoneSel")
             if pick is not None:
-                with page.expect_response(lambda r: r.url.endswith("/account") and r.ok) as told:
+                # Only the request with the choice names `auto`. An ordinary refresh can still be under way.
+                with page.expect_response(lambda r: r.url.endswith("/account") and r.ok and '"auto"' in (r.request.post_data or "")) as told:
                     select.select_option(pick)
                 answer = told.value.json()
             shown = select.evaluate("el => [el.value, el.selectedOptions[0].text]")

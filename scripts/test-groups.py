@@ -213,7 +213,8 @@ try:
             assert abs(bright["x"] - part.bounding_box()["x"]) < 1
             days = (seams[1] - bright["x"]) / bright["width"] * 2
             assert abs(days - 2 - levels["19"]["seconds"] / 86400) < .1, (zoom, days)
-        # Each seam names the level done there, unless the name or the seam before is in the way.
+        # Each seam names the level done there. It fades while the name or the seam before gets close.
+        show = lambda mark: float(mark.evaluate("el => el.style.getPropertyValue('--show')"))
         marks, seen = part.locator("u > .vp-level"), []
         expect(marks).to_have_text(["18", "19"])
         for zoom, x in [("week", 0), ("fit", 0), ("day", 0), ("day", 120), ("day", 240), ("day", 0)]:
@@ -221,17 +222,26 @@ try:
             page.locator(".vp-scroll").evaluate("(el, x) => el.scrollLeft = x", x)
             page.wait_for_timeout(80)
             name = part.locator(".vp-bar-content").bounding_box()
-            room = name["x"] + name["width"]
+            prior = -1e9
             for mark, line in zip(marks.all(), part.locator("u").all()):
                 box, edge = mark.bounding_box(), line.bounding_box()["x"]
                 if not box:  # Too short a bar for more than its picture.
                     assert part.bounding_box()["width"] < 80
                     continue
                 assert 3 < edge - box["x"] - box["width"] < 8, (zoom, x, box, edge)
-                seen.append("vp-covered" not in mark.get_attribute("class"))
-                assert seen[-1] == (box["x"] >= room), (zoom, x, box, room)
-                room = max(room, edge)
-        assert seen[-2:] == [True, True] and False in seen, seen
+                want = max(0, min(1, (box["x"] - name["x"] - name["width"] + 8) / 28, (box["x"] - prior) / 8))
+                seen.append(show(mark))
+                assert abs(seen[-1] - want) < .1, (zoom, x, box, name, seen[-1], want)
+                prior = edge
+        assert seen[-2:] == [1, 1] and 0 in seen, seen
+        # Scrolling slowly under the name dims it bit by bit, and back again.
+        sweep = lambda xs: [page.locator(".vp-scroll").evaluate("""(el, x) => new Promise(done => { el.scrollLeft = x;
+            requestAnimationFrame(() => requestAnimationFrame(() => done(+document.querySelector('.vp-part u>.vp-level').style.getPropertyValue('--show')))); })""", x) for x in xs]
+        there = sweep(range(0, 300, 4))
+        assert there[0] == 1 and there[-1] == 0 and there == sorted(there, reverse=True), there
+        assert len([v for v in there if 0 < v < 1]) >= 5 and max(a - b for a, b in zip(there, there[1:])) < .2, there
+        back = sweep(range(296, -1, -4))
+        assert back == there[::-1], back
         # What is still to pay leaves out the level that is running.
         expect(details.locator(".vp-game-cost")).to_have_attribute("aria-label", f"{levels['19']['cost'] + levels['20']['cost']:,} Gold")
         expect(details).to_contain_text("for levels 19–20")

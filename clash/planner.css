@@ -272,8 +272,7 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp .vp-group-steps .vp-now-step{color:var(--gold)}
 /* Levels grouped in one bar, and the button between bars that could be one group. */
 .vp-block>u{position:absolute;inset-block:0;width:0;max-width:none;padding:0;border-left:1.5px solid #b9843480;overflow:visible;text-decoration:none}
-.vp .vp-block>u>.vp-level{position:absolute;top:50%;right:5px;transform:translateY(-50%);min-width:20px;height:20px;padding:0 2px;border-width:1.5px;border-radius:5px;font-size:12px;opacity:.6;transition:opacity .15s}
-.vp .vp-block>u>.vp-covered{opacity:0}
+.vp .vp-block>u>.vp-level{position:absolute;top:50%;right:5px;transform:translateY(-50%);min-width:20px;height:20px;padding:0 2px;border-width:1.5px;border-radius:5px;font-size:12px;opacity:calc(.6*var(--show,1));transition:opacity .2s linear}
 /* The picture and level stay in view while a long bar scrolls past the names. */
 .vp button.vp-block{overflow:clip}
 .vp-block>.vp-bar-content{position:sticky;left:var(--rail);align-self:flex-start}
