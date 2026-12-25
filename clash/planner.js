@@ -795,10 +795,12 @@ const Planner = (() => {
     a.r.group.localeCompare(b.r.group) || a.r.name.localeCompare(b.r.name) || a.level - b.level;
   // planNext: open the picker once Edit plan is on screen, for a builder or one category.
   // reopen: whose details to show again after its levels were linked or taken apart.
-  let showUnavailable = false, selectedLane = null, planNext = null, reopen = null;
+  // spot: where the picker's upgrades go, if not simply to the end of the plan. `lane` is a builder.
+  // `worker` with `at` is a place in that row, right before or `after` the upgrade `at` names.
+  let showUnavailable = false, spot = null, planNext = null, reopen = null;
   // The level last added stays chosen for the item's other copies.
   let keep = null;
-  const picked = () => board.options.find((p) => optionKey(p) === choice);
+  const picked = () => board.open.find((p) => optionKey(p) === choice);
   // The highest level that can be done now, with this hall, Laboratory and so on as they are.
   function reachable(p) {
     const stands = ({ id, level }) => {
@@ -811,6 +813,27 @@ const Planner = (() => {
     return level;
   }
   const isBuilderJob = p => B.track(p.r) === "Builder" && categoryOf(p.r) !== "equip";
+  const goalKey = g => [g.id, g.target, g.quantity].join();
+  // The bars on either side of the spot, null at the ends of a row.
+  function gap() {
+    if (!spot?.at) return null;
+    for (const lane of board.lanes) {
+      const i = lane.bars.findIndex(b => b.steps.some(s => goalKey(s) === spot.at));
+      if (i >= 0) return { lane, prev: lane.bars[spot.after ? i : i - 1] || null, next: lane.bars[spot.after ? i + 1 : i] || null };
+    }
+    return null;
+  }
+  const where = ({ prev, next }) => spot.after ? `after ${prev.r.name} ${prev.target}` : `before ${next.r.name} ${next.target}`;
+  // Only upgrades with a timer can go between others, each kind in its own row.
+  const inRow = p => !spot?.at || (spot.lane ? isBuilderJob(p) : B.track(p.r) === spot.worker) &&
+    Object.values(catalog[p.r.id].levels).some(l => l.seconds > 0);
+  // When the copy, the hall and the buildings an option needs are ready, as far as the plan knows.
+  function readyAt(p) {
+    const reached = ({ id, level }) => visible().some(r => r.id === id && r.level >= level) ? 0
+      : (board.timers.find(r => r.id === id && r.level + 1 >= level) || board.planned.find(g => g.id === id && g.target === level))?.end || 0;
+    return Math.max(p.after ? p.after.end ?? Infinity : p.ready, ...[...(p.r.hall ? [{ id: M.hallId(builder), level: p.r.hall }] : []),
+      ...M.needs(catalog, { id: p.r.id, builder, target: p.level + 1 })].map(reached));
+  }
   function pickLabel(p) {
     const state = p.unavailable || (p.gate ? `${p.r.unlock ? "Unlocks at" : "After"} ${hallTag(p.gate)}` : p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
       p.r.purchase ? p.r.merge ? "Merge" : "New purchase" : "");
@@ -820,11 +843,13 @@ const Planner = (() => {
       ${state ? `<small class="vp-pick-state">${esc(state)}</small>` : ""}</span>`;
   }
   function gatherChoices() {
-    const choices = new Map();
-    for (const p of board.options) {
-      const key = optionKey(p);
-      if (!choices.has(key)) choices.set(key, { ...p, gate: waitsFor(p.r, p.level + 1) });
-      else choices.get(key).count += p.count;
+    const choices = new Map(), late = new Map();
+    const row = board.options.filter(inRow), by = gap()?.next?.start ?? Infinity;
+    board.open = spot?.at ? row.map(p => ({ ...p, at: readyAt(p) })).sort((a, b) => a.at - b.at) : row;
+    for (const p of board.open) {
+      const key = optionKey(p), list = p.at > by ? late : choices;
+      if (!list.has(key)) list.set(key, { ...p, gate: waitsFor(p.r, p.level + 1) });
+      else list.get(key).count += p.count;
     }
     const entry = r => searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") });
     board.choices = [...choices.values()].map(p => ({ ...p, top: topGroup(p.r), entry: entry(p.r) })).sort(byPickerOrder);
@@ -832,7 +857,12 @@ const Planner = (() => {
     if (!choices.has(choice) && !openPicker()) choice = board.choices.length ? optionKey(board.choices.find(p => !p.gate) || board.choices[0]) : "";
     // Owned items without level data (B.O.B's Hut, Helper Hut) have nothing to pick.
     const listed = r => Object.keys(catalog[r.id]?.levels || {}).length || catalog[r.id]?.note;
-    board.displayChoices = [...board.choices, ...visible().filter(r => listed(r) && !board.choices.some(p => p.r.id === r.id && p.r.level === r.level)).map(r => ({
+    // What isn't ready in time for the spot is only shown on request, or in a search.
+    const waiting = [...late].filter(([key]) => !choices.has(key)).map(([, p]) => ({
+      ...p, gate: 0, top: topGroup(p.r), entry: entry(p.r),
+      unavailable: p.gate ? `After ${hallTag(p.gate)}` : Number.isFinite(p.at) ? `Ready ${railDate.format(p.at * 1000)}` : `Queued to ${p.level}`,
+    }));
+    board.displayChoices = [...board.choices, ...waiting, ...visible().filter(r => listed(r) && inRow({ r }) && ![...board.choices, ...waiting].some(p => p.r.id === r.id && p.r.level === r.level)).map(r => ({
       r, level: r.level, count: r.count, top: topGroup(r),
       unavailable: !r.cap ? "Level data pending" : r.level >= topLevel(r) ? "At cap" : `Queued to ${topLevel(r)}`,
       entry: entry(r),
@@ -878,7 +908,7 @@ const Planner = (() => {
     $(".vp-over>span", foot).innerHTML = levelSquare(target, capColor(p.r, target), "Last level to add");
     $(".vp-cost-line", foot).innerHTML = gameCost({ costs: [...costs] });
     $("small", foot).textContent = [p.level === 0 && p.r.merge && "Merge", seconds ? compactTime(seconds) : "Instant", hall && `after ${hallTag(hall)}`,
-      selectedLane && isBuilderJob(p) && `Builder ${selectedLane}`].filter(Boolean).join(" · ");
+      [spot?.lane && isBuilderJob(p) && `Builder ${spot.lane}`, gap() && where(gap())].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
     $('[data-step="-1"]', foot).disabled = target <= p.level + 1;
     $('[data-step="1"]', foot).disabled = target >= +select.lastElementChild.value;
     const most = $("[data-most]", foot);
@@ -921,15 +951,17 @@ const Planner = (() => {
     };
   }
   // Stays open while upgrades are added. Each one is saved at once, so Done only closes it.
-  function chooseUpgrade(top = "All", category = "", reveal = false) {
+  function chooseUpgrade(top = "", category = "", reveal = false) {
     let all, hallGroup, tops;
     keep = null;
     function gather() {
       all = board.displayChoices;
       // What only a planned hall upgrade allows has its own group, so the others stay short.
       hallGroup = all.some(p => p.gate) ? `After ${hallTag(hallNow() + 1)}` : "";
-      const hasPurchases = all.some(p => p.r.purchase && !p.gate);
-      tops = ["All", ...pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name && !p.gate)), ...(hasPurchases ? [purchaseGroup] : []), ...(hallGroup ? [hallGroup] : [])];
+      const hasPurchases = all.some(p => p.r.purchase && !p.gate && !p.unavailable);
+      const groups = pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name && !p.gate));
+      // One group on its own, as when inserting in the Laboratory, is everything there is.
+      tops = [...(groups.length === 1 ? [] : ["All"]), ...groups, ...(hasPurchases ? [purchaseGroup] : []), ...(hallGroup ? [hallGroup] : [])];
     }
     gather();
     const topLabel = name => name === "Lab" && builder ? "Star Lab" : name;
@@ -938,7 +970,18 @@ const Planner = (() => {
       <div class="vp-groups vp-subgroups" hidden></div>
       <div class="vp-card-tools">${levelLegend()}${columnControl()}</div><div class="vp-options"></div>
       <div class="vp-pick-note" role="status"></div><div id="vp-pick-foot" hidden></div>`);
-    box.onclose = () => { box.remove(); if (picker === box) picker = null; };
+    box.onclose = () => {
+      box.remove();
+      if (picker !== box) return;
+      picker = null;
+      const inserted = spot?.at && box.added;
+      spot = null;
+      if (!inserted || !$(".vp-scroll")) return;
+      // The last upgrade inserted is selected. Bring it into view.
+      const scroll = $(".vp-scroll"), bar = $(".vp-block[aria-pressed=true]", scroll);
+      if (bar && (bar.offsetLeft < scroll.scrollLeft - 30 || bar.offsetLeft > scroll.scrollLeft + scroll.clientWidth - 160))
+        scroll.scrollLeft = Math.max(0, bar.offsetLeft - 60);
+    };
     const field = $("#vp-find",box), results = $(".vp-options",box), subs = $(".vp-subgroups",box);
     // Search shares the title row with Done; the title stays for screen readers.
     const done = $(".vp-title button",box);
@@ -947,12 +990,16 @@ const Planner = (() => {
     done.removeAttribute("aria-label");
     $(".vp-title h2",box).classList.add("vp-sr");
     $(".vp-title",box).insertBefore(field, done);
-    let current = tops.includes(top) ? top : "All", sub = category;
+    let current = tops.includes(top) ? top : tops[0], sub = category;
     applyColumns(results);
     // Lab and pet work can't go to the builder being added to.
-    const drawTops = () => $(".vp-groups",box).innerHTML = tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("");
+    function drawTops() {
+      const row = $(".vp-groups",box);
+      row.hidden = tops.length < 2;
+      row.innerHTML = tops.map(k => `<button data-group-filter="${esc(k)}">${esc(topLabel(k))}</button>`).join("");
+    }
     drawTops();
-    const suits = p => !selectedLane || isBuilderJob(p);
+    const suits = p => !spot?.lane || isBuilderJob(p);
     if (picked() && !suits(picked())) choice = "";
     function showSubs() {
       const seen = new Map();
@@ -967,7 +1014,7 @@ const Planner = (() => {
       const tokens = searchTokens(field.value);
       const showPurchases = current === purchaseGroup;
       let matches = all.filter(p => hallGroup && current === hallGroup ? p.gate && (!sub || p.top === sub) :
-        p.gate ? tokens.length && current === "All" :
+        p.gate ? tokens.length && current === tops[0] :
         showPurchases ? p.r.purchase : current === "All" || p.top === current && (!sub || subKey(p.r) === sub));
       if (tokens.length) {
         const scores = matches.map(p => ({ p, score: searchScore(p.entry,tokens) }));
@@ -983,11 +1030,11 @@ const Planner = (() => {
       // Keep the chosen upgrade among the ones on show.
       const open = matches.filter(p => !p.unavailable);
       if (!open.some(p => optionKey(p) === choice)) choice = open.length && !added ? optionKey(open.find(suits) || open[0]) : "";
-      const toggle = hidden ? `<button class="vp-show-unavailable" data-show-unavailable>${showUnavailable ? "Hide" : "Show"} ${hidden} maxed or queued</button>` : "";
+      const toggle = hidden ? `<button class="vp-show-unavailable" data-show-unavailable>${showUnavailable ? "Hide" : "Show"} ${hidden} ${spot?.at ? "that can’t go here" : "maxed or queued"}</button>` : "";
       const top = results.scrollTop, rails = new Map([...results.querySelectorAll(".vp-hero-rail")].map(el => [el.ariaLabel, el.scrollLeft]));
       keepPictures(results, (cardGroups(matches, (p, placement) => `<button class="vp-pick-card" data-option="${optionKey(p)}" aria-pressed="${choice === optionKey(p)}" ${placement} ${p.unavailable ? "disabled" : ""}>${pickLabel(p)}</button>`,
         p => showPurchases ? purchaseGroup : p.r.group,
-        !tokens.length) || note(hidden ? "Everything here is maxed or queued." : "No matching upgrades at this hall level.")) + toggle);
+        !tokens.length) || note(spot?.at ? `Nothing ${tokens.length ? "matching" : "else"} can go here.` : hidden ? "Everything here is maxed or queued." : "No matching upgrades at this hall level.")) + toggle);
       results.scrollTop = added ? top : 0;
       if (added) for (const el of results.querySelectorAll(".vp-hero-rail")) el.scrollLeft = rails.get(el.ariaLabel) || 0;
       drawFoot();
@@ -997,11 +1044,11 @@ const Planner = (() => {
       const before = tops.join();
       gather();
       if (tops.join() !== before) drawTops();
-      if (!tops.includes(current)) { current = "All"; sub = ""; }
+      if (!tops.includes(current)) { current = tops[0]; sub = ""; }
       filterOptions(true);
       ($("[data-v=queue]",box) || done).focus({ preventScroll: true });
     };
-    field.oninput = () => { current = "All"; sub = ""; filterOptions(); };
+    field.oninput = () => { current = tops[0]; sub = ""; filterOptions(); };
     // Without preventDefault the same press could also tap Add.
     field.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("[data-v=queue]",box)?.focus(); } };
     box.onchange = e => { if (e.target.id === "vp-through") setThrough(+e.target.value); };
@@ -1270,7 +1317,6 @@ const Planner = (() => {
     const lines = lanes.map((lane, i) => {
       const free = lane.jobs.at(-1)?.end;
       const availability = free ? railDate.format(free * 1000) : "Free now";
-      lane.bars = B.bars(lane.jobs).map(barOf);
       const bars = lane.bars.map((g, j) => {
         g.conflicts = [...new Set(g.steps.flatMap(s => B.conflicts(s,events).map(e => e.name)))];
         const warning = planWarning(g), conflict = g.conflicts.length || warning, next = lane.bars[j + 1];
@@ -1419,8 +1465,9 @@ const Planner = (() => {
       restore = null;
       draw();
       markSeams();
+      placePins();
     }
-    scroll.onscroll = () => { draw(); markSeams(); };
+    scroll.onscroll = () => { draw(); markSeams(); placePins(); };
     // Keep the time under the fingers fixed while changing pixels per day.
     // Reuse the canvas so a pinch never replaces the active touch targets.
     scaleChart = (nextDay, clientX, focalTime) => {
@@ -1480,8 +1527,8 @@ const Planner = (() => {
       <small>${esc(finishedWhen(j.e))}</small><small>${j.e.planned ? "From your plan" : "Not in your plan"}</small></div>`);
   }
   function closeCard() {
-    selectedLane = null;
     $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
+    $(".vp-insert")?.remove();
     $("#vp-inspect").hidden = true;
     $("#vp-inspect").innerHTML = "";
   }
@@ -1531,10 +1578,35 @@ const Planner = (() => {
         ${g.live ? "<small>In progress</small>" : `<span class="vp-cost-line">${gameCost(g.cost)}${g.cost.from.map(s => `<small>${esc(s)}</small>`).join("")}${g.running ? `<small>for ${levelRange(g.steps.slice(1))}</small>` : ""}</span>`}</div>
       ${g.live ? g.r.startedAt ? button("undo-start", "Undo start", g.r.started) : ""
         : lane && !g.running ? `<span class="vp-over vp-assign"><span aria-hidden="true"><b>B<span class="vp-long">uilder </span>${lane}</b>${glyph('<path d="m7 10 5 5 5-5"/>', 14)}</span><select data-lane="${g.i}" aria-label="Assign upgrade">${laneOptions(g.lane)}</select></span>` : ""}
-      <span class="vp-tools-row"><button class="vp-tool" data-add-after="${g.r.id}-${g.target}" aria-label="Add an upgrade${lane ? ` to Builder ${lane}` : ""}" title="Add an upgrade${lane ? ` to Builder ${lane}` : ""}">${plusIcon}</button>
-        ${g.live ? "" : `<button class="vp-tool" data-v="remove" data-i="${g.i}" aria-label="Remove from plan" title="Remove from plan">${binIcon}</button>`}</span>`, alertStrip(g), more);
-    // Anything added from here goes to this bar's builder.
-    selectedLane = $("#vp-inspect").hidden ? null : lane;
+      ${g.live ? "" : `<button class="vp-tool" data-v="remove" data-i="${g.i}" aria-label="Remove from plan" title="Remove from plan">${binIcon}</button>`}`, alertStrip(g), more);
+    if ($("#vp-inspect").hidden) return;
+    // A + at each end of the bar. Nothing can go before what is running, or before the rest of
+    // a group whose first level has just finished.
+    const pin = side => `<button data-insert="${side}" aria-label="Insert an upgrade ${side} ${esc(g.r.name)} ${g.target}" title="Insert an upgrade ${side} this one"><i>${plusIcon}</i></button>`;
+    const { left, width } = block.style;
+    const first = g.live || g.running || g.behind;
+    block.insertAdjacentHTML("afterend", `<span class="vp-insert${first ? " vp-first" : ""}" style="left:calc(${left} - var(--pin));width:calc(${width} + 2*var(--pin))">${first ? "" : pin("before")}${pin("after")}</span>`);
+    placePins();
+    // Make room for the second + when the bar ends right at the edge.
+    const scroll = $(".vp-scroll"), over = block.getBoundingClientRect().right + 32 - scroll.getBoundingClientRect().right;
+    if (over > 0 && over < 34) scroll.scrollBy({ left: over, behavior: "smooth" });
+  }
+  // While its end of the bar is out of view, a + waits at the edge and points that way.
+  function placePins() {
+    const pins = document.querySelectorAll("[data-insert]");
+    if (!pins.length) return;
+    const bar = $(".vp-block[aria-pressed=true]").getBoundingClientRect(), scroll = $(".vp-scroll");
+    const from = $(".vp-label", scroll).getBoundingClientRect().right, to = scroll.getBoundingClientRect().right;
+    for (const pin of pins) pin.classList.toggle("vp-away", pin.dataset.insert === "before" ? bar.left < from - 2 : bar.right > to + 2);
+  }
+  // Open the picker for the place next to the selected bar. After it, start with its next level.
+  function insertBeside(side) {
+    const [i, j] = $(".vp-block[aria-pressed=true]").dataset.block.split("-"), track = board.lanes[i], g = track.bars[j], after = side === "after";
+    spot = { worker: track.name, lane: +i < board.count ? +i + 1 : null, at: goalKey(after ? g.steps.at(-1) : g.steps[0]), after };
+    gatherChoices();
+    const next = after && board.choices.find(p => p.r.id === g.r.id && p.level === g.target);
+    choice = next ? optionKey(next) : "";
+    chooseUpgrade("", "", !!next);
   }
   // What the plan needs in a chosen stretch of days, beside its full cost.
   const needRanges = { today: ["Today", "today"], tomorrow: ["Tomorrow", "tomorrow"], week: ["1 week", "in 1 week"] };
@@ -1563,7 +1635,6 @@ const Planner = (() => {
       <div class="vp-resource-foot"><span><b>${fmt(starting.length)}</b> start${starting.length === 1 ? "s" : ""} ${when}</span><span><b>${fmt(planned.length)}</b> upgrade${planned.length === 1 ? "" : "s"} in plan</span></div></section>`;
   }
   function plan() {
-    selectedLane = null;
     const list = goals();
     board = forecast(visible(), list);
     if (!board.count) return note("No Builder Base in this export.");
@@ -1572,6 +1643,7 @@ const Planner = (() => {
     for (const name of board.past.keys())
       if (board.past.get(name).length && !board.lanes.some(l => l.name === name)) board.lanes.push({ name, jobs: [] });
     board.from = Math.max(since, Math.min(board.now, ...[...board.past.values()].flat().map(j => j.start)));
+    for (const lane of board.lanes) lane.bars = B.bars(lane.jobs).map(barOf);
     board.planned = list.filter(g => g.status === "Planned");
     board.cards = B.equipment(list);
     for (const c of board.cards) c.warning = planWarning({ missing: list.find(g => g.i === c.indices.at(-1))?.missing });
@@ -1584,7 +1656,7 @@ const Planner = (() => {
       ${gearQueue()}
       ${others.length ? `<details class="vp-panel vp-all"><summary>Other upgrades (${others.length})</summary>
         ${others.map(g => goalRow(g,true)).join("")}</details>` : ""}
-      ${note(`Tap a bar for details, or hold it for half a second to move it. Pinch to zoom, and scroll sideways for ${board.from < board.now ? "finished upgrades and " : ""}later dates. Red bars need something that isn’t ready at the planned start.`)}
+      ${note(`Tap a bar for its details and to insert upgrades before or after it, or hold it for half a second to move it. Pinch to zoom, and scroll sideways for ${board.from < board.now ? "finished upgrades and " : ""}later dates. Red bars need something that isn’t ready at the planned start.`)}
       ${note(`Dates and costs are a forecast from your ${dates(current().timestamp)} export. Costs and times count the Gold Pass and events on at each upgrade’s start. Builder numbers are planning slots. Import again to confirm progress.`)}`;
   }
   /* My plan → Progress: what the plan has done, what it is doing and what is left. */
@@ -2234,8 +2306,8 @@ const Planner = (() => {
     for (const box of document.querySelectorAll(".vp-month[open]")) fillMonth(box);
     // Coming from an overview card, pick straight away for that builder.
     if (planNext && $("#vp-pick")) {
-      selectedLane = +planNext.worker?.match(/^Builder (\d+)$/)?.[1] || null;
-      if (selectedLane > board.count) selectedLane = null;
+      const lane = +planNext.worker?.match(/^Builder (\d+)$/)?.[1];
+      spot = lane <= board.count ? { lane } : null;
       if (board.displayChoices.length) chooseUpgrade(...(planNext.view || (planNext.worker === "Pet House" ? ["Heroes", "pets"] : planNext.worker.startsWith("Builder") ? ["Buildings"] : ["Lab"])));
     }
     planNext = null;
@@ -2322,9 +2394,10 @@ const Planner = (() => {
     } else if (act === "queue") {
       const input = picked(), through = +$("#vp-through")?.value;
       if (!input || !through) return;
-      const lane = selectedLane && isBuilderJob(input) ? selectedLane : undefined;
-      const steps = B.chain(rows, plan, input, through, lane);
+      const lane = spot?.lane && isBuilderJob(input) ? spot.lane : undefined;
+      const steps = B.chain(rows, plan, input, through, lane), place = gap();
       plan.push(...steps);
+      const landed = place && insertSteps(plan, steps, place, lane);
       // Next comes another copy, from this card and then from ones at other levels, still up to
       // the same level. After the last copy nothing is chosen, so one tap too many adds nothing.
       const { id } = input.r, again = keep?.id === id && keep.through === through;
@@ -2334,7 +2407,8 @@ const Planner = (() => {
       choice = copy ? optionKey(copy) : again ? "" : optionKey({ r: input.r, level: through });
       const before = picker?.added || 0;
       if (picker) picker.added = before + steps.length;
-      toast(`${input.r.name} queued through level ${through}${lane ? " on Builder " + lane : ""}${before ? ` · ${before + steps.length} added` : ""}`);
+      toast((landed ? `${input.r.name} ${levelRange(steps)} added ${landed}` : `${input.r.name} queued through level ${through}${lane ? " on Builder " + lane : ""}`) +
+        (before ? ` · ${before + steps.length} added` : ""));
     } else if (act === "move") {
       if (value.card != null) {
         if (!B.moveCard(plan,board.cards,value.card,value.anchor,value.after)) throw Error("Earlier levels must come first.");
@@ -2407,6 +2481,81 @@ const Planner = (() => {
       for (const control of controls) control.disabled = false;
     }
   }
+  // Where in the plan an upgrade goes to come between two others, by their places in `source`.
+  // Timeline order is not priority order, so "before the next bar" can jump ahead of the
+  // previous one too. Try both and keep the one that starts closest to `want`.
+  function squeeze(source, i, { prev = null, next = null, worker, lane, want, loose }) {
+    const options = [
+      next !== null && { anchor: next, after: false },
+      prev !== null && { anchor: prev, after: true },
+      next === null && prev === null && { anchor: null, after: true },
+    ].filter(Boolean);
+    // Auto-assigned neighbors stay on this builder, so the gap you chose keeps its shape.
+    const pins = lane ? [prev, next].filter(n => n !== null).flatMap(n => B.group(source, n)).filter(n => !source[n].lane) : [];
+    const moving = B.group(source, i);
+    let best;
+    for (const option of options) {
+      const plan = source.slice();
+      for (const n of moving) plan[n] = { ...plan[n] };
+      const moved = plan[i];
+      for (const n of pins) plan[n] = { ...plan[n], lane };
+      // The running level can't move, so the rest leaves it behind.
+      if (loose) delete moved.joined;
+      B.move(plan, i, { ...option, lane });
+      const list = goals(plan);
+      forecast(visible(), list, board.now);
+      const job = list.find((g) => g.i === plan.indexOf(moved));
+      if (!job?.start) continue;
+      const score = (job.worker === worker ? 0 : 1e12) + Math.abs(job.start - want);
+      if (!best || score < best.score) best = { ...option, score, job, list };
+    }
+    return best && { ...best, pins };
+  }
+  // Move upgrades just added to the end of the plan into the gap the picker was opened for.
+  // Returns where they went, for the message.
+  function insertSteps(plan, steps, { lane: row, prev, next }, lane) {
+    const timed = steps.find(s => catalog[s.id].levels[s.target].seconds > 0);
+    if (!timed) return "";
+    const want = prev?.end ?? board.now, i = plan.indexOf(timed);
+    const best = squeeze(plan, i, { prev: prev?.live ? null : prev?.i, next: next?.i, worker: row.name, lane, want });
+    if (!best) return "";
+    for (const n of best.pins) plan[n].lane = lane;
+    // If the place doesn't hold, upgrades for later give way by following it in the plan. The same
+    // upgrade could take this copy, as copies are alike, and leave its own that isn't ready yet.
+    // Others in that row could keep a time this one is too long to fit in front of.
+    const order = plan.slice(), entries = list => list.map(g => plan[g.i]);
+    const same = entries(board.planned.filter(g => g.id === timed.id && g.target === timed.target && g.start > want));
+    const later = entries(next ? row.bars.slice(row.bars.indexOf(next)) : []);
+    const there = job => job?.worker === row.name && job.start >= want && !(job.start > next?.start);
+    let placed;
+    for (const yielding of [[], same, later, [...new Set([...later, ...same])]]) {
+      if (placed && !yielding.length) continue;
+      plan.splice(0, plan.length, ...order);
+      B.move(plan, i, { anchor: best.anchor, after: best.after, lane });
+      let last = timed;
+      for (const g of yielding) {
+        B.move(plan, plan.indexOf(g), { anchor: plan.indexOf(last), after: true });
+        last = g;
+      }
+      const list = goals(plan);
+      forecast(visible(), list, board.now);
+      const job = list.find(g => g.i === plan.indexOf(timed)), found = there(job);
+      if (found || !placed) placed = { job, list, found, plan: plan.slice() };
+      if (found) break;
+    }
+    plan.splice(0, plan.length, ...placed.plan);
+    const { job, list, found } = placed;
+    const text = `${found ? where({ prev, next }) + ", starting" : "and starts"} ${shortDate(job.start)}`;
+    // Whatever is added next follows these, up to the first level that has to wait.
+    let last = job;
+    for (const s of steps.slice(steps.indexOf(timed) + 1)) {
+      const g = list.find(g => goalKey(g) === goalKey(s));
+      if (g?.start === last.end) last = g;
+    }
+    spot = { ...spot, at: goalKey(last), after: true };
+    reopen = plan.indexOf(timed);
+    return text;
+  }
   // Drops change queue priority and assignment. The scheduler still owns
   // start times, including timers and prerequisites on other builders.
   function dropTarget(d) {
@@ -2447,36 +2596,11 @@ const Planner = (() => {
     const lane = to < board.count ? to + 1 : null;
     // Recalculate only when crossing into a different insertion slot.
     if (d.drop?.el === el && d.drop.prev === prev && d.drop.next === next) return d.drop;
-    // Timeline order is not priority order, so "before the next bar" can jump ahead of
-    // the previous one too. Try both placements and keep the one that starts where the
-    // finger is: right after the previous bar, or now when there is none.
+    // Start where the finger is: right after the previous bar, or now when there is none.
     const want = prev ? timeAt(prev.getBoundingClientRect().right) : Math.max(board.now, timeAt(d.x) - 3600);
-    const options = [
-      next && { anchor: +next.dataset.drag, after: false },
-      prev && { anchor: +prev.dataset.drag, after: true },
-      !next && !prev && { anchor: null, after: true },
-    ].filter(Boolean);
-    // Auto-assigned neighbors stay on this builder, so the gap you chose keeps its shape.
-    const pins = lane ? [prev, next].filter(Boolean).flatMap((bar) => B.group(active.plan, +bar.dataset.drag)).filter((n) => !active.plan[n].lane) : [];
-    const moving = B.group(active.plan, d.i);
-    let best;
-    for (const option of options) {
-      const plan = active.plan.slice();
-      for (const n of moving) plan[n] = { ...plan[n] };
-      const moved = plan[d.i];
-      for (const n of pins) plan[n] = { ...plan[n], lane };
-      // The running level can't move, so the rest leaves it behind.
-      if (d.loose) delete moved.joined;
-      B.move(plan, d.i, { ...option, lane });
-      const list = goals(plan);
-      forecast(visible(), list, board.now);
-      const job = list.find((g) => g.i === plan.indexOf(moved));
-      if (!job?.start) continue;
-      const score = (job.worker === board.lanes[to].name ? 0 : 1e12) + Math.abs(job.start - want);
-      if (!best || score < best.score) best = { ...option, score, job };
-    }
+    const best = squeeze(active.plan, d.i, { prev: prev && +prev.dataset.drag, next: next && +next.dataset.drag, worker: board.lanes[to].name, lane, want, loose: d.loose });
     if (!best) return;
-    return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins, loose: d.loose,
+    return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins: best.pins, loose: d.loose,
       mark: (best.job.start - board.from) / 86400 * day, label: best.job.worker + " · " + shortDate(best.job.start) };
   }
   let drag;
@@ -2614,19 +2738,23 @@ const Planner = (() => {
   });
   document.addEventListener("click", (e) => {
     if (e.target.closest("#vp-pick")) {
-      selectedLane = null;
+      spot = null;
+      gatherChoices();
       return chooseUpgrade();
     }
     if (e.target.closest("[data-close-card]")) return closeCard();
-    // From a bar, start with its next level. From a missing building, start with that building.
-    const next = e.target.closest("[data-add-after],[data-need]");
-    if (next) {
-      const [id, level] = (next.dataset.addAfter || next.dataset.need).split("-").map(Number);
-      const fits = board.choices.filter(p => p.r.id === id && !p.gate && (next.dataset.need ? p.level < level : p.level === level));
-      if (next.dataset.need && !fits.length) return toast(next.title + " isn’t something you can add to the plan now");
-      if (next.dataset.need) selectedLane = null;
-      choice = fits.length ? optionKey(fits.at(-1)) : "";
-      return chooseUpgrade("All", "", fits.length > 0);
+    const pin = e.target.closest("[data-insert]");
+    if (pin) return insertBeside(pin.dataset.insert);
+    // From a missing building, start with that building.
+    const need = e.target.closest("[data-need]");
+    if (need) {
+      const [id, level] = need.dataset.need.split("-").map(Number);
+      spot = null;
+      gatherChoices();
+      const fits = board.choices.filter(p => p.r.id === id && !p.gate && p.level < level);
+      if (!fits.length) return toast(need.title + " isn’t something you can add to the plan now");
+      choice = optionKey(fits.at(-1));
+      return chooseUpgrade("", "", true);
     }
     const range = e.target.closest("[data-need-range]");
     if (range) {

@@ -17,6 +17,7 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
+ThreadingHTTPServer.request_queue_size = 64
 server = ThreadingHTTPServer(("127.0.0.1", 8795), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
@@ -482,12 +483,12 @@ try:
             }'''), width
         page.set_viewport_size({"width": 402, "height": 874})
         page.click(".vp-pick-done")
-        # + on a bar offers its next level and sends it to the same builder.
+        # The + after a bar offers its next level and sends it to the same builder.
         page.click('[data-zoom="fit"]')
         lane = page.locator('[data-track]').filter(has=page.locator('.vp-live[aria-label^="Archer Tower → 20"]'))
         planned = lane.locator('[data-drag]').count()
         lane.locator('.vp-live').click()
-        page.click('[data-add-after]')
+        page.click('[data-insert=after]')
         expect(foot).to_contain_text('Archer Tower')
         expect(foot).to_contain_text(lane.locator('.vp-label b').inner_text())
         expect(page.locator('#vp-through')).to_have_value('21')
@@ -495,6 +496,7 @@ try:
         page.click('.vp-pick-done')
         expect(lane.locator('[data-drag][aria-label^="Archer Tower → 21"]')).to_have_count(1)
         expect(lane.locator('[data-drag]')).to_have_count(planned + 1)
+        page.click('[data-close-card]')  # The new bar is selected.
         # Details and page fit at every width, with every control in reach.
         for width in [320, 360, 402, 768, 1280]:
             page.set_viewport_size({"width": width, "height": 874})

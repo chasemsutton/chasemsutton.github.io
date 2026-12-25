@@ -158,13 +158,14 @@ try:
 
         # Adding the next level on its own can be linked to the group before it. Removing a group takes it whole.
         group.first.click()
-        page.click("[data-add-after]")
+        page.click("[data-insert=after]")
         expect(through).to_have_value("20")
         add.click()
         page.click(".vp-pick-done")
-        # It runs after the second group in that row. Copies are alike, so it can join that one.
+        # It goes right after that group, before the other one, and is selected.
         expect(seam).to_have_count(1)
-        group.nth(1).click()
+        expect(cannons.nth(1)).to_have_attribute("aria-pressed", "true")
+        group.first.click()
         expect(details.locator('[data-v="link"]')).to_have_text("Link levels 18–20")
         details.locator('[data-v="link"]').click()
         expect(page.locator('.vp-block[title*="3 levels"]')).to_have_count(1)

@@ -18,6 +18,7 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
+ThreadingHTTPServer.request_queue_size = 64
 server = ThreadingHTTPServer(("127.0.0.1", 8794), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:

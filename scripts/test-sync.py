@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHOTS = os.getenv("PLANNER_SCREENSHOTS")
 URL = "http://localhost:8792/#/village"
 SimpleHTTPRequestHandler.log_message = lambda *args: None
+ThreadingHTTPServer.request_queue_size = 64
 server = ThreadingHTTPServer(("127.0.0.1", 8792), partial(SimpleHTTPRequestHandler, directory=str(ROOT / "clash")))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 now = int(time.time())

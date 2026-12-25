@@ -19,6 +19,7 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
+ThreadingHTTPServer.request_queue_size = 64
 server = ThreadingHTTPServer(("127.0.0.1", 8798), partial(Handler, directory=str(ROOT / "clash")))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
