@@ -156,7 +156,8 @@ globalThis.VillageArchive = (() => {
   // and what that export couldn't say: builder numbers, starts, boosts and the plan.
   const waiting = (raw, before, { seats, started, boosts, plan, journey }) => ({
     exports: H.pack(before ? [raw, before] : [raw]), seats, started, boosts, running: journey?.running || [],
-    plan: plan.map(({ id, builder, target, quantity }) => ({ id, builder, target, quantity })),
+    plan: plan.map(({ id, builder, target, quantity, mergedBefore }) => ({ id, builder, target, quantity,
+      ...(mergedBefore !== undefined && { mergedBefore }) })),
   });
   // Files uploads that waited, exactly as if each had been filed when it came. The browser does
   // the same to show them early. `store` comes back including the result.

@@ -47,15 +47,24 @@ globalThis.VillageJourney = (() => {
 
   const same = (a, b) => a.id === b.id && a.builder === b.builder;
   // An export's rows by item, with how many copies are at each level.
-  function flatten(raw) {
+  function flatten(raw, catalog) {
     const items = new Map();
+    const add = (group, id, level, count, end, spent = false) => {
+      const builder = group.endsWith("2"), key = id + (builder ? "b" : "");
+      if (!items.has(key)) items.set(key, { id, builder, group, rows: [], levels: {}, spent: 0 });
+      const item = items.get(key);
+      item.rows.push({ id, builder, level, count, end });
+      item.levels[level] = (item.levels[level] || 0) + count;
+      if (spent) item.spent += count;
+    };
     for (const group of M.groups) for (const x of raw[group] || []) {
       if (x.lvl == null) continue;
-      const builder = group.endsWith("2"), key = x.data + (builder ? "b" : "");
-      if (!items.has(key)) items.set(key, { id: x.data, builder, group, rows: [], levels: {} });
-      const item = items.get(key), count = x.cnt || 1;
-      item.rows.push({ id: x.data, builder, level: x.lvl, count, end: x.timer == null ? null : raw.timestamp + x.timer });
-      item.levels[x.lvl] = (item.levels[x.lvl] || 0) + count;
+      const count = x.cnt || 1, end = x.timer == null ? null : raw.timestamp + x.timer;
+      add(group, x.data, x.lvl, count, end);
+      // A level-zero merge has already spent its ingredients. Carry them on
+      // both sides of the comparison, even when the last standalone copy went.
+      if (x.lvl || end) for (const input of catalog[x.data]?.merge || [])
+        add(group, input.id, input.level, count * input.count, null, true);
     }
     return items;
   }
@@ -63,16 +72,11 @@ globalThis.VillageJourney = (() => {
 
   // Exports list levels, not finishes. Compare how many copies reached each level.
   function between(before, after, raw, stamp, done, plan, catalog) {
-    const log = [], consumed = [], rowsOf = key => before.get(key)?.rows || [];
+    const log = [];
     for (const [key, r] of after) {
-      const merge = catalog[r.id]?.merge, gained = merge ? reached(r.rows, 1) - reached(rowsOf(key), 1) : 0;
-      if (gained > 0) for (const input of merge)
-        consumed.push({ id: input.id, builder: r.builder, level: input.level, count: input.count * gained });
-    }
-    for (const [key, r] of after) {
-      const used = consumed.filter(x => same(x, r));
-      if (!used.length && JSON.stringify(r.levels) === JSON.stringify(before.get(key)?.levels)) continue;
-      const unit = catalog[r.id], now = [...r.rows, ...used], old = rowsOf(key).slice();
+      const prior = before.get(key);
+      if (JSON.stringify(r.levels) === JSON.stringify(prior?.levels)) continue;
+      const unit = catalog[r.id], now = r.rows, old = prior?.rows.slice() || [];
       // A newly unlocked unit, or a section missing from the older export, isn't an upgrade.
       let fresh = M.total(now) - M.total(old);
       if (!unit?.limits || !(r.group in raw))
@@ -88,7 +92,11 @@ globalThis.VillageJourney = (() => {
         const had = reached(old, target), have = reached(now, target);
         if (!level || have <= had) continue;
         let left = have - had;
-        let planned = plan.filter(g => same(g, r) && g.target === target && g.quantity > had && g.quantity <= have).length;
+        let planned = plan.filter(g => {
+          if (!same(g, r) || g.target !== target) return false;
+          const quantity = g.quantity + (g.mergedBefore ?? prior?.spent ?? 0);
+          return quantity > had && quantity <= have;
+        }).length;
         const base = { id: r.id, builder: r.builder, target };
         const mark = () => planned > 0 && planned-- ? { planned: 1 } : {};
         for (const run of done.filter(x => same(x, r) && x.level === target - 1).sort((a, b) => a.end - b.end).slice(0, left)) {
@@ -110,7 +118,7 @@ globalThis.VillageJourney = (() => {
     const log = [];
     let rows, last;
     for (const raw of exports.slice().sort((a, b) => a.timestamp - b.timestamp)) {
-      const next = flatten(raw), pool = runs, stamp = raw.timestamp;
+      const next = flatten(raw, catalog), pool = runs, stamp = raw.timestamp;
       runs = [...next.values()].flatMap(x => x.rows).filter(r => r.end).flatMap(r => Array.from({ length: r.count }, () => r)).map(r => {
         // Boosts only shorten a timer. A later finish means another copy was started.
         const old = pool.filter(x => same(x, r) && x.level === r.level && r.end <= x.end + 600)

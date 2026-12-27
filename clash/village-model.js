@@ -51,6 +51,7 @@ globalThis.VillageModel = (() => {
           !integer(g?.id, 1, 999999999) ||
           !integer(g.target, 1, 999) ||
           !integer(g.quantity, 1, 10000) ||
+          (g.mergedBefore !== undefined && !integer(g.mergedBefore, 0, 10000)) ||
           (g.lane !== undefined && !integer(g.lane, 1, g.builder ? 3 : 6)) ||
           (g.source !== undefined && !integer(g.source, 1, 10000)) ||
           typeof g.builder !== "boolean",
@@ -58,8 +59,8 @@ globalThis.VillageModel = (() => {
     )
       throw Error("Invalid plan or more than 1,000 entries.");
     return plan.filter((g) => !camp(g.id) || g.target === 1)
-      .map(({ id, target, quantity, builder, lane, source, joined }) => ({
-        id, target, quantity, builder, ...(lane && { lane }), ...(source && { source }),
+      .map(({ id, target, quantity, builder, lane, source, joined, mergedBefore }) => ({
+        id, target, quantity, builder, ...(mergedBefore !== undefined && { mergedBefore }), ...(lane && { lane }), ...(source && { source }),
         ...(source && joined === true && { joined }),
       }));
   }
@@ -88,7 +89,9 @@ globalThis.VillageModel = (() => {
     const after = camp(id) && level ? undefined : unit.levels?.[level + 1];
     return {
       id, full, name: full.split("/")[0], category: unit.category, group: unit.group || group,
-      hero: unit.hero, rarity: unit.rarity, builder, level, merge: unit.merge,
+      hero: unit.hero, rarity: unit.rarity, builder, level,
+      merge: unit.merge?.map(input => ({ ...input, maxCopies: Math.max(0, ...Object.values(catalog[input.id]?.limits || {})) })),
+      ingredient: lists(catalog).ingredients.has(id),
       image: unit.images?.[level] || unit.image,
       cap: capOf(id, unit.levels, needed, hall),
       gameCap: capOf(id, unit.levels, needed),
@@ -214,6 +217,7 @@ globalThis.VillageModel = (() => {
   // The parts of the catalog with shop limits, and the ones halls open up.
   const listed = new WeakMap();
   const lists = catalog => listed.get(catalog) || listed.set(catalog, {
+    ingredients: new Set(Object.values(catalog).flatMap(u => (u.merge || []).map(x => x.id))),
     sold: Object.entries(catalog).filter(([, unit]) => unit.limits),
     opened: Object.entries(catalog).filter(([, unit]) => unlockable.includes(unit.category)),
   }).get(catalog);
@@ -332,9 +336,36 @@ globalThis.VillageModel = (() => {
       .filter(([key, seconds]) => key.includes("cooldown") && integer(seconds, 1, 31536000))
       .map(([key, seconds]) => [key, stamp + seconds]);
   }
-  function progress(rows, g) {
+  // A merge spends its inputs when construction starts. Keep credit for their
+  // levels, without putting the spent defenses back in the scheduler's pool.
+  // Older plans numbered only standalone copies. Credit only the shortfall
+  // implied by their highest copy number, leaving remaining copies upgradeable.
+  function mergeBase(rows, plan, id, builder) {
+    const goals = plan.filter(g => g.id === id && g.builder === builder);
+    const known = goals.find(g => g.mergedBefore !== undefined);
+    if (known) return known.mergedBefore;
+    const used = mergedCount(rows, id, builder, 1);
+    let left = total(rows.filter(r => r.id === id && r.builder === builder && !r.purchase));
+    // A legacy placement can be for a copy that isn't unlocked yet. Leave
+    // room for it instead of crediting it to a merge that predates the plan.
+    if (used && goals.some(g => g.target === 1)) {
+      const input = rows.flatMap(r => r.merge || []).find(x => x.id === id);
+      left = Math.max(left, (input?.maxCopies || 0) - used);
+    }
+    const highest = Math.max(left, ...goals.map(g => g.quantity));
+    return Math.max(0, used - (highest - left));
+  }
+  function mergedCount(rows, id, builder, target) {
+    let count = 0;
+    for (const r of rows) if (r.merge && r.builder === builder && (r.level || r.end))
+      for (const input of r.merge) if (input.id === id && input.level >= target) count += r.count * input.count;
+    return count;
+  }
+  function progress(rows, g, plan = [g]) {
     const same = rows.filter((r) => r.id === g.id && r.builder === g.builder);
-    const have = total(same.filter((r) => r.level >= g.target));
+    const used = mergedCount(rows, g.id, g.builder, g.target);
+    const credit = used ? Math.max(0, used - (g.mergedBefore ?? mergeBase(rows, plan, g.id, g.builder))) : 0;
+    const have = total(same.filter((r) => r.level >= g.target)) + credit;
     const busy = total(same.filter((r) => r.level === g.target - 1 && r.end));
     return {
       have,
@@ -344,7 +375,8 @@ globalThis.VillageModel = (() => {
   }
   function candidate(rows, plan, r) {
     if (!r.next || r.end) return null;
-    const g = { id: r.id, builder: r.builder, target: r.level + 1 },
+    const g = { id: r.id, builder: r.builder, target: r.level + 1,
+      ...(r.ingredient && { mergedBefore: mergeBase(rows, plan, r.id, r.builder) }) },
       { have, busy } = progress(rows, g);
     const prior = plan.filter((x) => x.id === g.id && x.builder === g.builder && x.target === g.target);
     const quantity = Math.max(have + busy, ...prior.map((x) => x.quantity)) + 1;
@@ -403,5 +435,5 @@ globalThis.VillageModel = (() => {
   }
   return { groups, check, checkPlan, checkEvents, checkBoosts, boostTypes, boostLimit, potionLimit,
     checkGoldPass, goldPassTiers, checkStarted, begin, checkSeats, carrySeats,
-    inventory, purchases, unlocks, needs, reach, hallNeeds, hallId, item, progress, candidate, remove, total, merge, demo, tagOK, nameLimit, checkName, villageName, cooldowns };
+    inventory, purchases, unlocks, needs, reach, hallNeeds, hallId, item, progress, mergeBase, candidate, remove, total, merge, demo, tagOK, nameLimit, checkName, villageName, cooldowns };
 })();

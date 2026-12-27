@@ -254,7 +254,7 @@ const Planner = (() => {
     const list = villageRows(next), finished = [];
     for (const base of [false, true]) {
       const goals = next.plan.filter(g => g.builder === base), hall = list.find(r => r.id === (base ? 1000034 : 1000001));
-      if (!goals.length || !hall || goals.some(g => M.progress(list, g).status !== "Complete")) continue;
+      if (!goals.length || !hall || goals.some(g => M.progress(list, g, goals).status !== "Complete")) continue;
       const start = planStart(next, base), log = next.journey.log.filter(e => e.builder === base && e.end > start);
       const end = Math.max(start, log.filter(e => e.planned).at(-1)?.end || next.latest.timestamp);
       const chapter = { builder: base, name: `${hall.name} ${hall.level} plan`, hall: hall.level, start, end,
@@ -740,11 +740,13 @@ const Planner = (() => {
   function goalRow(g, editable = false) {
     const when = g.start && g.end > g.start ? `${shortDate(g.start)} – ${shortDate(g.end)}` : g.blocked || g.worker || g.status;
     const warning = planWarning(g);
+    const jump = editable && (g.blocked || warning && g.end > g.start);
     return `<div class="vp-row ${warning ? "vp-merge-warning" : ""}">${icon(g.r)}
-      <div><strong>${isMerge(g) ? "Merge " : ""}${name(g.r)} → ${g.target}</strong>
+      <div><strong>${isMerge(g) ? "Merge " : ""}${jump ? esc(g.r.name) : name(g.r)} → ${g.target}</strong>
         <small>${esc(when)}</small>
         ${warning ? `<small class="vp-warning">⚠ ${esc(warning)}</small>` : ""}
-        ${g.status === "Planned" ? `<small>${esc(g.cost?.text || "Cost unavailable")}</small>` : ""}</div>
+        ${g.status === "Planned" ? `<small>${esc(g.cost?.text || "Cost unavailable")}</small>` : ""}
+        ${jump ? `<button data-show-goal="${g.i}" aria-label="Show ${esc(g.r.name)} level ${g.target} on the timeline">Show on timeline ›</button>` : ""}</div>
       ${editable ? button("remove", "Remove", g.i) : ""}</div>`;
   }
   function gearQueue() {
@@ -1342,6 +1344,13 @@ const Planner = (() => {
       return `<div class="vp-track" data-track="${i}"><div class="vp-label" title="${lane.name} · ${free ? shortDate(free) : "Free now"}"><b>${lane.name.replace("Laboratory", "Lab").replace("Pet House", "Pets")}</b><small>${availability}</small></div>
         <div class="vp-gantt"><div class="vp-grid" aria-hidden="true"></div>${bands}${done}${bars || `<span class="vp-idle" style="margin-left:calc(var(--day) * ${(now-from)/86400})">Available</span>`}${from < now ? `<span class="vp-nowline" aria-hidden="true" style="${position(now,now)}"></span>` : ""}</div></div>`;
     });
+    // No date grid or guessed durations for work that can't start. Keep each
+    // copy selectable by plan index even if it has no builder assigned.
+    const undated = board.planned.filter(g => g.blocked).map(g => {
+      const track = B.track(g.r), lane = track === "Builder" ? g.lane ? "Builder " + g.lane : "Auto" : track;
+      return `<button class="vp-block vp-undated" data-undated="${g.i}" title="${esc(g.blocked)}">
+        <div class="vp-bar-content">${artwork(g.r, g.target - 1, false)}<span class="vp-bar-copy"><b>${esc(g.r.name)} → ${g.target}</b><small>${lane}</small></span></div></button>`;
+    }).join("");
     return `<section class="vp-panel vp-chart">
       <div class="vp-title"><h2 class="vp-finish">${left ? `<span class="vp-sr">Estimated finish</span><strong title="${shortDate(board.end)}">${railWeekday.format(board.end * 1000)}, ${railDate.format(board.end * 1000)}</strong>
         <small>${left < 2 * 86400 ? compactTime(left) : dayCount(now, board.end)} left</small>` : "All builders free"}</h2>
@@ -1354,6 +1363,7 @@ const Planner = (() => {
         <div class="vp-track vp-axis"><div class="vp-label">Free after</div><div></div></div>
         ${lines.join("")}
       </div></div>
+      ${undated ? `<div class="vp-track vp-no-date"><div class="vp-label">No date</div><div>${undated}</div></div>` : ""}
       ${eventList()}
     </section>`;
   }
@@ -1529,6 +1539,37 @@ const Planner = (() => {
     const j = board.past.get(board.lanes[i].name)[k], r = entryItem(j.e);
     showCard(block, `${artwork(r, j.target, false)}<div><strong>✓ ${esc(r.name)} <em>→</em> ${j.target}</strong>
       <small>${esc(finishedWhen(j.e))}</small><small>${j.e.planned ? "From your plan" : "Not in your plan"}</small></div>`);
+  }
+  function inspectUndated(block) {
+    const g = board.planned.find(g => g.i === +block.dataset.undated);
+    const fix = g.needsHall && $(".vp-stuck [data-need]");
+    showCard(block, `${artwork(g.r, g.target - 1, false)}
+      <div><strong>${esc(g.r.name)} <em>→</em> ${g.target}</strong><small>${esc(g.cost?.text || "Cost unavailable")}</small></div>
+      <button class="vp-tool" data-v="remove" data-i="${g.i}" aria-label="Remove from plan">${binIcon}</button>`,
+      `<strong class="vp-warning">⚠ ${esc(g.blocked)}</strong>${fix ? fix.outerHTML : ""}`);
+  }
+  function showOnChart(block) {
+    if (!block) return;
+    const undated = block.hasAttribute("data-undated");
+    if (undated) block.scrollIntoView({ block: "center", inline: "center" });
+    else {
+      const scroll = $(".vp-scroll"), rail = $(".vp-label", scroll).getBoundingClientRect().right;
+      const space = scroll.getBoundingClientRect().right - rail;
+      scroll.scrollLeft += block.getBoundingClientRect().left - rail - Math.max(36, (space - block.offsetWidth) / 2);
+      block.closest(".vp-track").scrollIntoView({ block: "center", inline: "nearest" });
+    }
+    block.focus({ preventScroll: true });
+    if (block.getAttribute("aria-pressed") !== "true") {
+      if (undated) inspectUndated(block);
+      else inspect(block);
+    }
+  }
+  function blockForGoal(index) {
+    for (const [i, lane] of (board?.lanes || []).entries()) {
+      const j = lane.bars?.findIndex(b => b.steps.some(g => g.i === index));
+      if (j >= 0) return $(`[data-block="${i}-${j}"]`);
+    }
+    return $(`[data-undated="${index}"]`);
   }
   function closeCard() {
     $(".vp-block[aria-pressed=true]")?.removeAttribute("aria-pressed");
@@ -2334,9 +2375,9 @@ const Planner = (() => {
       ${previewNote()}</div>`;
     layoutChart();
     if (reopen !== null) {
-      const at = (board?.lanes || []).flatMap((l, i) => (l.bars || []).map((b, j) => b.steps.some(g => g.i === reopen) && `${i}-${j}`)).find(Boolean);
+      const block = blockForGoal(reopen);
       reopen = null;
-      if (at && $(`[data-block="${at}"]`)) inspect($(`[data-block="${at}"]`));
+      if (block) block.hasAttribute("data-undated") ? inspectUndated(block) : inspect(block);
     }
     if (page() === "plan" && openPicker()) picker.update();
     if ($("#vp-date")) scrub();
@@ -2854,11 +2895,13 @@ const Planner = (() => {
       $(".vp-resources").outerHTML = resourcePanel();
       return $(`[data-need-range="${needRange}"]`).focus();
     }
+    const showGoal = !e.target.closest("[data-v]") && e.target.closest(".vp-row")?.querySelector("[data-show-goal]");
+    if (showGoal) return showOnChart(blockForGoal(+showGoal.dataset.showGoal));
+    const undated = e.target.closest("[data-undated]");
+    if (undated) return inspectUndated(undated);
     if (e.target.closest("[data-show-conflict]")) {
       const bad = [...document.querySelectorAll(".vp-chart .vp-conflict")].sort((a,b) => a.offsetLeft - b.offsetLeft)[0];
-      $(".vp-scroll").scrollLeft = Math.max(0, bad.offsetLeft - 30);
-      if (bad.getAttribute("aria-pressed") !== "true") inspect(bad);
-      return;
+      return showOnChart(bad);
     }
     const upNext = e.target.closest("[data-plan-next]");
     if (upNext) {

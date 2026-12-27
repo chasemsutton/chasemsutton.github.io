@@ -71,7 +71,7 @@ globalThis.VillageForecast = (() => {
     const hall = rows.find(r => r.id === M.hallId(builder))?.level || 0;
     return plan.map((g, i) => ({ ...g, i })).filter(g => g.builder === builder).map(g => {
       const r = rows.find(x => x.id === g.id && x.builder === builder) || M.item(catalog, g.id, builder, 0, hall);
-      return { ...g, r, ...M.progress(rows, g), cost: costOf(catalog[g.id]?.levels[g.target], r.category) };
+      return { ...g, r, ...M.progress(rows, g, plan), cost: costOf(catalog[g.id]?.levels[g.target], r.category) };
     });
   }
   // Everything not built yet, including what the hall upgrades in the plan will unlock.

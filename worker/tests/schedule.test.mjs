@@ -8,7 +8,7 @@ const M = VillageModel, B = BuilderSchedule;
 const seconds = value => Date.parse(value) / 1000;
 const inventory = (v, builder) => M.inventory(v, catalog).filter((r) => r.builder === builder);
 const jobs = (rows, plan) => plan.map((g, i) => ({
-  ...g, i, ...M.progress(rows, g), r: rows.find((r) => r.id === g.id),
+  ...g, i, ...M.progress(rows, g, plan), r: rows.find((r) => r.id === g.id),
   cost: catalog[g.id].levels[g.target],
 }));
 
@@ -242,6 +242,44 @@ test("shop purchases respect hall caps, built and merging copies, and chained pl
   v.buildings.push({ data: 1000089, lvl: 0, timer: 60 });
   const updated = M.purchases(inventory(v, false), catalog, false);
   assert.equal(updated.find(r => r.id === 1000089).count, 1);
+});
+
+test("spent copies stay complete through Start, exports and later goals on remaining copies", () => {
+  const v = M.demo(), id = 1000008, merge = 1000085, now = v.timestamp;
+  v.buildings = [{ data: 1000001, lvl: 17 }, { data: merge, lvl: 1, cnt: 2 },
+    { data: id, lvl: 19, cnt: 2 }, { data: id, lvl: 21 }];
+  const rows = inventory(v, false);
+  const plan = M.checkPlan(B.chain(rows, [], { r: rows.find(r => r.id === id), level: 19 }, 21));
+  assert.deepEqual(plan.map(g => [g.quantity, g.mergedBefore]), [[2, 4], [2, 4]]);
+  assert.deepEqual(jobs(rows, plan).map(g => g.status), ["Planned", "Planned"]);
+  v.buildings[2].cnt = 1;
+  v.buildings[3].cnt = 2;
+  const started = M.begin(inventory(v, false), [{ id: merge, target: 1, builder: false, start: now, seconds: 600 }], catalog, now);
+  for (const lvl of [0, 1]) {
+    v.buildings[3] = { data: merge, lvl, ...(!lvl && { timer: 600 }) };
+    for (const current of [started, inventory(v, false)]) {
+      assert.deepEqual(jobs(current, plan).map(g => g.status), ["Complete", "Complete"]);
+      const r = current.find(r => r.id === id);
+      const next = B.chain(current, plan, { r, level: 19 }, 21);
+      assert.deepEqual(next.map(g => g.quantity), [3, 3]);
+      assert.equal(M.candidate(current, plan, r).quantity, 3);
+      const list = jobs(current, [...plan, ...next]);
+      B.schedule(current, list, false, now);
+      assert(list[2].start && list[3].after === list[2]);
+      assert.equal(M.progress(current, { ...plan[0], target: 22 }).have, 0);
+    }
+  }
+});
+
+test("legacy placements still need a real shop copy after earlier merges", () => {
+  const v = M.demo(), id = 1000011;
+  v.buildings = [{ data: 1000001, lvl: 18 }, { data: id, lvl: 17, cnt: 3 }, { data: 1000102, lvl: 1 }];
+  const rows = inventory(v, false), purchases = M.purchases(rows, catalog, false);
+  const plan = [1, 2].map(target => ({ id, target, quantity: 4, builder: false }));
+  const list = jobs([...rows, ...purchases], plan);
+  B.schedule(rows, list, false, v.timestamp, { purchases });
+  assert.deepEqual(list.map(g => g.status), ["Planned", "Planned"]);
+  assert(list[0].start && list[1].after === list[0]);
 });
 
 test("merges check projected finish times, reserve ingredients, and honor gear-up state", () => {

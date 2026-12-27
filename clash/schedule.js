@@ -157,12 +157,13 @@ globalThis.BuilderSchedule = (() => {
     const { id, builder } = input.r;
     if (!Number.isInteger(through) || through <= input.level || through > cap(input.r)) throw Error("Choose a valid level.");
     const steps = [];
+    const base = input.r.ingredient ? { mergedBefore: M.mergeBase(rows, plan, id, builder) } : {};
     let source = input.after?.quantity;
     for (let target = input.level + 1; target <= through; target++) {
-      const { have, busy } = M.progress(rows, { id, builder, target });
+      const { have, busy } = M.progress(rows, { id, builder, target, ...base });
       const prior = plan.filter((g) => g.builder === builder && g.id === id && g.target === target);
       const quantity = Math.max(have + busy, ...prior.map((g) => g.quantity)) + 1;
-      steps.push({ id, builder, target, quantity, ...(lane && { lane }), ...(source && { source }), ...(steps.length && { joined: true }) });
+      steps.push({ id, builder, target, quantity, ...base, ...(lane && { lane }), ...(source && { source }), ...(steps.length && { joined: true }) });
       source = quantity;
     }
     return steps;
@@ -188,7 +189,7 @@ globalThis.BuilderSchedule = (() => {
   // Identical copies count toward quantity goals in order. Starting a later copy
   // takes over the next open goal, so its own entry is the one marked in progress.
   function claim(plan, i, rows) {
-    const g = plan[i], { have, busy } = M.progress(rows, g);
+    const g = plan[i], { have, busy } = M.progress(rows, g, plan);
     const same = (x) => x.id === g.id && x.builder === g.builder;
     const first = plan.filter((x) => same(x) && x.target === g.target && x.quantity > have + busy)
       .sort((a,b) => a.quantity - b.quantity)[0];
@@ -383,7 +384,7 @@ globalThis.BuilderSchedule = (() => {
     const timers = rows.filter(r => r.end);
     // Which copy a running upgrade makes, counted like the plan's quantities: after the ones
     // that have the level, soonest first.
-    for (const r of timers) r.copy = M.progress(rows, { ...r, target: r.level + 1 }).have + 1 +
+    for (const r of timers) r.copy = M.progress(rows, { ...r, target: r.level + 1 }, goals).have + 1 +
       timers.filter(x => x.id === r.id && x.level === r.level).sort((a,b) => a.end - b.end).indexOf(r);
     const options = project([...rows, ...purchases], goals);
     const busy = rows.filter((r) => r.end > now).sort((a,b) => a.end - b.end);

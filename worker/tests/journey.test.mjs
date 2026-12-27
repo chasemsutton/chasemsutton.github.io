@@ -54,6 +54,20 @@ test("unlocks and sections missing from an older export are not upgrades; purcha
   assert.deepEqual(merged.log.map(e => [e.id, e.target]), [[+ricochet[0], 1]]);
 });
 
+test("a merge spends its inputs at start without repeating their upgrades when it finishes", () => {
+  const merge = { data: 1000085, lvl: 0, timer: day };
+  const plan = [{ ...goal(CANNON, 21, 2), mergedBefore: 0 }];
+  const first = raw(0, [cannon(20, 1), cannon(21)]);
+  const building = raw(1, [merge]);
+  const done = raw(2, [{ data: 1000085, lvl: 1 }]);
+  const { log } = record([first, building, done], plan);
+  assert.deepEqual(log.map(e => [e.id, e.target, e.planned, e.end]), [
+    [CANNON, 21, 1, t0 + day], [1000085, 1, undefined, t0 + 2 * day]]);
+  const later = record([raw(1, [cannon(20), merge]), raw(2, [cannon(21), { data: 1000085, lvl: 1 }])],
+    [{ ...goal(CANNON, 21, 3), mergedBefore: 0 }]);
+  assert.deepEqual(later.log.filter(e => e.id === CANNON).map(e => e.planned), [1]);
+});
+
 test("unplanned wall batches count once and planned walls count each", () => {
   const wall = (lvl, cnt) => ({ data: WALL, lvl, cnt });
   const exports = [raw(0, [wall(16, 100)]), raw(1, [wall(16, 60), wall(17, 40)])];

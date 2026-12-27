@@ -82,7 +82,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, sync_playwright()
     expect(impact).to_contain_text("Needs Laboratory level 16 first")
     page.click(".vp-confirm")
     expect(page.locator('.vp-conflict[aria-label^="Barbarian →"]')).to_be_visible()
-    troop.click()
+    page.click(".vp-all summary")
+    page.locator(".vp-scroll").evaluate("el => el.scrollLeft = el.scrollWidth")
+    page.locator(".vp-all .vp-warning").filter(has_text="Needs Laboratory").click()
+    expect(troop).to_have_attribute("aria-pressed", "true")
+    expect(troop).to_be_in_viewport()
     page.click('[data-need="1000007-16"]')
     expect(page.locator("#vp-through")).to_have_value("16")
     page.click('[data-v="queue"]')
@@ -100,16 +104,57 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, sync_playwright()
     stuck = page.locator(".vp-stuck")
     expect(stuck.locator(".vp-row")).to_have_count(4)
     expect(stuck.locator(".vp-row").filter(has_text="Wizard Tower")).to_contain_text("Needs Town Hall 18")
+    for width in (390, 1100, 320):
+        page.set_viewport_size({"width": width, "height": 700})
+        page.locator(".vp-no-date > div:last-child").evaluate("el => el.scrollLeft = 0")
+        warning = stuck.locator(".vp-row").filter(has_text="Wizard Tower")
+        warning.get_by_text("Needs Town Hall 18").click()
+        selected = page.locator(".vp-undated[aria-pressed=true]")
+        expect(selected).to_contain_text("Wizard Tower → 1")
+        expect(selected.locator("b")).to_be_visible()
+        expect(page.locator("#vp-inspect")).to_contain_text("Needs Town Hall 18")
+        expect(page.locator("#vp-inspect [data-need]")).to_be_visible()
+        bounds = selected.bounding_box()
+        rail = page.locator(".vp-no-date .vp-label").bounding_box()
+        assert rail["x"] + rail["width"] <= bounds["x"] and bounds["x"] + bounds["width"] <= width, (rail, bounds)
+        assert 0 <= bounds["y"] < page.locator("#vp-inspect").bounding_box()["y"] - bounds["height"]
+        page.keyboard.press("Escape")
+        expect(selected).to_have_count(0)
+    page.set_viewport_size({"width": 1100, "height": 840})
     expect(page.locator(".vp-resources")).to_have_count(0)  # Nothing with a date to budget for.
     page.reload()
     page.click('a[href="#/village/plan/progress"]')
     page.click(".vp-summary a.vp-warning")
-    page.click(".vp-stuck [data-need]")
+    page.locator('.vp-stuck [data-show-goal]').first.click()
+    page.click("#vp-inspect [data-need]")
     page.click('[data-v="queue"]')
     page.click(".vp-pick-done")
     expect(stuck).to_have_count(0)
     expect(tower).to_be_visible()
     expect(troop).to_be_visible()
+    expect(page.locator(".vp-no-date")).to_have_count(0)
+
+    # Legacy copy numbers counted only the three Cannons still standing.
+    # Construction has consumed the last three, including a geared Cannon.
+    raw = {"tag": "#MERGES", "timestamp": raw["timestamp"], "buildings": [
+        {"data": 1000001, "lvl": 17}, {"data": 1000085, "lvl": 1, "cnt": 2},
+        {"data": 1000085, "lvl": 0, "timer": 399925}, {"data": 1000079, "lvl": 0, "timer": 282860},
+        {"data": 1000084, "lvl": 1, "cnt": 2}, {"data": 1000084, "lvl": 0, "timer": 305532},
+        {"data": 1000009, "lvl": 1}, {"data": 1000009, "lvl": 21}]}
+    plan = [goal(1000008, level, copy) for level in (20, 21) for copy in (2, 3)]
+    plan += [goal(1000009, 2, 2)]
+    page.goto(url + "/import")
+    page.fill("#vp-json", json.dumps({"format": "clashref-1", "exports": [raw], "plan": plan}))
+    page.click('[data-v="paste"]')
+    expect(page.locator(".vp-hero")).to_contain_text("Town Hall 17")
+    page.goto(url + "/plan/edit")
+    expect(page.locator('[data-drag][aria-label^="Archer Tower → 2"]')).to_have_count(1)
+    expect(page.locator(".vp-stuck, .vp-undated")).to_have_count(0)
+    page.click(".vp-all summary")
+    expect(page.locator(".vp-all .vp-row").filter(has_text="Complete")).to_have_count(4)
+    page.reload()
+    expect(page.locator('[data-drag][aria-label^="Archer Tower → 2"]')).to_have_count(1)
+    expect(page.locator(".vp-stuck")).to_have_count(0)
     assert not errors, errors
     browser.close()
-    print("Hall unlocks, drag and assignment warnings, missing Lab and restoring future copies passed")
+    print("Hall unlocks, warning navigation, restoring future copies and completed merges passed")

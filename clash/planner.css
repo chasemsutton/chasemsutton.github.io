@@ -230,7 +230,8 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp-zoom{margin-left:auto;display:flex;flex:none;background:#15171c;border-radius:10px;padding:3px}
 .vp-zoom button{padding:5px 13px;white-space:nowrap;background:none;border:0;font-size:13px;color:var(--quiet);border-radius:8px}
 .vp-zoom button[aria-pressed=true]{background:#383c46;color:white}
-.vp-scroll{overflow-x:auto;scrollbar-color:#575c67 #191c21;--rail:88px;--pad:16px;touch-action:pan-x pan-y}
+.vp-chart{--rail:88px;--pad:16px;scrollbar-color:#575c67 #191c21}
+.vp-scroll{overflow-x:auto;touch-action:pan-x pan-y}
 .vp-scroll>div{width:calc(var(--rail) + 2*var(--pad) + var(--chart));overflow:clip}
 .vp-track{display:grid;grid-template-columns:var(--rail) 1fr;border-top:1px solid #343843;background:#1d2026}
 .vp-track:nth-child(odd){background:#20232a}
@@ -311,7 +312,7 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp-key-live:before{background:var(--gold);box-shadow:none}
 .vp-key-done:before{background:#3fae9a;box-shadow:none}
 @media(max-width:800px){
-  .vp-scroll{--rail:70px}
+  .vp-chart{--rail:70px}
   .vp-label{font-size:12px}
   .vp-label small{font-size:11px}
   .vp-zoom button{padding:6px 9px}
@@ -504,6 +505,17 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp button.vp-confirm{background:#a4263e;border-color:#ed687c;color:white}
 .vp-stuck{border-color:#8a3f48}
 .vp-stuck>div:last-child{max-height:30dvh;overflow:auto;background:#e1535d14}
+.vp-row:has([data-show-goal]){cursor:pointer}
+.vp-row:has([data-show-goal]):hover{background:#e1535d14}
+.vp-row [data-show-goal]{display:block;padding:3px 0 0;font-size:12px;color:var(--gold);border:0;background:none}
+.vp-no-date .vp-label{color:#ff9da6}
+.vp .vp-no-date>div+div{display:flex;gap:6px;padding:5px var(--pad);min-width:0;overflow-x:auto;margin:0;scrollbar-width:thin}
+.vp button.vp-undated{position:relative;inset:auto;flex:none;width:190px;height:44px;background:#4c2730;border:1px dashed #ed7c8a;color:#ffe6e9;box-shadow:none}
+.vp-undated>.vp-bar-content{position:static}
+.vp-undated .vp-bar-copy{display:block}
+.vp-undated .vp-bar-copy small{color:#ffb4bd}
+.vp-alerts:has(>button[data-need]){display:flex;align-items:center;justify-content:space-between;gap:6px}
+.vp-alerts>button[data-need]{font-size:13px;white-space:nowrap;padding:6px 9px}
 .vp .vp-dialog .vp-title .vp-pick-done{padding:8px 14px;font-size:15px;color:var(--gold)}
 /* What was just added, above the row that adds the next one. */
 .vp-pick-note{flex:none;margin:0 calc(-1*var(--space));padding:7px 12px;background:#1d3a35;color:#8fe6d4;font-size:13px;font-weight:600}
