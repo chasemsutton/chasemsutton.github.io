@@ -155,6 +155,38 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, sync_playwright()
     page.reload()
     expect(page.locator('[data-drag][aria-label^="Archer Tower → 2"]')).to_have_count(1)
     expect(page.locator(".vp-stuck")).to_have_count(0)
+
+    # Another builder's early TH18 unlock must wait for the hall at its new position.
+    raw = {"tag": "#FIRE", "timestamp": raw["timestamp"], "buildings": [
+        {"data": 1000001, "lvl": 17}, {"data": 1000015, "lvl": 1, "cnt": 2},
+        {"data": 1000106, "lvl": 10}, {"data": 1000089, "lvl": 0, "timer": 259200},
+        {"data": 1000007, "lvl": 15}]}
+    plan = [goal(1000106, 11, lane=2), goal(1000001, 18, lane=1),
+            goal(1000089, 1, 2, lane=1), goal(1000007, 16, lane=1)]
+    page.goto(url + "/import")
+    page.fill("#vp-json", json.dumps({"format": "clashref-1", "exports": [raw], "plan": plan}))
+    page.click('[data-v="paste"]')
+    expect(page.locator(".vp-hero")).to_contain_text("Town Hall 17")
+    page.goto(url + "/plan/edit")
+    page.click('[data-zoom="fit"]')
+    fire = page.locator('[data-drag][aria-label^="Firespitter"]')
+    assert "Firespitter" in hall.get_attribute("aria-label")
+    page.locator(".vp-chart").evaluate("el => el.scrollIntoView({block:'center'})")
+    a, b = hall.bounding_box(), fire.bounding_box()
+    page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
+    page.mouse.down()
+    expect(page.locator(".vp-drag-chip")).to_be_visible()
+    page.mouse.move(b["x"] + b["width"] - 2, b["y"] + b["height"] / 2, steps=6)
+    page.mouse.up()
+    expect(impact).to_contain_text("Squad Barracks")
+    page.click(".vp-confirm")
+    for reload_plan in (False, True):
+        if reload_plan:
+            page.reload()
+        expect(hall).to_have_attribute("data-drag", "2")
+        assert "Firespitter" not in hall.get_attribute("aria-label")
+        a, b = hall.bounding_box(), fire.bounding_box()
+        assert abs(a["x"] - b["x"] - b["width"]) < 1, (a, b)
     assert not errors, errors
     browser.close()
-    print("Hall unlocks, warning navigation, restoring future copies and completed merges passed")
+    print("Hall unlocks, warnings, restored copies, completed merges and dragging TH18 after Firespitter passed")

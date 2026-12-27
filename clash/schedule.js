@@ -422,26 +422,25 @@ globalThis.BuilderSchedule = (() => {
       return true;
     });
     // When a building reaches a level: 0 if it has, null if nothing planned gets it there.
-    // `settled` leaves planned work without a date alone and answers Infinity.
-    function arrival({ id, level }, settled) {
+    // Return the prerequisite itself while its place in the queue is still undecided.
+    function arrival({ id, level }) {
       const own = rows.filter(r => r.id === id), goal = goals.find(g => g.id === id && g.target === level && g.status === "Planned");
       if (own.some(r => r.level >= level)) return 0;
       const live = own.filter(r => r.end && r.level + 1 >= level).map(r => r.end);
       if (live.length) return Math.min(...live);
-      if (settled && goal && !goal.end && !goal.blocked) return Infinity;
-      if (goal) place(goal);
+      if (goal && !goal.blocked) return goal.end ?? goal;
       // An incomplete export can omit a building. One the village hasn't even
       // unlocked yet, such as the Pet House at TH13, definitely needs placing.
-      if (goal?.end) return goal.end;
       return own.length || goal || purchases.some(r => r.id === id && r.purchase && r.hall) ? null : 0;
     }
     // When the buildings an upgrade needs are there, and the ones nothing planned gets there.
     // Null without its hall.
-    function waits(g, settled) {
+    function waits(g) {
       const hall = M.hallId(builder), missing = [];
       let ready = now;
       for (const need of [...(g.hall ? [{ id: hall, level: g.hall }] : []), ...needs(g)]) {
-        const at = arrival(need, settled);
+        const at = arrival(need);
+        if (typeof at === "object" && at !== null) return { ready: Infinity, pending: at };
         if (at === null && need.id === hall) return null;
         if (at === null) missing.push(need);
         else ready = Math.max(ready, at);
@@ -496,9 +495,14 @@ globalThis.BuilderSchedule = (() => {
     // reserved job waiting for its prerequisite on another builder.
     function place(g) {
       if (g.status !== "Planned" || g.blocked || g.end) return;
-      if (g.after) place(g.after);
-      if (g.end) return;  // Placed together with the level before it.
+      // Keep the previous levels of this copy together in priority order, but
+      // let the whole chain wait if it needs a building later in the plan.
+      if (g.after) {
+        const pending = place(g.after);
+        if (pending || g.end) return pending;
+      }
       const own = g.after?.blocked ? null : waits(g);
+      if (own?.pending) return own.pending;
       if (!own) {
         g.blocked = g.after?.blocked ? "Previous level missing" : "Needs a higher hall in the plan first";
         return;
@@ -506,7 +510,7 @@ globalThis.BuilderSchedule = (() => {
       const { ready } = own, run = [{ g, ...own }];
       // The rest of its group comes along while nothing holds it up.
       for (const step of g.cost.seconds ? g.lead.steps.slice(g.lead.steps.indexOf(g) + 1) : []) {
-        const rest = step.cost.seconds ? waits(step, true) : null;
+        const rest = step.cost.seconds ? waits(step) : null;
         if (!rest) break;
         run.push({ g: step, ...rest });
       }
@@ -533,7 +537,31 @@ globalThis.BuilderSchedule = (() => {
       if (!best.lane.jobs) return;
       best.lane.jobs.sort((a,b) => a.start - b.start);
     }
-    [...tied, ...goals.filter(g => g.behind), ...goals].forEach(place);
+    // Always take the first ready entry in plan order. Recursively placing a later
+    // prerequisite here let an unlock on another builder jump the hall ahead of
+    // work explicitly queued before it. Retry as soon as the prerequisite settles,
+    // including when a whole group was scheduled together or a level was blocked.
+    const queue = new Set([...tied, ...goals.filter(g => g.behind), ...goals]);
+    const waiting = new Map();
+    while (queue.size) {
+      const size = queue.size;
+      for (const g of queue) {
+        const prior = waiting.get(g);
+        if (prior && !prior.end && !prior.blocked) continue;
+        const pending = place(g);
+        if (pending) {
+          waiting.set(g, pending);
+          continue;
+        }
+        queue.delete(g);
+        waiting.delete(g);
+        if (waiting.size) break;
+      }
+      if (queue.size === size) {
+        for (const g of queue) g.blocked = "Circular upgrade requirements";
+        break;
+      }
+    }
     checkMerges(rows, goals);
     if (hallNeeds) checkHalls(rows, goals, builder, hallNeeds);
     const end = Math.max(now, ...lanes.map((l) => l.jobs.at(-1)?.end || 0));

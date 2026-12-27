@@ -349,6 +349,34 @@ test("a hall upgrade warns about unplaced buildings, merges and required levels 
   assert.equal(run([goal(1000089, 1), goal(1000071, 10, 2), goal(1000001, 18, 2)]).hallWarnings, undefined);
 });
 
+test("an earlier TH18 unlock on another builder cannot pull the hall ahead of the second Firespitter", () => {
+  const now = 1760000000, v = { timestamp: now, buildings: [
+    { data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 2 }, { data: 1000007, lvl: 15 },
+    { data: 1000106, lvl: 10 }, { data: 1000089, lvl: 0, timer: 3600 },
+  ] };
+  const rows = inventory(v, false);
+  const goal = (id, target, lane, quantity = 1) => ({ id, target, lane, quantity, builder: false });
+  const squad = goal(1000106, 11, 2), fire = goal(1000089, 1, 1, 2);
+  const hall = goal(1000001, 18, 1), lab = goal(1000007, 16, 1);
+  const plan = [squad, hall, fire, lab];
+  const run = () => {
+    const purchases = M.purchases(rows, catalog, false, 18);
+    for (const r of rows) r.later = M.item(catalog, r.id, false, 0, 18).cap;
+    const list = jobs(rows, plan);
+    B.schedule(rows, list, false, now, { purchases, needs: g => M.needs(catalog, g),
+      hallNeeds: () => ({ build: [{ id: fire.id, count: 1 }], raise: [] }) });
+    return list;
+  };
+  assert.equal(run()[1].hallWarnings[0].id, fire.id);
+  B.move(plan, 1, { anchor: 2, after: true, lane: 1 });
+  const [unlock, second, th, laboratory] = run();
+  assert.equal(second.start, now + 3600);
+  assert.equal(th.start, second.end);
+  assert.equal(th.hallWarnings, undefined);
+  assert.equal(unlock.start, th.end);
+  assert.equal(laboratory.start, th.end);
+});
+
 test("upgrades a planned hall unlocks wait for it and for the buildings it leads to", () => {
   const v = M.demo(), now = v.timestamp;
   v.buildings = [{ data: 1000001, lvl: 17 }, { data: 1000015, lvl: 1, cnt: 5 }, { data: 1000007, lvl: 15 },
