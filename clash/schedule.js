@@ -429,8 +429,10 @@ globalThis.BuilderSchedule = (() => {
       if (live.length) return Math.min(...live);
       if (settled && goal && !goal.end && !goal.blocked) return Infinity;
       if (goal) place(goal);
-      // An export without the building says nothing about its level.
-      return goal?.end ?? (own.length || goal ? null : 0);
+      // An incomplete export can omit a building. One the village hasn't even
+      // unlocked yet, such as the Pet House at TH13, definitely needs placing.
+      if (goal?.end) return goal.end;
+      return own.length || goal || purchases.some(r => r.id === id && r.purchase && r.hall) ? null : 0;
     }
     // When the buildings an upgrade needs are there, and the ones nothing planned gets there.
     // Null without its hall.

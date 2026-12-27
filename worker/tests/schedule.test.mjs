@@ -343,6 +343,11 @@ test("upgrades a planned hall unlocks wait for it and for the buildings it leads
   const running = structuredClone(v);
   running.buildings[0].timer = 5000;
   assert.equal(run([goal(1000086, 1)], running).list[0].start, now + 5000);
+  // A missing future building is known to be unbuilt, even without a row in the export.
+  const lower = M.demo(), pet = goal(73000000, 2), nextHall = goal(1000001, 14);
+  const [dog, house] = run([pet, goal(1000068, 1), nextHall], lower).list;
+  assert.equal(dog.start, house.end);
+  assert.deepEqual(run([pet, nextHall], lower).list[0].missing, [{ id: 1000068, level: 1 }]);
   // Confirming the finished hall raises every cap on that base.
   const begun = M.begin(M.inventory(running, catalog), [{ id: 1000086, builder: false, target: 1, start: now + 6000, seconds: 60,
     done: { id: 1000001, end: now + 5000 } }], catalog, now);

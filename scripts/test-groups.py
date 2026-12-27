@@ -186,10 +186,17 @@ try:
         expect(page.locator(".vp-hero")).to_be_visible()
         page.goto(URL + "#/village/plan/edit")
         page.wait_for_selector("#vp-pick")
-        while len(saved()):  # Removing one can bring back another that had no copy left to use.
+        # After this export only one Cannon can reach 19. Removing that level frees
+        # it for the other copy. Its missing level 18 must not be silently deleted.
+        for _ in range(2):
             bars.last.click()
             details.locator('[data-v="remove"]').click()
             expect(details.locator('[data-v="remove"]')).to_have_count(0)
+        expect(bars).to_have_count(0)
+        expect(page.locator(".vp-stuck")).to_contain_text("Cannon → 18")
+        page.click('.vp-stuck [data-v="remove"]')
+        expect(page.locator(".vp-stuck")).to_have_count(0)
+        assert not saved()
         pick(f"{CANNON}-18", "cannon")
         page.select_option("#vp-through", "20")
         add.click()

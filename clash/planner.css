@@ -264,6 +264,10 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 .vp-drag-chip.vp-drag-none{background:#9aa0aa}
 .vp-drag-chip.vp-drag-none:after{border-top-color:#9aa0aa}
 .vp-drag-chip.vp-drag-none.vp-drag-below:after{border-bottom-color:#9aa0aa}
+.vp-drag-chip.vp-drag-warning{background:#ef5364}
+.vp-drag-chip.vp-drag-warning:after{border-top-color:#ef5364}
+.vp-drag-chip.vp-drag-warning.vp-drag-below:after{border-bottom-color:#ef5364}
+.vp-drag-chip.vp-drag-warning:before{content:"!";position:absolute;z-index:1;top:-5px;right:-5px;width:21px;text-align:center;line-height:21px;color:white;background:#b82641;border-radius:50%;border:1px solid #ff939e}
 .vp-block i{display:none}
 /* A group whose first level is running: bright up to where that level is done. */
 .vp-block>s{position:absolute;inset-block:0;left:0;max-width:none;padding:0;border-radius:8px 0 0 8px;background:linear-gradient(115deg,#ffcc70,#f5ac46)}
@@ -489,6 +493,17 @@ body:not(.vp-mode) :is(#settingsHead,[data-group=plan]),.vp-mode #settings:not([
 body:has(.vp-dialog[open]){overflow:hidden}
 .vp-dialog::backdrop{background:#090b10bd}
 .vp-dialog .vp-title{padding-inline:0;justify-content:space-between}
+.vp-dialog:has(.vp-impact){width:min(440px,95vw);border-color:#a5424b}
+.vp-impact{max-height:46dvh;overflow:auto;padding:12px 14px;border-radius:12px;background:#e1535d1c}
+.vp-impact strong,.vp-impact small,.vp-stuck .vp-title h2,.vp-stuck .vp-row small:first-of-type{color:#ff9da6}
+.vp-impact strong{display:block;font-size:14px}
+.vp-impact p{margin:8px 0 0;font-weight:650}
+.vp-impact p+strong{margin-top:16px}
+.vp-impact small{margin-top:2px;font-weight:400}
+.vp-impact~.vp-buttons{margin-top:16px;justify-content:flex-end}
+.vp button.vp-confirm{background:#a4263e;border-color:#ed687c;color:white}
+.vp-stuck{border-color:#8a3f48}
+.vp-stuck>div:last-child{max-height:30dvh;overflow:auto;background:#e1535d14}
 .vp .vp-dialog .vp-title .vp-pick-done{padding:8px 14px;font-size:15px;color:var(--gold)}
 /* What was just added, above the row that adds the next one. */
 .vp-pick-note{flex:none;margin:0 calc(-1*var(--space));padding:7px 12px;background:#1d3a35;color:#8fe6d4;font-size:13px;font-weight:600}
@@ -612,7 +627,8 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-sale .vp-line>span{flex:1}
 .vp-sale .vp-line>small{max-width:45%;text-align:right}
 .vp button.vp-conflict{box-shadow:none;background:linear-gradient(120deg,#e1535d,#b82641);color:white}
-.vp-warning{color:#ff939e}
+.vp-warning,.vp small.vp-warning,.vp .vp-summary a.vp-warning{color:#ff939e}
+.vp-summary a.vp-warning{display:block;font-size:13px}
 .vp-merge-warning{background:#e1535d14}
 @media(max-width:570px){
   .vp-options,.vp-units{grid-template-columns:1fr}
@@ -696,6 +712,7 @@ body:has(.vp-dialog[open]){overflow:hidden}
 .vp-dialog>.vp-card-tools{flex:none;padding:0 0 6px;gap:4px 10px}
 .vp-copy-count{position:absolute;top:4px;right:5px;z-index:1;color:white;font-size:clamp(8px,10cqi,11px);font-weight:700;line-height:1.2;text-shadow:0 1px 2px #000,0 0 2px #000;white-space:nowrap}
 .vp-options .vp-pick-state{font-size:11px;color:var(--quiet);margin-top:auto}
+.vp-options .vp-unlock{color:#8fd3ff;font-weight:650}
 .vp-pick-card{container-type:inline-size}
 .vp-pick-card .vp-levels{left:clamp(1px,4cqi,5px);right:clamp(1px,4cqi,5px);gap:2px}
 .vp-pick-card .vp-level{min-width:clamp(9px,18cqi,25px);height:clamp(11px,20cqi,27px);font-size:clamp(6px,14cqi,19px);border-width:clamp(1px,1.5cqi,2px);padding:0 1px}

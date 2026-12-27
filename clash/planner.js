@@ -655,8 +655,8 @@ const Planner = (() => {
     return `Next up &nbsp; <b>${esc(next.name)}</b> <strong data-end="${next.end}"></strong>`;
   }
   const emptyPlan = () => '<div class="vp-empty">No upgrades queued.<a href="#/village/plan/edit" data-add>Add upgrades →</a></div>';
-  const forecast = (list, upcoming, now = Math.floor(Date.now() / 1000)) => F.schedule({
-    raw: current(), rows, plan: active.plan, boosts: active.boosts, builder, catalog,
+  const forecast = (list, upcoming, now = Math.floor(Date.now() / 1000), plan = active.plan) => F.schedule({
+    raw: current(), rows, plan, boosts: active.boosts, builder, catalog,
     costAt: (g, start) => price(catalog[g.id]?.levels[g.target], g.r.category, start),
   }, list, upcoming, now);
   function overview() {
@@ -835,12 +835,16 @@ const Planner = (() => {
       ...M.needs(catalog, { id: p.r.id, builder, target: p.level + 1 })].map(reached));
   }
   function pickLabel(p) {
-    const state = p.unavailable || (p.gate ? `${p.r.unlock ? "Unlocks at" : "After"} ${hallTag(p.gate)}` : p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
+    const state = p.unavailable || (p.gate ? `After ${hallTag(p.gate)}` : p.after ? `Queued to ${p.level}` : p.ready ? "After timer" :
       p.r.purchase ? p.r.merge ? "Merge" : "New purchase" : "");
+    // A card may also have levels or extra copies beyond today's cap.
+    const later = !p.unavailable && !p.gate && topLevel(p.r) > p.r.cap && waitsFor(p.r, p.r.cap + 1);
+    const hint = p.extra?.length ? p.extra.join(" · ") : later ? `Lv ${p.r.cap + 1}${topLevel(p.r) > p.r.cap + 1 ? "+" : ""} after ${hallTag(later)}` : "";
     // An item waiting for a hall shows the level it will have and that hall's cap.
     const at = p.gate && !p.unavailable ? artwork({ ...p.r, cap: topLevel(p.r) }, p.level, true, p.count) : artwork(p.r, p.r.level, true, p.count);
     return `${at}<span class="vp-pick-name">${esc(p.r.name)}
-      ${state ? `<small class="vp-pick-state">${esc(state)}</small>` : ""}</span>`;
+      ${state ? `<small class="vp-pick-state${p.gate ? " vp-unlock" : ""}">${esc(state)}</small>` : ""}
+      ${hint ? `<small class="vp-pick-state vp-unlock">${esc(hint)}</small>` : ""}</span>`;
   }
   function gatherChoices() {
     const choices = new Map(), late = new Map();
@@ -849,7 +853,11 @@ const Planner = (() => {
     for (const p of board.open) {
       const key = optionKey(p), list = p.at > by ? late : choices;
       if (!list.has(key)) list.set(key, { ...p, gate: waitsFor(p.r, p.level + 1) });
-      else list.get(key).count += p.count;
+      else {
+        const card = list.get(key);
+        card.count += p.count;
+        if (p.r.hall && p.r.hall > (card.r.hall || 0)) (card.extra ||= []).push(`${p.count} after ${hallTag(p.r.hall)}`);
+      }
     }
     const entry = r => searchEntry({ name: r.name, key: r.full, extra: r.group + " " + (r.hero || "") });
     board.choices = [...choices.values()].map(p => ({ ...p, top: topGroup(p.r), entry: entry(p.r) })).sort(byPickerOrder);
@@ -952,16 +960,14 @@ const Planner = (() => {
   }
   // Stays open while upgrades are added. Each one is saved at once, so Done only closes it.
   function chooseUpgrade(top = "", category = "", reveal = false) {
-    let all, hallGroup, tops;
+    let all, tops;
     keep = null;
     function gather() {
       all = board.displayChoices;
-      // What only a planned hall upgrade allows has its own group, so the others stay short.
-      hallGroup = all.some(p => p.gate) ? `After ${hallTag(hallNow() + 1)}` : "";
-      const hasPurchases = all.some(p => p.r.purchase && !p.gate && !p.unavailable);
-      const groups = pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name && !p.gate));
+      const hasPurchases = all.some(p => p.r.purchase && !p.unavailable);
+      const groups = pickerGroups.map(([name]) => name).filter(name => all.some(p => p.top === name));
       // One group on its own, as when inserting in the Laboratory, is everything there is.
-      tops = [...(groups.length === 1 ? [] : ["All"]), ...groups, ...(hasPurchases ? [purchaseGroup] : []), ...(hallGroup ? [hallGroup] : [])];
+      tops = [...(groups.length === 1 ? [] : ["All"]), ...groups, ...(hasPurchases ? [purchaseGroup] : [])];
     }
     gather();
     const topLabel = name => name === "Lab" && builder ? "Star Lab" : name;
@@ -1003,8 +1009,7 @@ const Planner = (() => {
     if (picked() && !suits(picked())) choice = "";
     function showSubs() {
       const seen = new Map();
-      if (hallGroup && current === hallGroup) for (const [name] of pickerGroups) if (all.some(p => p.gate && p.top === name)) seen.set(name, topLabel(name));
-      for (const p of all) if (p.top === current && !p.gate && !seen.has(subKey(p.r))) seen.set(subKey(p.r), subLabel(p.r));
+      for (const p of all) if (p.top === current && !seen.has(subKey(p.r))) seen.set(subKey(p.r), subLabel(p.r));
       subs.hidden = seen.size < 2 || current === "All" || current === purchaseGroup;
       subs.innerHTML = subs.hidden ? "" : [...seen].map(([key, label]) =>
         `<button data-sub-filter="${esc(key)}" aria-pressed="${key === sub}">${esc(label)}</button>`).join("");
@@ -1013,9 +1018,8 @@ const Planner = (() => {
     function filterOptions(added = false) {
       const tokens = searchTokens(field.value);
       const showPurchases = current === purchaseGroup;
-      let matches = all.filter(p => hallGroup && current === hallGroup ? p.gate && (!sub || p.top === sub) :
-        p.gate ? tokens.length && current === tops[0] :
-        showPurchases ? p.r.purchase : current === "All" || p.top === current && (!sub || subKey(p.r) === sub));
+      let matches = all.filter(p => showPurchases ? p.r.purchase :
+        current === "All" || p.top === current && (!sub || subKey(p.r) === sub));
       if (tokens.length) {
         const scores = matches.map(p => ({ p, score: searchScore(p.entry,tokens) }));
         const threshold = scores.some(x => x.score >= 60) ? 50 : 1;
@@ -1634,6 +1638,37 @@ const Planner = (() => {
       ${notes.length ? `<small class="vp-resource-note">${notes.join(" ")}</small>` : ""}
       <div class="vp-resource-foot"><span><b>${fmt(starting.length)}</b> start${starting.length === 1 ? "s" : ""} ${when}</span><span><b>${fmt(planned.length)}</b> upgrade${planned.length === 1 ? "" : "s"} in plan</span></div></section>`;
   }
+  // An extra shop copy can need a higher hall even if its first level doesn't.
+  // Recover that requirement after the hall is removed, without offering new copies.
+  function blockedHalls(list, plan) {
+    if (!list.some(g => g.blocked)) return;
+    const id = M.hallId(builder), last = M.reach(rows, plan, builder);
+    const stock = M.purchases(rows, catalog, builder, M.item(catalog, id, builder).gameCap);
+    for (const g of list.filter(g => g.blocked).sort((a,b) => a.target - b.target)) {
+      let at = waitsFor(g.r, g.target);
+      if (g.target === 1) {
+        let n = g.quantity - g.have - g.busy;
+        const copy = stock.find(r => r.id === g.id && (n -= r.count) <= 0);
+        at = Math.max(at, copy?.hall || 0);
+      } else if (g.source) {
+        const previous = list.find(x => x.id === g.id && x.target === g.target - 1 && x.quantity === g.source);
+        at = Math.max(at, previous?.needsHall || 0);
+      }
+      if (at > last) {
+        g.needsHall = at;
+        g.blocked = `Needs ${hallName(at)}`;
+      }
+    }
+  }
+  function blockedPanel(list) {
+    const stuck = list.filter(g => g.blocked);
+    if (!stuck.length) return "";
+    const id = M.hallId(builder), next = M.reach(rows, active.plan, builder) + 1;
+    const fix = stuck.some(g => g.needsHall) && board.choices.some(p => p.r.id === id && p.level === next - 1);
+    return `<section class="vp-panel vp-stuck"><div class="vp-title"><h2>⚠ Can’t start (${stuck.length})</h2>
+      ${fix ? `<button data-need="${id}-${next}">+ Plan ${hallTag(next)}</button>` : ""}</div>
+      <div>${stuck.map(g => goalRow(g, true)).join("")}</div></section>`;
+  }
   function plan() {
     const list = goals();
     board = forecast(visible(), list);
@@ -1645,12 +1680,14 @@ const Planner = (() => {
     board.from = Math.max(since, Math.min(board.now, ...[...board.past.values()].flat().map(j => j.start)));
     for (const lane of board.lanes) lane.bars = B.bars(lane.jobs).map(barOf);
     board.planned = list.filter(g => g.status === "Planned");
+    blockedHalls(board.planned, active.plan);
     board.cards = B.equipment(list);
     for (const c of board.cards) c.warning = planWarning({ missing: list.find(g => g.i === c.indices.at(-1))?.missing });
-    const others = list.filter(g => g.r.category !== "equip" || g.blocked || g.status !== "Planned")
-      .filter(g => g.blocked || !g.lead || g.lead === g || g.lead.live && g.lead.steps[1] === g).map(g => barOf(g.blocked || !g.lead ? [g] : g.steps.filter(s => !s.blocked)));
+    const others = list.filter(g => !g.blocked && (g.r.category !== "equip" || g.status !== "Planned"))
+      .filter(g => !g.lead || g.lead === g || g.lead.live && g.lead.steps[1] === g).map(g => barOf(!g.lead ? [g] : g.steps.filter(s => !s.blocked)));
     gatherChoices();
     return `<h1 class="vp-sr">Edit plan</h1>
+      ${blockedPanel(board.planned)}
       <div class="vp-planner">${timeline()}${dock()}</div>
       <div class="vp-columns">${resourcePanel()}<div>${salePanel(list)}${boostPanel(board)}${goldPassPanel()}</div></div>
       ${gearQueue()}
@@ -1964,7 +2001,8 @@ const Planner = (() => {
     const left = road.end - road.now, blocked = road.units.some(u => u.blocked), goals = roadGoals();
     return `<div class="vp-plan-title"><h1>My plan</h1><div>Started <b>${railDate.format(road.start * 1000)}</b></div></div>
       <section class="vp-panel vp-summary"><div><div><strong id="vp-pct"></strong> <span id="vp-pct-label"></span></div><small id="vp-pct-count"></small></div>
-        <div><b>${left ? "Done by " + railDate.format(road.end * 1000) : "No timers left"}</b><small>${left ? compactTime(left) + " left" : "Import to confirm"}${blocked ? " · some steps can’t start yet" : ""}</small></div>
+        <div><b>${left ? (blocked ? "Scheduled through " : "Done by ") + railDate.format(road.end * 1000) : "No timers left"}</b>
+          ${blocked ? '<a class="vp-warning" href="#/village/plan/edit">⚠ Some upgrades can’t start</a>' : `<small>${left ? compactTime(left) + " left" : "Import to confirm"}</small>`}</div>
         <div class="vp-summary-bar" aria-hidden="true"><i id="vp-pct-bar"></i><i id="vp-live-bar"></i></div></section>
       ${roadPanel()}${goals}${chapters}
       ${note(`Counts everything finished since the plan started, planned or not. A batch of unplanned walls counts once. ${
@@ -2314,6 +2352,48 @@ const Planner = (() => {
     tick();
     if (section() === "sync") VillageCloud.visit();
   }
+  // Compare the same upgrades, even when removing a copy renumbers the remaining ones.
+  // Ignore old warnings and ordinary queue shifts. A later prerequisite matters only
+  // when it actually passes the upgrade's former start.
+  function impact(next, prior) {
+    const before = new Map(board.planned.map(g => [prior ? g.i : goalKey(g), g]));
+    const affected = [];
+    for (const g of next) {
+      const old = before.get(prior ? prior[g.i] : goalKey(g));
+      if (!old || old.blocked || g.status !== "Planned") continue;
+      if (g.blocked) {
+        affected.push([g, g.blocked]);
+        continue;
+      }
+      const worse = key => (g[key] || []).filter(n => !(old[key] || []).some(x =>
+        x.id === n.id && x.level === n.level && x.geared === n.geared &&
+        (x.count || 0) - (x.available || 0) >= (n.count || 0) - (n.available || 0)));
+      const issue = planWarning({ missing: worse("missing"), hallWarnings: worse("hallWarnings"), mergeWarnings: worse("mergeWarnings") });
+      if (issue) affected.push([g, issue]);
+      else if (g.waits > old.start) affected.push([g, `Starts ${shortDate(g.start)} instead of ${shortDate(old.start)}`]);
+    }
+    return affected;
+  }
+  async function reviewEdit(plan, original, i, removing, lost) {
+    const list = goals(plan);
+    // Forecast with the proposed hall and copies, leaving the current picker intact on Cancel.
+    forecast(visible().map(r => ({ ...r })), list, board.now, plan);
+    blockedHalls(list, plan);
+    const before = new Map(original.map((p, n) => [p, n]));
+    const affected = impact(list, plan.map(p => before.get(p)));
+    if (!affected.length && !lost.length) return true;
+    const action = removing ? "Remove" : "Move", entry = active.plan[i];
+    const box = dialog(`${action} ${esc(catalog[entry.id]?.name.split("/")[0] || "upgrade")} → ${entry.target}?`,
+      `<div class="vp-impact" role="alert">
+        ${lost.length ? "<strong>These later levels will also be removed</strong>" : ""}
+        ${lost.map(g => `<p>${esc(g.r.name)} → ${g.target}</p>`).join("")}
+        ${affected.length ? `<strong>⚠ Affected upgrades (${affected.length})</strong>` : ""}
+        ${affected.map(([g, reason]) => `<p>${esc(g.r.name)} → ${g.target}<small>${esc(reason)}</small></p>`).join("")}
+      </div>
+      ${affected.some(([g]) => g.blocked) ? note("Upgrades that can’t start will stay in your plan without dates until you restore what they need.") : ""}
+      <form method="dialog" class="vp-buttons"><button autofocus>Cancel</button><button class="vp-confirm" value="apply">${action} anyway</button></form>`);
+    return new Promise(resolve => box.addEventListener("close", () => resolve(box.returnValue === "apply"), { once: true }));
+  }
   async function handle(act, i, value) {
     if (act === "demo") {
       if (villages.some((v) => v.tag === "#DEMO")) {
@@ -2363,7 +2443,7 @@ const Planner = (() => {
       toast(catalog[entry.id].name + " is back in your plan");
       return;
     }
-    const plan = structuredClone(active.plan);
+    const plan = structuredClone(active.plan), original = plan.slice(), lost = [];
     if (act === "start") {
       const r = overviewBoard.cards[i], next = r && nextJob(r);
       if (!next || r.end > overviewBoard.now || next.start > overviewBoard.now) return;
@@ -2413,7 +2493,7 @@ const Planner = (() => {
       if (value.card != null) {
         if (!B.moveCard(plan,board.cards,value.card,value.anchor,value.after)) throw Error("Earlier levels must come first.");
       } else {
-        for (const n of value.pins || []) plan[n] = { ...plan[n], lane: value.lane };
+        for (const n of value.pins || []) plan[n].lane = value.lane;
         if (value.loose) delete plan[i].joined;
         B.move(plan, i, value);
       }
@@ -2438,20 +2518,30 @@ const Planner = (() => {
       reopen = plan.indexOf(own);
     } else if (act === "remove") {
       const list = goals();
-      forecast(visible(), list); // Which level follows which, as the timeline shows it.
-      const own = B.group(plan, i).filter(n => n === i || list.find(g => g.i === n).status === "Planned"), removed = [...own];
-      for (const n of removed) for (const g of list) if (g.after?.i === n && !removed.includes(g.i)) removed.push(g.i);
-      // Without its hall upgrade, anything that hall unlocks can't be scheduled.
-      if (plan[i].id === M.hallId(builder) && plan[i].target > hallNow() + Number(!!rows.find(r => r.id === plan[i].id)?.end))
-        for (const g of list) if (g.status === "Planned" && !removed.includes(g.i) && waitsFor({ ...g.r, hall: g.hall }, g.target) >= plan[i].target) removed.push(g.i);
-      const later = removed.length - own.length;
-      if (later && !confirm(`Remove ${own.length > 1 ? "these upgrades" : "this upgrade"} and ${later} later upgrade(s) that depend on ${own.length > 1 ? "them" : "it"}?`)) return;
+      forecast(visible(), list, board.now); // Which level follows which, as the timeline shows it.
+      // Blocked levels have individual rows. Removing one never silently removes
+      // the earlier, still schedulable part of a group.
+      const scheduled = new Set(list.filter(g => g.status === "Planned" && !g.blocked).map(g => g.i));
+      const removed = B.group(plan, i).filter(n => n === i || scheduled.has(i) && scheduled.has(n));
+      // Only later levels of this copy go with it. Other upgrades stay in the plan.
+      for (const n of removed) for (const g of list) {
+        const follows = g.after?.i === n || (g.blocked && g.id === plan[n].id && g.target === plan[n].target + 1 && g.source === plan[n].quantity);
+        if (follows && !removed.includes(g.i)) {
+          removed.push(g.i);
+          lost.push(g);
+        }
+      }
       for (const index of removed.sort((a,b) => b-a)) {
         // Completed and running copies still count toward later quantity goals.
         if (list.find((g) => g.i === index).status === "Planned") M.remove(plan, index);
         else plan.splice(index, 1);
       }
     } else return;
+    if ((act === "remove" || act === "assign" || (act === "move" && value.card == null)) &&
+        !await reviewEdit(plan, original, i, act === "remove", lost)) {
+      if ($("#vp-inspect:not([hidden])")) reopen = i;
+      return;
+    }
     const next = { ...active, plan };
     // The plan starts when its first upgrade is added.
     if (plan.some(g => g.builder === builder) && !active.plan.some(g => g.builder === builder))
@@ -2503,7 +2593,7 @@ const Planner = (() => {
       if (loose) delete moved.joined;
       B.move(plan, i, { ...option, lane });
       const list = goals(plan);
-      forecast(visible(), list, board.now);
+      forecast(visible(), list, board.now, plan);
       const job = list.find((g) => g.i === plan.indexOf(moved));
       if (!job?.start) continue;
       const score = (job.worker === worker ? 0 : 1e12) + Math.abs(job.start - want);
@@ -2538,7 +2628,7 @@ const Planner = (() => {
         last = g;
       }
       const list = goals(plan);
-      forecast(visible(), list, board.now);
+      forecast(visible(), list, board.now, plan);
       const job = list.find(g => g.i === plan.indexOf(timed)), found = there(job);
       if (found || !placed) placed = { job, list, found, plan: plan.slice() };
       if (found) break;
@@ -2600,8 +2690,9 @@ const Planner = (() => {
     const want = prev ? timeAt(prev.getBoundingClientRect().right) : Math.max(board.now, timeAt(d.x) - 3600);
     const best = squeeze(active.plan, d.i, { prev: prev && +prev.dataset.drag, next: next && +next.dataset.drag, worker: board.lanes[to].name, lane, want, loose: d.loose });
     if (!best) return;
-    return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins: best.pins, loose: d.loose,
-      mark: (best.job.start - board.from) / 86400 * day, label: best.job.worker + " · " + shortDate(best.job.start) };
+    const affected = impact(best.list).length;
+    return { el, prev, next, anchor: best.anchor, after: best.after, lane, pins: best.pins, loose: d.loose, affected,
+      mark: (best.job.start - board.from) / 86400 * day, label: best.job.worker + " · " + shortDate(best.job.start) + (affected ? ` · ${affected} affected` : "") };
   }
   let drag;
   function paintDrag() {
@@ -2616,6 +2707,7 @@ const Planner = (() => {
     }
     // The icon floats just above the finger; its pointer marks the exact drop point.
     d.chip.classList.toggle("vp-drag-none", !d.drop);
+    d.chip.classList.toggle("vp-drag-warning", !!d.drop?.affected);
     d.chip.setAttribute("aria-label", `${d.drop?.label || "Move"} · ${d.title}`);
     const below = d.y < d.chip.offsetHeight + 24;
     d.chip.classList.toggle("vp-drag-below", below);
@@ -2751,7 +2843,7 @@ const Planner = (() => {
       const [id, level] = need.dataset.need.split("-").map(Number);
       spot = null;
       gatherChoices();
-      const fits = board.choices.filter(p => p.r.id === id && !p.gate && p.level < level);
+      const fits = board.choices.filter(p => p.r.id === id && p.level < level && topLevel(p.r) >= level);
       if (!fits.length) return toast(need.title + " isn’t something you can add to the plan now");
       choice = optionKey(fits.at(-1));
       return chooseUpgrade("", "", true);

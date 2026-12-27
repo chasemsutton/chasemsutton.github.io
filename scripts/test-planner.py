@@ -278,6 +278,8 @@ try:
         expect(track(4).locator('[data-drag="2"]')).to_have_count(1)
         job(0).click()
         page.click('#vp-inspect [data-v="remove"]')
+        expect(page.locator(".vp-impact")).to_contain_text("later levels will also be removed")
+        page.click(".vp-confirm")
         expect(page.locator(".vp-block[data-drag]")).to_have_count(0)
         page.click("#vp-settings"); tab("settings/sync")
         click("cloud-revoke")
